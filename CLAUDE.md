@@ -42,7 +42,10 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Rimedio Drive in corso sul branch `drive-oauth`** (ADR-0035, piano
+**Fase corrente: rimedio Drive (ADR-0035) MERGIATO in `master`** (`e40d381` + `f0e3f43`, `--no-ff`, non
+pushato; **385 test + 2 skip**, `alembic heads` = `0006`, `phase` `"14"`). Il DB vivo è in caricamento mese
+per mese da parte dell'utente; prossimi passi dal "Prompt di ripresa" in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Dettaglio del rimedio (ADR-0035, piano
 [docs/superpowers/plans/drive-oauth-plan.md](docs/superpowers/plans/drive-oauth-plan.md)): la Service
 Account è dismessa e sostituita da **OAuth utente** (refresh token, scope `drive.file`, cartella creata
 dall'app, script `scripts/gdrive_oauth_setup.py` eseguito dall'utente sul proprio host). Esiti del probe

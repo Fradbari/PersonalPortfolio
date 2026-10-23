@@ -460,7 +460,7 @@ mergiato e pushato su `origin/master`** (`37f93ac`). |
 | F13 Dashboard avanzate — **Blocco B** | ☑ fatto e mergiato (2026-10-14, `ab9c360`) | Pianificata 2026-07-21 (ADR-0030), spec/piano 2026-07-25 (task T12-T14). Nessuna revision. **Rettifica ADR-0030 p.3 applicata**: `GET /insights/panels` (T13, commit `0a4fb75`) è endpoint **nuovo**, `GET /insights` resta byte-identico (i suoi 5 test invariati) e `ai/tools.py` non toccato — verificato dal reviewer sul diff, non sul solo report. **Rettifica additiva ADR-0026 applicata**: `--chart-6`/`--chart-7` (T12, commit `13d616f`), indici 0-4 di `chartColors` invariati byte per byte. **CP1b (checkpoint umano) superato**: verifica dal vivo del controller su copia scratch del DB reale (mai `data/portfolio.db`) — `kpi` incrocia esattamente i totali noti F2 (income 19497.14€, expense 9937.70€), `months` tronca senza riempire, donut ≤7 con "Altro" reale, `month_over_month` si ancora davvero all'ultimo mese con dati (giugno) e non al mese corrente wall-clock. **Due punti che il contratto congelato non decideva alla lettera, confermati esplicitamente dall'utente**: `month_over_month` ignora la finestra `months`/`date_from` di default (resta ancorato ai dati reali più recenti); `month_over_month` è solo-uscite come `category_donut`. Sei pannelli React (T14, commit `0e1760f`+fix `0092227`) fatti: **replace** dei 3 pannelli sovrapposti di `Dashboard.tsx` con le versioni nuove da `/insights/panels` (saldo cumulato ora windowed, non più all-time), **keep** "Saldo per conto" (nessun equivalente nel nuovo contratto), **add** trend risparmio/confronto mese su mese/KPI. Un giro di review ha trovato "patrimonio" **dentro il commento che lo vietava** (non tracciato da git al momento del check dell'implementer — bug del metodo, non solo del codice), corretto e riverificato via confronto hash dei blob. "Saldo cumulato", mai "patrimonio" (verificato da grep a radice di parola, non dalla disciplina — ADR-0030). Metabase invariata. **CP2 superato (2026-09-04)**: giudizio visivo da browser reale confermato dall'utente — 7 pannelli leggibili in dark, wording corretto, `--chart-6/7` non collidono, il dialog del 409 mostra la gemella. Era l'ultimo checkpoint umano del blocco. |
 | F10 Backup GDrive + test — **Blocco C** | ☑ fatto e mergiato (`55e2b79`, 2026-10-21); T10 + fix review finale mergiati (`c18a86c`, 2026-10-23) | Branch `f10-f14-drive-chat` (pushato), mergiato su `master` prima di T10 (`55e2b79`). `POST /backup/gdrive-test` probe write→read→delete con 12 esiti tipizzati (ADR-0031 + rettifiche 2026-10-14/19/20), errori sanitizzati con `redact()` anche in `POST /backup` (D7). **T7b** (`9d276a1`, aggiunto a CP2): `GET /backup/last` (ultimo esito in memoria, anche del backup all'avvio) e folder id vuoto → nessun upload (G2). **T8** (`07c2df3`): UI su `/backup-restore` (test solo al click + banner "Ultimo backup"). **`ece6dfe`**: esito `api_disabled` (403 `accessNotConfigured`, emerso al probe reale). **CP2 chiuso (2026-10-20)**: probe reale dal container → `quota_exceeded`/`storageQuotaExceeded` (SA senza quota su Drive personale): F10 funziona e il messaggio indica il rimedio; **rimedio (Shared Drive o OAuth utente) = ADR separato dopo C**. Fughe in risposta/log: 0. **Chiusura (T10, 2026-10-23)**: review finale whole-branch (Opus 5.5, `git diff 749d86c...HEAD`): 0 Critical; fix I1 (`TransportError`→`network_error`), M1 (stage reale in `POST /backup`, `sa_invalid` per chiave malformata), M2 (`RefreshError` retryable→`network_error`), M3 (`at` in UTC con offset), M4 (contrasto `--success`, 5.18:1 light / 8.61:1 dark, `0d77393`), M8b. Debiti: D4 con vincolo logger `googleapiclient`, rimedio Drive (ADR separato), TODO vite, replica Metabase. |
 | F14 Storicità chat AI — **Blocco C** | ☑ fatto e mergiato (`55e2b79`, 2026-10-21); T10 + fix review finale mergiati (`c18a86c`, 2026-10-23) | Revision `0006` `chat_sessions`/`chat_messages` (+ `truncated`, D8). Ordine ADR-0032 p.3 rispettato con evidenza rosso→verde in 4 tempi (ledger). Troncamento nell'adapter, persistenza solo dal router, registry read-only. **CP1 approvato (2026-10-14)**; **CP2**: Gemini reale, follow-up col contesto, ripresa dopo riavvio, restore da `0005` → chat vuote + 404. **T9** (`4994192`): UI `/assistente-ai` (sessione in URL, traccia tool per messaggio, "Azzera storico" a 2 step, 404 da `ApiError.status`), `ai_history_max_turns ≥ 0`. **CP3 chiuso (2026-10-21)**: light+dark approvati; fix `--destructive` dark (`d8a7de7`, contrasto 2.0→6.6:1, rettifica ADR-0026). Suite **331 verdi**, `alembic heads` = `0006`, `phase` `"14"` / `0.1.0-phase14`. **Chiusura (T10, 2026-10-23)**: review finale Opus 5.5 (0 Critical, 2 Important + 8 Minor): fix I2 (rilettura sessione con `populate_existing`, evita 500 se la sessione sparisce durante la risposta; test rosso→verde), M6 (adapter scarta turni assistant vuoti col loro user), M7 (`redact()` sul 502), M8a (test history + tool-call). **M5 parcheggiato** (id sessione riusato, debito 8). **Suite 347 verdi**, `alembic heads` = `0006`; upgrade head + downgrade fino a `0002` su DB scratch, 3 trigger FTS ricreati. **Gate arm64 sull'immagine finale: GO** (`pp-backend:arm64-t10`, DB vuoto scratch, `aarch64`): alembic 0001→0006, `/health` `phase:"14"`, `0.1.0-phase14` in `/openapi.json`, `ENABLE_FTS5` + virtual table fts5 di prova. |
-| Rimedio Drive — OAuth utente (post Blocco C) | ◐ su branch `drive-oauth`, CP2 superato (merge su ok utente) | ADR-0035, piano `docs/superpowers/plans/drive-oauth-plan.md`. Causa: una Service Account non ha quota e non scrive in un My Drive personale (probe → `quota_exceeded`). Soluzione: OAuth utente (refresh token, scope `drive.file`), cartella creata dall'app, Service Account dismessa. Eseguito in subagent-driven-development, review dopo ogni task: **T1** `drive.py` credenziali `from_authorized_user_file` + esiti `sa_*`→`auth_*` (781996b); **T2** config/router (`GOOGLE_OAUTH_TOKEN_PATH`, default vuoto; 8cf70d4); **T3** blacklist `google_oauth_token_path` (262f14e); **T4** `scripts/gdrive_oauth_setup.py` sul host (7298c81 + fix scrittura atomica/mode 0600 `63f4202` dopo 1 Important di review); **T5** hook pre-commit con marcatori quotati (3b21201); **T6** UI Settings/Backup (f404932); **T7** documenti. Suite 382 verdi + 2 skip (POSIX-only), `alembic heads` = `0006` (nessuna revision), nessuna nuova dipendenza nell'immagine. **CP1 superato** (contratto 12 esiti, script riletto). **CP2 dal vivo superato (2026-10-23)**: probe `ok`, `drive_uploaded: true`, rotazione retention su Drive, probe `ok` dopo lo spostamento della cartella. **T8** review finale whole-branch (Opus 5.5): 0 Critical, 2 Important documentali corretti + minor. Avviso "app non verificata": non comparso (domanda chiusa). Mergiato in `master` (`e40d381`, non pushato). Resta: revoca della vecchia chiave SA (utente). |
+| Rimedio Drive — OAuth utente (post Blocco C) | ☑ fatto e mergiato in `master` (`e40d381`, non pushato), CP2 superato | ADR-0035, piano `docs/superpowers/plans/drive-oauth-plan.md`. Causa: una Service Account non ha quota e non scrive in un My Drive personale (probe → `quota_exceeded`). Soluzione: OAuth utente (refresh token, scope `drive.file`), cartella creata dall'app, Service Account dismessa. Eseguito in subagent-driven-development, review dopo ogni task: **T1** `drive.py` credenziali `from_authorized_user_file` + esiti `sa_*`→`auth_*` (781996b); **T2** config/router (`GOOGLE_OAUTH_TOKEN_PATH`, default vuoto; 8cf70d4); **T3** blacklist `google_oauth_token_path` (262f14e); **T4** `scripts/gdrive_oauth_setup.py` sul host (7298c81 + fix scrittura atomica/mode 0600 `63f4202` dopo 1 Important di review); **T5** hook pre-commit con marcatori quotati (3b21201); **T6** UI Settings/Backup (f404932); **T7** documenti. Suite 382 verdi + 2 skip (POSIX-only), `alembic heads` = `0006` (nessuna revision), nessuna nuova dipendenza nell'immagine. **CP1 superato** (contratto 12 esiti, script riletto). **CP2 dal vivo superato (2026-10-23)**: probe `ok`, `drive_uploaded: true`, rotazione retention su Drive, probe `ok` dopo lo spostamento della cartella. **T8** review finale whole-branch (Opus 5.5): 0 Critical, 2 Important documentali corretti + minor. Avviso "app non verificata": non comparso (domanda chiusa). Mergiato in `master` (`e40d381`, non pushato). Resta: revoca della vecchia chiave SA (utente). |
 
 Legenda: ☐ da fare · ◐ in corso · ☑ fatto/verificato.
 
@@ -546,102 +546,47 @@ nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato d
 Da incollare a start di una nuova sessione Claude. Tenuto corto di proposito (risparmio token). **Aggiornare la riga "Fase corrente" a ogni avanzamento.**
 
 ```
-Progetto "Personal Portfolio" (finanza personale, Docker). Leggi CLAUDE.md = fonte di verità.
-Fase corrente: RIMEDIO DRIVE (ADR-0035) SUL BRANCH `drive-oauth`, NON ANCORA MERGIATO. Piano:
-docs/superpowers/plans/drive-oauth-plan.md. T1-T7 su branch (OAuth utente, scope drive.file, cartella
-creata dall'app, Service Account dismessa, esiti sa_*→auth_*, blacklist google_oauth_token_path, hook
-con marcatori quotati, script scripts/gdrive_oauth_setup.py, UI, doc). 382 test verdi + 2 skip,
-`alembic heads` = 0006. CP1 e CP2 superati (CP2 dal vivo 2026-10-23: probe `ok`, upload su Drive,
-rotazione retention, probe `ok` dopo lo spostamento della cartella); T8 review finale Opus 5.5 fatta.
-MERGIATO in master (e40d381, --no-ff, NON pushato: nessun push senza richiesta). DA FARE (utente):
-revoca della vecchia chiave SA, `.env` allineato a mano. Avviso "app non verificata": non comparso
-(chiuso). Il caso negativo (cartella creata a mano → 404) e la rotazione del token non sono stati provati dal vivo.
-Base: BLOCCO C CHIUSO, MERGIATO E PUSHATO; AMBIENTE RESETTATO A 0006 VUOTO.
-Codice di C su master da 55e2b79; T10 + fix della review finale con c18a86c (2026-10-23, --no-ff);
-origin/master allineato. phase "14" / 0.1.0-phase14, 347 test backend verdi, `alembic heads` = 0006,
-gate arm64 GO. Review finale Opus 5.5: 0 Critical, fix applicati, M5 parcheggiato (debito 8).
+Personal Portfolio (finanza personale, Docker). Fonte di verità: CLAUDE.md. Leggi anche
+"Debito tecnico aperto" in docs/ARCHITECTURE.md. Se lo stato reale non corrisponde a quello
+sotto → STOP e chiedi.
 
-STATO DELL'AMBIENTE (reset del 2026-10-23, su ok esplicito dell'utente):
-- Container pp-backend e pp-metabase ricostruiti con `docker compose build --no-cache && up -d`.
-  DB applicativo NUOVO e VUOTO a 0006: 0 transazioni, 0 conti, 0 categorie, 0 category_map,
-  0 settings (valgono i default: backup_retention 12, backup_on_startup false, tema di default),
-  0 chat; tabelle chat e `transactions_fts` + 3 trigger presenti. La replica
-  `replica/portfolio_replica.db` NON esiste: nasce al primo import o restore, quindi la fonte dati
-  di Metabase è vuota/in errore finché non c'è un import. `metabase-data/` (dashboard) NON toccato.
-- Il DB precedente (rev 0003: 514 transazioni, 3 conti, 20 categorie, 6 settings) è archiviato in
-  `data/archive/portfolio-0003-20261023.db` (copia con sqlite backup API, integrity_check ok,
-  gitignored). NON cancellarlo e NON migrarlo: i dati si ricaricano da zero.
-- I backup già presenti in `backups/` (3 coppie .db/.xlsx: 2026-07-16, 2026-08-27, 2026-09-03) e quelli
-  su Drive sono intatti. Sono schema vecchio: un restore li porta a head (ADR-0034) e SOVRASCRIVE il
-  DB: non usarli per sbaglio.
+STATO
+- master: Blocco C (c18a86c) + rimedio Drive ADR-0035 OAuth utente (e40d381, f0e3f43) mergiati.
+  Push solo su richiesta esplicita. phase "14" / 0.1.0-phase14, 385 test + 2 skip, alembic heads = 0006.
+- Drive: OAuth (scope drive.file, cartella creata dall'app), SA rimossa dal codice, probe ok dal vivo.
+  Non provati dal vivo: cartella creata a mano → 404, rotazione del token.
+- DB vivo data/portfolio.db a 0006, in caricamento mese per mese da parte dell'utente.
+  Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo.
+  I backup in backups/ sono di schema vecchio: un restore sovrascrive il DB vivo, mai senza ok.
+- F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
-PROSSIMI PASSI, in quest'ordine:
-(a) CARICAMENTO DATI mese per mese, a cura dell'utente. Flusso: export My Finance .xlsx del mese →
-    pagina `/import` (o `POST /import/my-finance`, campo `file`); leggono solo le schede Spese ed
-    Entrate, Bonifici ignorata. Il DB parte SENZA categorie né category_map: le categorie
-    del primo import finiranno TUTTE in coda pending → risolverle da `/categorie-pending` (assegna a
-    una categoria canonica nuova o esistente; il backfill aggiorna le transazioni già importate e le
-    importazioni future riconoscono il nome) PRIMA del mese successivo. Conti nuovi: accettati
-    as-is, nessuna risoluzione. Storico dal master sheet (una tantum, dry-run poi commit) solo se
-    l'utente lo vuole.
-    Controlli dopo OGNI mese (la risposta riporta `imported`, `skipped_duplicates`,
-    `skipped_invalid_rows`, `pending_categories`):
-    1. `imported` = righe attese del mese (Spese + Entrate dell'export, senza Bonifici);
-    2. `skipped_duplicates` = 0 su mese nuovo; > 0 solo se il file si sovrappone a mesi già caricati;
-    3. `skipped_invalid_rows` spiegato (righe vuote in coda sono normali), altrimenti indagare;
-    4. `pending_categories` risolte prima di proseguire (`GET /categories/pending` vuoto);
-    5. idempotenza: ricaricare lo stesso file dà `imported` = 0 (dedup su data, importo, categoria,
-       conto, tipo; mai su commento/tag);
-    6. totale entrate/uscite del mese in `/` e in `/transazioni` = totali dell'export; nessun conto
-       inatteso in `/conti`;
-    7. conteggio `transactions` nel DB cresce esattamente di `imported` (lettura RO, mai scrivere).
-    Consigliato un backup manuale (`/backup-restore` → "Backup ora") dopo ogni mese verificato.
-(b) RIMEDIO DRIVE: deciso con ADR-0035 (OAuth utente) e implementato sul branch `drive-oauth`;
-    CP2 e T8 fatti, resta il merge su ok utente (vedi "Fase corrente"). Procedura utente in
-    docs/SECURITY.md («Backup su Google Drive»).
-(c) F7 Raspberry arm64: ◐ PARCHEGGIATA in attesa hardware (Pi 4 4GB), runbook docs/RASPBERRY-PI.md e
-    punti aperti P1-P4. Debiti aperti: sezioni "Debito tecnico aperto" di questo file.
-VERIFICHE LASCIATE ALL'UTENTE (richiedono .env/secrets, che l'agente non legge): probe Drive da
-`/backup-restore` (atteso `ok` dopo il setup OAuth di ADR-0035, `auth_missing` prima) e domanda reale a Gemini da
-`/assistente-ai` sul DB popolato.
+RUOLO DI CLAUDE (solo su richiesta)
+A) Verifica post-import di un mese (l'utente indica mese ed esito dell'import), in sola lettura:
+   1. imported = righe attese (Spese + Entrate, senza Bonifici)
+   2. skipped_duplicates = 0 su mese nuovo
+   3. skipped_invalid_rows spiegato
+   4. GET /categories/pending vuoto
+   5. totali entrate/uscite del mese da API = totali dell'export
+   6. nessun conto inatteso
+   7. COUNT(transactions) cresciuto esattamente di imported (connessione RO, mai scrivere)
+   Esito: tabella OK/KO + causa probabile dei KO. Mai reimportare né modificare dati.
+B) Debiti tecnici: uno per volta, con un piano e STOP prima del codice.
+C) Push / rebuild solo su richiesta esplicita.
 
-Vincoli dell'ambiente:
-- .env e secrets/ sono esclusi dalla content policy aziendale per l'agente: mai leggerli, mai
-  aggirare il blocco (anche un comando che nomina il path della SA viene rifiutato). Le verifiche
-  che li richiedono le fa l'utente; Docker li passa via env_file / bind mount.
-- Nessun MCP Docker disponibile: usare la CLI `docker`.
-- I subagent di .claude/agents non hanno shell: test/build/lint li esegue il thread principale.
+VINCOLI
+- .env, .env.example e secrets/: mai leggerli, scriverli o nominarli nei comandi (content policy)
+- CLI docker (niente MCP); i subagent di .claude/agents non hanno shell: test, build e gate li esegue il main
+- metodo superpowers:subagent-driven-development per le modifiche al codice
 
-Trappole ancora valide:
-- Gate FTS5 nella forma corretta: `PRAGMA compile_options` (`ENABLE_FTS5`) + `CREATE VIRTUAL TABLE
-  ... USING fts5(...)` di prova. MAI `SELECT fts5_version()`: non esiste, falso negativo.
-- `test_fts_triggers.py` è un canary: `batch_alter_table(recreate="always")` droppa i trigger FTS.
-  Se "iniziasse a fallire" non invertire l'asserzione. Una migration che ricrea `transactions`
-  deve ricreare anche i 3 trigger.
-- `_alembic_config()` in `backup.py` NON passa `alembic.ini` a `Config` (altrimenti `fileConfig`
-  silenzia i logger dell'app a ogni restore).
-- Dopo `git add -A`, rifare i grep di verifica (es. `git grep -i patrimon`): un file non tracciato
-  sfugge al `git grep`. Parola vietata in UI/codice: "patrimonio" (si dice "saldo cumulato").
-- Git Bash/MSYS: `MSYS_NO_PATHCONV=1` coi comandi `docker run -e VAR=/path`; in un processo Python
-  nativo Windows usare il prefisso inline `DB_PATH="$DB" comando`, non `export`.
-- Verifiche SOLO su DB scratch (copia via sqlite backup API o DB vuoto in temp), mai su
-  data/portfolio.db (DB vivo, da quando l'utente ricarica i dati). Polling su /health, non un singolo tentativo (arm64 sotto QEMU è lento).
-- /health restituisce `phase` ma non `version`: la versione (0.1.0-phaseNN) sta in /openapi.json.
-- Rimedio Drive per la SA senza quota (Shared Drive o OAuth utente) = ADR SEPARATO dopo C: non
-  implementarlo senza ADR, non modificare F4 per aggirarlo.
-
-Regole sempre valide: no schema change senza alembic revision; no secret committato; nessun secret
-o identificatore privato leggibile da UI/API/log (ADR-0027/0031: mai folder id, path SA o chiave);
-ogni impostazione esposta passa da /impostazioni; nessuna route SPA su path esatto di endpoint
-(ADR-0033); dubbi → chiedi; PUT /transactions/{id} edita SOLO comment/tag/category_id; nessun tool
-di scrittura esposto al modello AI (ADR-0023/0032). Catena Alembic: numero e down_revision si
-fissano AL MERGE (`alembic heads` = 1 riga).
-
-F7 Raspberry arm64: ◐ PARCHEGGIATA in attesa hardware (Pi 4 4GB), runbook docs/RASPBERRY-PI.md e
-punti aperti P1-P4.
-
-Esecuzione in subagent-driven-development: un task per subagent, review dopo ciascuno (T10 e i
-gate li esegue il main).
+TRAPPOLE
+- FTS5: PRAGMA compile_options + virtual table di prova, mai `SELECT fts5_version()`
+- test_fts_triggers.py è un canary: non invertirlo; una migration che ricrea transactions ricrea i 3 trigger
+- _alembic_config() in backup.py non passa alembic.ini
+- dopo `git add -A` rifai `git grep -i patrimon` (parola vietata: "saldo cumulato")
+- Git Bash: MSYS_NO_PATHCONV=1 con docker run -e; Python nativo: prefisso inline DB_PATH="$DB"
+- test e migration solo su DB scratch; sul DB vivo solo letture RO; polling su /health; la version si legge da /openapi.json
+- niente heredoc per scrivere file: usa Write/Edit
+Dubbi → STOP e chiedi.
 ```
 
 ## Verifica (a fine implementazione, per fase)
