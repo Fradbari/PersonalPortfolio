@@ -66,10 +66,14 @@ Fatti accertati leggendo il codice, non dedotti:
 
 1. **Id sessione (debito 8)**: `0007` ricrea `chat_sessions` con `sqlite_autoincrement`;
    `sqlite_sequence` si semina da sola a `MAX(id)` copiando le righe. Il restore è coperto da
-   ADR-0034 (`upgrade_schema_to_head()` fa girare 0007 sul file restaurato). **Limite dichiarato**:
-   un id cancellato *prima* di un backup a 0006 resta riusabile dopo il restore di quel backup — un
-   file 0006 non registra da nessuna parte il massimo storico. Accettato: il restore è già un
-   rollback della cronologia chat. Un backup a 0007 porta invece `sqlite_sequence` dentro il file.
+   ADR-0034 (`upgrade_schema_to_head()` fa girare 0007 sul file restaurato). **Limite dichiarato,
+   in due forme della stessa causa** (ADR-0037 p.5): `sqlite_sequence` può partire solo da
+   `MAX(id)` **presente** nel file, e un id cancellato prima non lascia traccia. Quindi — **sul DB
+   vivo, all'upgrade a `0007`**: se la sessione con l'id più alto era stata cancellata prima della
+   migration, quell'id viene assegnato **una volta sola** alla prima sessione creata dopo; e **al
+   restore di un backup a `0006`**: stessa finestra sul file restaurato. Accettato in entrambi i
+   casi: una finestra di un id, su single-user, e il restore è già un rollback della cronologia
+   chat. Un backup a `0007` porta invece `sqlite_sequence` dentro il file.
 2. **Logging (debito 4)**: nuova `LOG_LEVEL` in `config.py` (default `INFO`), **fuori** dalla
    whitelist `/settings` (come `db_path`/`backup_dir`); pavimento WARNING non superabile sui logger
    di terze parti. Policy nuova → ADR-0036.
@@ -191,18 +195,36 @@ None)`, chiamato a livello di modulo in `backend/app/main.py` subito dopo gli im
   `propagate: False` e handler propri — niente doppio log.
 - **Validazione**: un `LOG_LEVEL` non riconosciuto (`"verbose"`, `""`, `"12"`) non solleva: si
   ricade su `INFO` e si emette un `warning` che nomina il valore rifiutato.
-- **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`. Lista chiusa nel codice, **nove
-  logger**, in due famiglie:
-  - catena Drive — `googleapiclient`, `googleapiclient.discovery`, `httplib2`,
-    `google_auth_httplib2`, `google.auth`, `urllib3`;
-  - catena AI — `httpx`, `httpcore`, `google_genai`: con il default a `INFO`, `httpx` logga una
-    riga per **ogni** richiesta HTTP, quindi ogni chiamata a Gemini, URL e header inclusi.
+- **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`. Lista chiusa nel codice, **otto
+  nomi**, tutti **verificati dentro l'immagine** importando le librerie e leggendo
+  `logging.root.manager.loggerDict` (non dedotti dai nomi dei pacchetti):
+  - **`google`** — nome **padre**, non `google.auth`: nel dict compaiono anche
+    `google.oauth2._client` (scambio di token) e `google.api_core`, che un pavimento sul solo
+    `google.auth` lascerebbe scoperti. Copre `google.auth*`, `google.oauth2*`, `google.api_core*`;
+  - **`googleapiclient`** — copre `.discovery` (la riga `URL being requested` con il folder id),
+    `.http`, `.model`, `._helpers`;
+  - **`google_auth_httplib2`**, **`urllib3`** (+ `.connectionpool`, `.connection`, …);
+  - **`google_genai`** — con l'underscore: è così che si registra (`google.genai` **non** esiste
+    nel dict), insieme a una quindicina di figli (`._api_client`, `.models`, …);
+  - **`httpx`**, **`httpcore`** (+ `.connection`, `.http11`, `.proxy`, `.socks`, `.http2`): con il
+    default a `INFO`, `httpx` logga una riga per **ogni** richiesta HTTP, quindi ogni chiamata a
+    Gemini;
+  - **`httplib2`** resta in lista per completezza, ma con una nota: **non usa `logging` affatto**
+    (verificato: nessun `getLogger`/`logging.` nei suoi sorgenti nell'immagine, e il nome non
+    compare nel dict dopo l'import). Il pavimento su quel nome è innocuo e difensivo, non attivo.
 
-  Implementato come `logging.getLogger(name).setLevel(max(level, logging.WARNING))`.
+  Implementato come `logging.getLogger(name).setLevel(max(level, logging.WARNING))`. I figli
+  ereditano per gerarchia **solo se non hanno un livello proprio**: per questo il test sotto
+  controlla i figli reali, non solo gli otto padri.
+- **Test di esistenza dei nomi** (protegge dal rinominare silenzioso di una libreria): dopo aver
+  importato le librerie, ogni nome del pavimento **deve** comparire in
+  `logging.root.manager.loggerDict` — eccetto `httplib2`, esplicitamente atteso assente per la
+  ragione sopra. Secondo controllo: **ogni** logger presente nel dict il cui nome è uguale a un
+  nome del pavimento o ne è figlio (`<nome>.`) deve dare `getEffectiveLevel() >= WARNING`.
 - **Come si asserisce il pavimento** (`force=True` **rimuove e chiude gli handler del root**,
   quindi l'handler installato da `caplog` prima del test sparisce e un'asserzione "nessun record"
   sarebbe verde per il motivo sbagliato):
-  - test parametrizzato sui nove nomi: dopo `configure_logging("DEBUG")`,
+  - test parametrizzato sugli otto nomi: dopo `configure_logging("DEBUG")`,
     `logging.getLogger(name).getEffectiveLevel() >= logging.WARNING` e
     `isEnabledFor(logging.DEBUG) is False`;
   - dove serve osservare davvero l'emissione, l'handler di cattura si installa sul root **dopo**
@@ -250,13 +272,20 @@ Debito 10. File: `.githooks/pre-commit`; test nuovo `backend/tests/test_precommi
   bloccato.
 - Rosso→verde: test pytest che crea un repo git in `tmp_path`, ci copia l'hook, mette in stage un
   file > 64 KB con un marcatore nelle prime righe e lancia `bash .githooks/pre-commit` → exit code
-  1 e il nome del file nell'output. **Secondo caso, il più importante**: stesso file > 64 KB con il
-  marcatore **in coda** → deve essere bloccato lo stesso. È la prova che non si sta solo spostando
-  la soglia: con la pipe, un marcatore all'inizio fa uscire `grep` subito e uccide `git show`
-  (SIGPIPE → 141 → nessun blocco), mentre uno in coda obbliga comunque a leggere tutto; con la
-  process substitution entrambi devono bloccare. Terzo caso: file legittimo → exit 0.
-  `pytest.mark.skipif` se `shutil.which("bash")` o `shutil.which("git")` è `None` (stessa classe
-  dei 2 skip POSIX-only già presenti).
+  1 e il nome del file nell'output. **Questo è l'unico caso rosso→verde**: il marcatore in testa
+  fa uscire `grep` subito e uccide `git show` con SIGPIPE (141), e con `pipefail` il file non
+  viene bloccato.
+- Altri due casi, entrambi **non-regressione, verdi anche con la pipe**: marcatore **in coda** a
+  un file > 64 KB (lì `grep` legge tutto, nessun SIGPIPE, quindi oggi blocca già — serve a
+  dimostrare che il fix non perde la copertura esistente), e file legittimo → exit 0.
+- **Skip e onestà sul rosso.** `pytest.mark.skipif` se `shutil.which("git")` è `None`, se
+  `shutil.which("bash")` è `None`, **o se `bash` risolve a `System32`** (è la shim WSL: un'altra
+  macchina, altri path, risultati non confrontabili). Verificato sul host:
+  `shutil.which("bash")` dà il **Git Bash** di `Programs\Git\usr\bin`, perché precede
+  `C:\Windows\System32\bash.exe` nel PATH — ma la precedenza non è garantita altrove, quindi il
+  controllo resta. **Se su Git Bash/MSYS il rosso non si riproduce** (il comportamento di SIGPIPE
+  dipende dall'emulazione), lo si **documenta nel ledger** con l'output reale e si procede con il
+  fix: non si trucca il test per farlo fallire.
 - **Il marcatore si compone a runtime**, per esempio `'"refresh' + '_token"'`, e **mai** come
   letterale quotato nel sorgente del test: `backend/tests/` non è tra le eccezioni dell'hook
   (`docs/*.md`, `.githooks/pre-commit`), quindi un letterale renderebbe il file di test stesso
@@ -343,16 +372,18 @@ non dimostrano il fix):
   INSERT/UPDATE/DELETE su `transactions` si riflette in `transactions_fts` — stesso criterio di
   `test_fts_triggers.py`, che resta **intatto** (è un canary, non si inverte).
 - **NR 3** — limite dichiarato (ADR-0037 p.5): DB scratch a `0006` con sessioni 1-3, cancellata la
-  3 **prima** dell'upgrade, poi `upgrade head` → la prima sessione nuova riprende l'id `3` **una
-  volta sola**; la successiva è `4`, e da lì in avanti nessun id si riusa più. Verde anche a
-  `0006`, dove il riuso è la norma: serve a fissare la finestra, non a provarne la chiusura. Vale
-  sia per il restore di un backup a `0006` sia per il passaggio del DB vivo a `0007` (§9).
+  3 **prima** dell'upgrade, poi `upgrade head` → la prima sessione nuova riprende l'id `3`.
+  Asserisce **solo la ripresa singola**, che è ciò che il limite descrive: la chiusura della
+  finestra ("da lì in avanti nessun id si riusa più") è già dimostrata da R→V 1 e R→V 2 e qui
+  sarebbe una ripetizione che confonde il ruolo del test. Verde anche a `0006`, dove il riuso è
+  la norma: fissa la finestra, non ne prova la chiusura. Vale sia per il restore di un backup a
+  `0006` sia per il passaggio del DB vivo a `0007` (§9).
 
-**Due test sul percorso reale delle FK** — il listener `PRAGMA foreign_keys=ON` di `app/db.py:19`
+**Tre test sul percorso reale delle FK** — il listener `PRAGMA foreign_keys=ON` di `app/db.py:19`
 è registrato **sull'istanza** `engine` (riga 12), non sulla classe `Engine`: verificato, nessun
 `event.listens_for(Engine, ...)` esiste nel progetto. Gli engine di Alembic e dei test girano
-quindi con le FK spente. È una proprietà del chiamante, non della migration: questi due test la
-trasformano in garanzia.
+quindi con le FK spente — ma per caso, non per decisione. Questi tre test, insieme al rimedio in
+`env.py` descritto in (b), rendono la cosa indipendente dal chiamante.
 
 - **FK (a)** — percorso del restore, in-process: `upgrade_schema_to_head()` (`app/backup.py`,
   ADR-0034) su un DB scratch a `0006`, che è ciò che gira davvero dopo `POST /backup/restore` e
@@ -370,20 +401,31 @@ trasformano in garanzia.
     effettivamente risolto punti al **file di scratch**. `mtime` e `size` dicono che il DB vivo
     non è cambiato, non che la migration sia finita dove doveva: senza lo spy, un `env.py` che
     leggesse l'URL da un'altra fonte passerebbe entrambe le asserzioni.
-- **FK (b)** — con FK attive: stessa migration su una connessione con `PRAGMA foreign_keys=ON`
-  già attivo → le righe di `chat_messages` devono essere **tutte** presenti.
-  `backend/alembic/env.py:32-45` **non** supporta oggi una connessione esterna: costruisce sempre
-  il proprio engine con `engine_from_config`. T5 include quindi la **modifica minima** standard a
-  `env.py` — `connectable = config.attributes.get("connection", None)` e, se `None`, il ramo
-  attuale invariato — così il percorso di produzione resta identico ed è già coperto dai test
-  esistenti.
-  **Se (b) fallisce** (il `DROP TABLE` interno alla batch cascata sui figli), la migration deve
-  rendersi indipendente dallo stato del chiamante invece di affidarsi al default: `PRAGMA
-  foreign_keys` è un **no-op dentro una transazione**, quindi va emesso in un
-  `with op.get_context().autocommit_block():` prima della batch e ripristinato in un secondo
-  blocco alla fine — e **ADR-0037 p.3 va riscritto** di conseguenza (non più "le FK non sono
-  enforced perché l'engine di Alembic non ha il listener", ma "la migration le disattiva e
-  ripristina per conto proprio").
+- **FK (b)** — con FK attive, **rosso→verde a pieno titolo**, non un controllo condizionale: con
+  `PRAGMA foreign_keys=ON` il `DROP TABLE chat_sessions` interno alla batch esegue un DELETE
+  implicito che **attiva `ON DELETE CASCADE`** e porta via tutte le righe di `chat_messages`.
+  Oggi non succede solo perché nessun chiamante accende le FK — una fortuna, non una garanzia.
+  Il test fa girare la migration su una connessione con `PRAGMA foreign_keys=ON` già attivo e
+  pretende `chat_messages` **integra**.
+
+  **Rimedio deciso, in `env.py` e non nella migration.** `backend/alembic/env.py:32-45` non
+  supporta oggi una connessione esterna: T5 aggiunge la **modifica minima** standard
+  (`connectable = config.attributes.get("connection", None)`, e se `None` il ramo attuale
+  invariato) e, **solo per SQLite e prima di `context.begin_transaction()`**:
+  1. legge lo stato corrente di `PRAGMA foreign_keys`;
+  2. lo imposta a `OFF` — fuori transazione, dove il PRAGMA ha davvero effetto;
+  3. dopo `run_migrations()`, esegue `PRAGMA foreign_key_check`: se torna una riga, **errore**,
+     perché una migration ha lasciato un riferimento pendente;
+  4. **ripristina lo stato letto al punto 1** — non forza `ON`: se il chiamante le aveva spente,
+     le ritrova spente.
+
+  **Niente `autocommit_block()` dentro la migration**: spezzerebbe la transazione di `0007` a
+  metà, e una ricreazione di tabella interrotta lascerebbe il DB con `_alembic_tmp_chat_sessions`
+  e senza `chat_sessions`. L'atomicità della singola migration vale più della comodità.
+  `ADR-0037 p.3` è riscritto di conseguenza.
+- **FK (c)** — stato del chiamante invariato: dopo l'upgrade, `PRAGMA foreign_keys` sulla
+  connessione passata vale **esattamente quello che valeva prima**, provato nei due versi (ON che
+  resta ON, OFF che resta OFF).
 
 ## 6. CP1 — checkpoint umano dopo il backend
 
@@ -477,6 +519,11 @@ rimosse (`docker image rm`), stack `pp-debt` giù e volumi anonimi rimossi
 appoggio) cancellate, venv temporaneo di T4 cancellato. `docker images` finale non deve contenere
 nessun tag `:debt*`.
 
+**Nel prompt di ripresa** (`docs/ARCHITECTURE.md`) va scritto che
+`personalportfolio-backend:pre-0007` **resta** come rete di sicurezza del passo post-merge e va
+rimossa solo dopo un periodo di stabilità sul DB vivo, **la cui durata la decide l'utente**: non
+è un residuo da pulire insieme ai `:debt*`, e nessuno deve cancellarla d'iniziativa.
+
 ### Review finale
 
 Whole-branch su `git diff master...HEAD`, con il tool `Agent` e **`model: "opus"`**
@@ -512,9 +559,20 @@ normale:
 6. Hook pre-commit: il test di T3 verde.
 7. **Gate arm64 sull'immagine finale** (lo schema cambia): build `linux/arm64` su un tag **tutto
    suo**, `personal-portfolio-backend:debt-arm64` — **mai** `personalportfolio-backend:*`, che è
-   lo spazio dei nomi della produzione. Poi, su **DB vuoto scratch**: `alembic 0001→0007`,
-   `/health` `phase:"14"`, `0.1.0-phase14.1` in `/openapi.json`, `PRAGMA compile_options` con
-   `ENABLE_FTS5` + virtual table fts5 di prova (**mai** `SELECT fts5_version()`: non esiste).
+   lo spazio dei nomi della produzione. Esecuzione **fuori da compose**, con il minimo
+   indispensabile montato:
+
+   ```bash
+   docker run --rm --platform linux/arm64 --name pp-debt-arm64 -p 8002:8000 \
+     -v <scratch-arm64>/data:/data personal-portfolio-backend:debt-arm64
+   ```
+
+   Nessun `--env-file`, nessun mount di `secrets/`, nessun `data/` o `backups/` reale: il solo
+   volume è una directory di scratch con un **DB vuoto**, e la porta è `8002` (8000 è la
+   produzione, 8001 è `pp-debt`). Verifiche: `alembic 0001→0007`, `/health` `phase:"14"`,
+   `0.1.0-phase14.1` in `/openapi.json`, `PRAGMA compile_options` con `ENABLE_FTS5` + virtual
+   table fts5 di prova (**mai** `SELECT fts5_version()`: non esiste). In Git Bash il `docker run`
+   va prefissato con `MSYS_NO_PATHCONV=1` (path mangling, incidente già visto in F7).
 8. `docker compose config` valido.
 9. **Ultimo gate, dopo tutti gli altri — immagine di produzione invariata**:
    `docker image inspect personalportfolio-backend:latest --format '{{.Id}}'` deve dare l'id
@@ -555,8 +613,11 @@ container **fermo**:
    Qui — a differenza del §4 — l'host va bene: il container è **fermo**, nessun altro processo
    tiene il DB, e i side file sono già stati rimossi al punto precedente, quindi non c'è alcuno
    stato WAL condiviso fra host e VM da tenere coerente;
-3. `docker compose up -d` con l'immagine pre-merge (`personalportfolio-backend:pre-0007`, via
-   override o ritag su `:latest`) — **senza `--build`**, altrimenti torna l'immagine con `0007`;
+3. **ritag obbligatorio** `docker tag personalportfolio-backend:pre-0007
+   personalportfolio-backend:latest`, poi `docker compose up -d` **senza `--build`**. Il ritag
+   non è un'alternativa all'override: compose ricava il nome dell'immagine dal nome del progetto
+   e non da una variabile, quindi senza ritag ripartirebbe l'immagine con `0007`. Subito dopo:
+   `docker compose images` deve mostrare per `backend` **l'id annotato al passo 2**;
 4. verifica: `alembic current` = `0006`, `/health` `phase:"14"` con `version` `0.1.0-phase14`,
    `PRAGMA integrity_check` = `ok`, conteggio transazioni pari a quello del backup.
 

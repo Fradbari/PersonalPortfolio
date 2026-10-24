@@ -1553,21 +1553,39 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      (`recreate="always"`, `table_kwargs={"sqlite_autoincrement": True}`) tocca **solo**
      `chat_sessions`, che non ha trigger né indici propri e non è sorgente di alcun indice FTS.
      La deroga vale per questa revision e questa tabella; non si estende.
-  3. **Perché non cancella i messaggi a cascata**: `chat_messages.session_id` ha
-     `ON DELETE CASCADE`, ma il `PRAGMA foreign_keys=ON` vive sul listener di `app/db.py`, legato
-     all'engine **dell'applicazione**. Alembic costruisce il proprio engine in
-     `env.py:run_migrations_online()` (`engine_from_config`, `NullPool`), e `conftest.py` un
-     `create_engine` nudo: in entrambi i casi le FK **non sono enforced** durante la migration, e
-     il `DROP TABLE chat_sessions` interno alla batch non propaga nulla. Questa è una proprietà
-     verificata, non un auspicio: i test di 0007 asseriscono che le righe di `chat_messages`
-     sopravvivano, che `PRAGMA foreign_key_list(chat_messages)` punti ancora a `chat_sessions`,
-     che `PRAGMA foreign_key_check` sia vuoto e che `PRAGMA integrity_check` dia `ok`. Resta però
-     una proprietà **del chiamante**, non della migration: un test dedicato fa girare `0007` su
-     una connessione con `PRAGMA foreign_keys=ON` attivo. **Se quel test fallisce**, questo punto
-     va riscritto: la migration smette di affidarsi al default e disattiva e ripristina le FK per
-     conto proprio con `op.get_context().autocommit_block()` — necessario perché `PRAGMA
-     foreign_keys` è un no-op dentro una transazione, e Alembic esegue le migration in
-     transazione.
+  3. **Le foreign key si governano in `env.py`, non nella migration e non per fortuna.**
+     `chat_messages.session_id` ha `ON DELETE CASCADE`. Con `PRAGMA foreign_keys=ON`, il
+     `DROP TABLE chat_sessions` interno alla batch esegue un DELETE implicito sulla tabella
+     padre, quindi **attiva la cascata e porta via tutti i messaggi**. Oggi non accade perché
+     nessun chiamante accende le FK: il listener `PRAGMA foreign_keys=ON` di `app/db.py:19` è
+     registrato **sull'istanza** `engine` (riga 12) e non sulla classe `Engine` — verificato,
+     nessun `event.listens_for(Engine, ...)` esiste nel progetto — mentre Alembic costruisce il
+     proprio engine in `env.py:run_migrations_online()` (`engine_from_config`, `NullPool`) e
+     `conftest.py` un `create_engine` nudo. È una fortuna, non una garanzia, e vale finché
+     nessuno cambia il chiamante.
+
+     Decisione: **`backend/alembic/env.py`**, solo per SQLite e **prima** di
+     `context.begin_transaction()`, (a) legge lo stato corrente di `PRAGMA foreign_keys`, (b) lo
+     porta a `OFF` — fuori transazione, dove il PRAGMA ha effetto — (c) dopo `run_migrations()`
+     esegue `PRAGMA foreign_key_check` e **fallisce** se torna una riga, (d) **ripristina lo
+     stato letto in (a)**, senza forzare `ON`: un chiamante che le aveva spente le ritrova
+     spente. `env.py` accetta inoltre una connessione esterna
+     (`config.attributes.get("connection")`), con il ramo esistente invariato quando manca, così
+     i test possono passare una connessione con le FK già accese.
+
+     **Scartato `op.get_context().autocommit_block()` dentro la migration**: spezzerebbe la
+     transazione di `0007` a metà, e una ricreazione di tabella interrotta lascerebbe il DB con
+     `_alembic_tmp_chat_sessions` e senza `chat_sessions`. L'atomicità della singola migration
+     vale più della comodità di risolvere il problema dove si manifesta. Il prezzo è che `env.py`
+     — finora un file di sola infrastruttura — acquista una responsabilità semantica, applicata a
+     **tutte** le migration e non solo a `0007`: in cambio nessuna migration futura dovrà più
+     ricordarsene.
+
+     Coperto da test, non dato per buono: le righe di `chat_messages` sopravvivono,
+     `PRAGMA foreign_key_list(chat_messages)` punta ancora a `chat_sessions`,
+     `PRAGMA foreign_key_check` è vuoto, `PRAGMA integrity_check` dà `ok`, la migration regge su
+     una connessione con FK **accese**, e lo stato di `PRAGMA foreign_keys` del chiamante è
+     identico prima e dopo l'upgrade in entrambi i versi.
   4. **Copertura del restore**: nessun passo nuovo. ADR-0034 impone già
      copia → `alembic upgrade head` → rebuild FTS → refresh replica, quindi un backup a `0006`
      restaurato riceve `0007` sul file appena sovrascritto; copiando le righe nella tabella nuova,
