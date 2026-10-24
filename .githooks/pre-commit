@@ -19,8 +19,10 @@ while IFS= read -r file; do
   case "$file" in
     docs/*.md|.githooks/pre-commit) continue ;;
   esac
-  # Legge il contenuto staged (indice), non il working tree
-  if git show ":$file" 2>/dev/null | grep -Eq "$patterns"; then
+  # Legge il contenuto staged (indice), non il working tree.
+  # Process substitution e non pipe: con `grep -q` che esce al primo match, `git show` a monte di
+  # una pipe riceve SIGPIPE e con `pipefail` la pipeline vale 141 -> file grande NON bloccato.
+  if grep -Eq "$patterns" <(git show ":$file" 2>/dev/null); then
     echo "BLOCKED: contenuto sospetto (secret) nel file staged -> $file"
     blocked=1
   fi
