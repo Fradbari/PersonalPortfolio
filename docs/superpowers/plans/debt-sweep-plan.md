@@ -97,7 +97,15 @@ sovrascritto, altrimenti collide.
 - `image: personal-portfolio-backend:debt` — tag distinto e dichiarato, così la build del branch
   non può in nessun caso sovrascrivere `personalportfolio-backend:latest`;
 - `container_name: pp-debt-backend`;
-- `ports: ["8001:8000"]` — **nessuna porta per Metabase**: non si avvia e non le serve;
+- `ports: !override ["8001:8000"]` — **con `!override`, non senza**: in compose le liste `ports`
+  degli override si **sommano** a quelle del file base, quindi senza il tag lo stack di prova
+  pubblicherebbe **anche** `8000`, rubando la porta alla produzione. Nessuna porta per Metabase:
+  non si avvia e non le serve. `!override` richiede compose **≥ 2.24**; verificato sul host:
+  **v5.6.1**. Su una macchina con compose più vecchia: **STOP e chiedere**, non aggirare;
+- **Controllo obbligatorio prima di `up`**:
+  `docker compose -p pp-debt -f docker-compose.yml -f <override> config` deve mostrare **solo**
+  `8001` pubblicata per il backend. Se compare anche `8000`: **STOP**, l'override non ha avuto
+  effetto;
 - volumi su directory di scratch: DB, replica e **backups** (mai `./backups` reale: una verifica
   non deve aggiungere o ruotare file nella rotazione vera);
 - **Drive disattivato**: nell'override la variabile d'ambiente del token OAuth è impostata a
@@ -114,17 +122,27 @@ sovrascritto, altrimenti collide.
 ```bash
 # 1. id dell'immagine di produzione PRIMA di qualunque build (si riasserisce a fine verifica)
 docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
-# 2. copia del DB vivo in scratch: sqlite backup API su connessione read-only
-#    (mai una copia di file: il DB è in WAL). Script di appoggio in scratch, eseguito con -I:
-#    python -I <scratch>/copy_db.py
-#    sqlite3.connect(f"file:{src}?mode=ro", uri=True).backup(sqlite3.connect(dst))
-# 3. stack separato, solo il backend
+# 2. copia del DB vivo: DENTRO il container di produzione, mai dall'host (vedi sotto)
+docker exec pp-backend python -c "import sqlite3; s=sqlite3.connect('/data/portfolio.db'); d=sqlite3.connect('/tmp/pp-debt-copy.db'); s.backup(d); d.close(); s.close()"
+docker cp pp-backend:/tmp/pp-debt-copy.db <scratch>/data/portfolio.db
+docker exec pp-backend rm /tmp/pp-debt-copy.db
+# 3. controllo obbligatorio: solo 8001 pubblicata
+docker compose -p pp-debt -f docker-compose.yml -f <scratch>/docker-compose.debt.yml config
+# 4. stack separato, solo il backend
 docker compose -p pp-debt -f docker-compose.yml -f <scratch>/docker-compose.debt.yml up -d --build backend
-# 4. a fine verifica
+# 5. a fine verifica
 docker compose -p pp-debt -f docker-compose.yml -f <scratch>/docker-compose.debt.yml down
-# 5. GATE: l'id dell'immagine di produzione deve essere IDENTICO a quello del passo 1
-docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
 ```
+
+**Perché la copia si fa dentro il container e non dall'host.** `data/` è un bind mount e il DB è
+in WAL: il locking e la memoria condivisa (`-shm`) di SQLite non sono coerenti fra l'host Windows
+e la VM di Docker Desktop. Un processo sull'host che aprisse quel file — anche in sola lettura —
+potrebbe leggere uno stato incoerente rispetto al writer che gira nel container, o corromperlo.
+La copia la fa quindi **lo stesso kernel che tiene il DB**: `docker exec` sul container di
+produzione, sqlite backup API verso `/tmp` **interno**, `docker cp` verso la scratch, `rm` del
+temporaneo. Sulla copia, prima di usarla: `PRAGMA integrity_check` = `ok`. Se `pp-backend` non è
+in esecuzione, lo si avvia con `docker compose up -d` **senza `--build`**: l'immagine esistente è
+quella a `0006` e il suo `alembic upgrade head` è un no-op.
 
 Metabase non si avvia: `up -d backend` da solo basta, perché `depends_on` punta da metabase a
 backend e non il contrario.
@@ -196,9 +214,24 @@ None)`, chiamato a livello di modulo in `backend/app/main.py` subito dopo gli im
   quelle catene: un folder id finto in un `googleapiclient.discovery.debug(...)` e una
   `AI_API_KEY` finta in un `httpx.debug(...)` → con `LOG_LEVEL=DEBUG` nessuno dei due record viene
   emesso (handler di cattura installato dopo `configure_logging`).
-- **Fixture di isolamento** (in `backend/tests/conftest.py`): salva e ripristina i livelli dei
-  logger toccati e gli handler del root tra un test e l'altro — `configure_logging` è globale e
-  senza ripristino inquinerebbe l'ordine dei test.
+- **Fixture di isolamento `autouse`** (in `backend/tests/conftest.py`): salva e ripristina i
+  livelli dei logger toccati e gli handler del root attorno a **ogni** test —
+  `configure_logging()` gira all'import di `app.main`, quindi il primo test che importa l'app
+  cambia lo stato del logging per tutta la sessione. `autouse`, non opt-in: i test che ne
+  risentono sono già scritti e non sanno di doverla chiedere.
+- **I 15 test esistenti che usano `caplog` vanno riletti uno per uno** (elenco verificato con
+  `grep -rn caplog backend/tests`, 4 file):
+  `test_backup_last.py` (5: righe 67, 84, 163, 245, 284) · `test_backup_router.py` (3: righe 401,
+  463, 473, le ultime due via l'helper `_backup_with_404`) · `test_gdrive_probe.py` (5: righe 147,
+  215, 225, 399, 433) · `test_main_lifespan.py` (2: righe 210, 222).
+  Tutti alzano il livello con `caplog.set_level(logging.DEBUG)` o `caplog.at_level("DEBUG")` e
+  asseriscono che una sentinella **non** compaia; alcuni (es. `test_backup_last.py:96`,
+  `test_main_lifespan.py`) asseriscono anche la presenza del messaggio atteso. Con il pavimento
+  attivo un `set_level` su un logger del pavimento non ha più effetto, e un test che asserisse
+  solo l'assenza diventerebbe verde a vuoto. **Regola**: ogni test di questo gruppo asserisce
+  **prima che il record atteso esista**, poi che la sentinella sia assente. Dove oggi manca la
+  prima asserzione, va aggiunta — è l'unica modifica ammessa su test preesistenti oltre a
+  `test_health_version.py`, e va elencata nel ledger test per test.
 - Non toccare `_alembic_config()` in `backend/app/backup.py`: continua a **non** passare
   `alembic.ini`, altrimenti `fileConfig(disable_existing_loggers=True)` spegnerebbe proprio questa
   configurazione a ogni restore (footgun già documentato).
@@ -217,7 +250,11 @@ Debito 10. File: `.githooks/pre-commit`; test nuovo `backend/tests/test_precommi
   bloccato.
 - Rosso→verde: test pytest che crea un repo git in `tmp_path`, ci copia l'hook, mette in stage un
   file > 64 KB con un marcatore nelle prime righe e lancia `bash .githooks/pre-commit` → exit code
-  1 e il nome del file nell'output. Un secondo caso: file legittimo → exit 0.
+  1 e il nome del file nell'output. **Secondo caso, il più importante**: stesso file > 64 KB con il
+  marcatore **in coda** → deve essere bloccato lo stesso. È la prova che non si sta solo spostando
+  la soglia: con la pipe, un marcatore all'inizio fa uscire `grep` subito e uccide `git show`
+  (SIGPIPE → 141 → nessun blocco), mentre uno in coda obbliga comunque a leggere tutto; con la
+  process substitution entrambi devono bloccare. Terzo caso: file legittimo → exit 0.
   `pytest.mark.skipif` se `shutil.which("bash")` o `shutil.which("git")` è `None` (stessa classe
   dei 2 skip POSIX-only già presenti).
 - **Il marcatore si compone a runtime**, per esempio `'"refresh' + '_token"'`, e **mai** come
@@ -243,7 +280,9 @@ Debito 11. File: `scripts/gdrive_oauth_setup.py`, `scripts/requirements-oauth.tx
   Prescrizione:
   - costante di modulo `CONSENT_TIMEOUT_SECONDS = 300`, passata come `timeout_seconds`;
   - la scadenza **non si riconosce dal tipo di eccezione** ma dal tempo: si misura l'intervallo
-    attorno alla chiamata e, se fallisce **e** l'intervallo ha raggiunto il timeout, il messaggio
+    attorno alla chiamata con **`time.monotonic()`** (mai `time.time()`, che un cambio d'ora o un
+    aggiustamento NTP durante i cinque minuti di attesa farebbe saltare) e, se la chiamata
+    fallisce **e** l'intervallo ha raggiunto il timeout, il messaggio
     è quello di scadenza ("nessuna risposta entro N secondi: riprova"); altrimenti resta il
     messaggio generico già presente. Così il ramo sopravvive a una futura correzione della
     libreria invece di legarsi a un `AttributeError` che è un difetto di `1.2.0`;
@@ -295,7 +334,11 @@ True}` su `ChatSession`), test nuovo `backend/tests/test_chat_session_ids.py`.
 non dimostrano il fix):
 
 - **NR 1** — schema invariato: l'insieme di trigger e indici di `chat_sessions` letto da
-  `sqlite_master` è **identico** prima e dopo l'upgrade.
+  `sqlite_master` è **identico** prima e dopo l'upgrade, e lo è anche
+  **`PRAGMA table_xinfo(chat_sessions)`** (colonne, tipi, `notnull`, default, posizione nella PK,
+  colonne nascoste). L'**unica** differenza ammessa in tutto il confronto è la parola chiave
+  `AUTOINCREMENT` nel `sql` di `sqlite_master`: una batch che ricrea la tabella è esattamente il
+  punto in cui un tipo o un default si perdono in silenzio.
 - **NR 2** — canary FTS: dopo `upgrade head` i 3 trigger esistono ancora e un
   INSERT/UPDATE/DELETE su `transactions` si riflette in `transactions_fts` — stesso criterio di
   `test_fts_triggers.py`, che resta **intatto** (è un canary, non si inverte).
@@ -319,7 +362,14 @@ trasformano in garanzia.
   condivisa). Asserzioni: ritorna `1`; `chat_messages` integra; `sqlite_sequence` = `MAX(id)`;
   `alembic_version` = `0007` **sul file di scratch**; e **`data/portfolio.db` non cambia**, con
   `mtime` e `size` confrontati prima e dopo — è la rete che impedisce a un monkeypatch sbagliato
-  di migrare il DB vivo.
+  di migrare il DB vivo. Due dettagli obbligatori:
+  - **`pytest.mark.skipif` se `data/portfolio.db` non esiste** (CI, clone pulito, macchina di un
+    altro): senza il file, l'asserzione `mtime`/`size` non ha oggetto e il test darebbe un errore
+    invece di un salto onesto;
+  - **spy su `engine_from_config`** (`backend/alembic/env.py:33`) per asserire che l'URL
+    effettivamente risolto punti al **file di scratch**. `mtime` e `size` dicono che il DB vivo
+    non è cambiato, non che la migration sia finita dove doveva: senza lo spy, un `env.py` che
+    leggesse l'URL da un'altra fonte passerebbe entrambe le asserzioni.
 - **FK (b)** — con FK attive: stessa migration su una connessione con `PRAGMA foreign_keys=ON`
   già attivo → le righe di `chat_messages` devono essere **tutte** presenti.
   `backend/alembic/env.py:32-45` **non** supporta oggi una connessione esterna: costruisce sempre
@@ -420,6 +470,13 @@ Verifica visiva in **light e dark**:
 tabella fasi, prompt di ripresa) e `CLAUDE.md` (fase corrente) allineati. **ADR-0036 e ADR-0037
 passano da `Proposed` ad `Accepted`**, dopo la review finale e non prima.
 
+**Pulizia di fine branch**, elencata perché non resti in giro niente che possa essere scambiato
+per produzione: immagini `personal-portfolio-backend:debt` e `personal-portfolio-backend:debt-arm64`
+rimosse (`docker image rm`), stack `pp-debt` giù e volumi anonimi rimossi
+(`docker compose -p pp-debt ... down -v`), directory di scratch (copia del DB, override, script di
+appoggio) cancellate, venv temporaneo di T4 cancellato. `docker images` finale non deve contenere
+nessun tag `:debt*`.
+
 ### Review finale
 
 Whole-branch su `git diff master...HEAD`, con il tool `Agent` e **`model: "opus"`**
@@ -440,9 +497,11 @@ normale:
 
 ### Gate finali
 
-1. Suite pytest completa verde (385 + nuovi). I test preesistenti **invariati**, con **una sola
-   eccezione ammessa**: `backend/tests/test_health_version.py`, limitatamente all'asserzione su
-   `version` (`phase` resta `"14"` e la sua asserzione non si tocca).
+1. Suite pytest completa verde (385 + nuovi). I test preesistenti **invariati**, con **due sole
+   eccezioni ammesse**: `backend/tests/test_health_version.py`, limitatamente all'asserzione su
+   `version` (`phase` resta `"14"` e la sua asserzione non si tocca); e i 15 test che usano
+   `caplog` (T2), limitatamente all'**aggiunta** dell'asserzione sulla presenza del record atteso
+   dove oggi manca — nessuna asserzione esistente rimossa o indebolita, elenco nel ledger.
 2. `alembic heads` = **una sola** riga (`0007`); `upgrade head` + `downgrade` fino a `0002` su DB
    scratch; 3 trigger FTS presenti dopo l'upgrade.
 3. `npm run build` (include `tsc -b`) pulito.
@@ -451,11 +510,17 @@ normale:
 5. `git grep -E "GOOGLE_API_KEY|GEMINI_API_KEY"` → ogni occorrenza deve stare in un **divieto**
    (CLAUDE.md, ADR); nessuna in codice, test o configurazione.
 6. Hook pre-commit: il test di T3 verde.
-7. **Gate arm64 sull'immagine finale** (lo schema cambia): build `linux/arm64`, **DB vuoto
-   scratch**, `alembic 0001→0007`, `/health` `phase:"14"`, `0.1.0-phase14.1` in `/openapi.json`,
-   `PRAGMA compile_options` con `ENABLE_FTS5` + virtual table fts5 di prova (**mai**
-   `SELECT fts5_version()`: non esiste).
+7. **Gate arm64 sull'immagine finale** (lo schema cambia): build `linux/arm64` su un tag **tutto
+   suo**, `personal-portfolio-backend:debt-arm64` — **mai** `personalportfolio-backend:*`, che è
+   lo spazio dei nomi della produzione. Poi, su **DB vuoto scratch**: `alembic 0001→0007`,
+   `/health` `phase:"14"`, `0.1.0-phase14.1` in `/openapi.json`, `PRAGMA compile_options` con
+   `ENABLE_FTS5` + virtual table fts5 di prova (**mai** `SELECT fts5_version()`: non esiste).
 8. `docker compose config` valido.
+9. **Ultimo gate, dopo tutti gli altri — immagine di produzione invariata**:
+   `docker image inspect personalportfolio-backend:latest --format '{{.Id}}'` deve dare l'id
+   registrato prima della **prima** build del branch. Va per ultimo di proposito: è la build
+   arm64 del gate 7 il candidato più probabile a sporcare l'immagine di produzione, quindi il
+   controllo deve venire **dopo** di essa, non prima.
 
 ### Merge e passo post-merge sul DB vivo
 
@@ -463,8 +528,10 @@ Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richies
 
 **Il DB vivo passa a `0007` solo dopo il merge**, in questa sequenza e **solo su ok dell'utente**:
 
-1. backup preventivo dallo stack di produzione ancora a `0006` (`POST /backup`, verificare
-   `drive_uploaded` e la coppia `.db`/`.xlsx` in `backups/`);
+1. backup preventivo dallo stack di produzione ancora a `0006` — **via `POST /backup`**, cioè
+   fatto dal backend stesso dall'interno del container, non da un comando sull'host (stessa
+   ragione del §4: un bind mount con WAL non si apre dall'host). Verificare `drive_uploaded` e la
+   coppia `.db`/`.xlsx` in `backups/`;
 2. **ritaggare l'immagine di produzione pre-merge** come punto di ritorno:
    `docker tag personalportfolio-backend:latest personalportfolio-backend:pre-0007`, e annotare
    l'id (`docker image inspect ... --format '{{.Id}}'`). Senza questo tag il rebuild del passo 4
@@ -484,7 +551,10 @@ container **fermo**:
 2. **rimuovere** il DB e i suoi side file `-wal`/`-shm` (container già fermo), poi ripristinare
    **su un file nuovo** con la **sqlite backup API** (`python -I` su uno script di scratch,
    `sqlite3.connect(backup).backup(sqlite3.connect(<file nuovo>))`). Mai un backup API sopra un
-   file esistente che potrebbe portarsi dietro un WAL residuo, e mai una copia di file;
+   file esistente che potrebbe portarsi dietro un WAL residuo, e mai una copia di file.
+   Qui — a differenza del §4 — l'host va bene: il container è **fermo**, nessun altro processo
+   tiene il DB, e i side file sono già stati rimossi al punto precedente, quindi non c'è alcuno
+   stato WAL condiviso fra host e VM da tenere coerente;
 3. `docker compose up -d` con l'immagine pre-merge (`personalportfolio-backend:pre-0007`, via
    override o ritag su `:latest`) — **senza `--build`**, altrimenti torna l'immagine con `0007`;
 4. verifica: `alembic current` = `0006`, `/health` `phase:"14"` con `version` `0.1.0-phase14`,
