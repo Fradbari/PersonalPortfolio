@@ -1483,8 +1483,13 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   1. **Un modulo dedicato**, `backend/app/logging_config.py`, con una sola funzione
      `configure_logging(level=None)`, chiamata a livello di modulo da `backend/app/main.py` subito
      dopo gli import. Non dentro il `lifespan`: i log emessi durante l'import dei router andrebbero
-     persi. La chiamata resta effettiva sotto uvicorn, che configura i **propri** logger con
-     `disable_existing_loggers: False` e non installa handler sul root.
+     persi. `basicConfig` viene chiamata con **`force=True`**: senza, è un **no-op silenzioso** se
+     il root ha già almeno un handler. Oggi uvicorn configura i **propri** logger
+     (`disable_existing_loggers: False`, `propagate: False`) e non installa handler sul root,
+     quindi la chiamata passerebbe comunque; ma basta un `--log-config`, una libreria importata
+     prima o un runner di test che tocchi il root perché diventi muta senza alcun errore.
+     `force=True` rende il risultato indipendente da chi è arrivato prima, e non produce doppi log
+     sui logger `uvicorn.*`, che hanno handler propri e non propagano.
   2. **`LOG_LEVEL` è una variabile d'ambiente** (`log_level: str = "INFO"` in `app/config.py`),
      **non** una chiave della whitelist `/settings`. Sta con `db_path`, `replica_path`,
      `backup_dir`: configurazione di infrastruttura, non preferenza utente. La regola 6
@@ -1493,15 +1498,28 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   3. **Validazione con fallback**: un valore non riconosciuto (`"verbose"`, `""`, `"12"`) non
      solleva e non spegne il logging — si ricade su `INFO` e si emette un `warning` che nomina il
      valore rifiutato. Un typo in una variabile d'ambiente non deve rendere cieco il backend.
-  4. **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`, su
-     `googleapiclient`, `googleapiclient.discovery`, `httplib2`, `google_auth_httplib2`,
-     `google.auth`, `urllib3` — `setLevel(max(level, WARNING))`. I primi quattro sono la catena
-     che costruisce e firma le richieste Drive; `google.auth` e `urllib3` sono sulla stessa catena
-     e loggano URL e header a DEBUG. L'elenco è una **lista chiusa nel codice**, non una
-     convenzione: una libreria nuova che logghi segreti va aggiunta qui, con il suo test.
+  4. **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL` — `setLevel(max(level,
+     WARNING))` — su **nove** logger, in due famiglie:
+     - **catena Drive**: `googleapiclient`, `googleapiclient.discovery`, `httplib2`,
+       `google_auth_httplib2`, `google.auth`, `urllib3`. I primi quattro costruiscono e firmano le
+       richieste Drive; gli altri due sono sulla stessa catena e loggano URL e header a DEBUG.
+     - **catena AI**: `httpx`, `httpcore`, `google_genai`. `httpx` logga **a `INFO`** una riga per
+       ogni richiesta HTTP, quindi per ogni chiamata a Gemini: senza pavimento il default `INFO`
+       deciso al p.2 aprirebbe una superficie nuova proprio mentre ne chiude un'altra, e
+       `AI_API_KEY` è la terza voce della blacklist.
+
+     L'elenco è una **lista chiusa nel codice**, non una convenzione: una libreria nuova che
+     logghi segreti va aggiunta qui, con il suo test.
   5. **Fixture di isolamento nella suite**: `configure_logging` ha effetto globale sul processo;
      una fixture in `conftest.py` salva e ripristina livelli e handler toccati, altrimenti
      l'ordine dei test diventa significativo.
+  6. **I test del pavimento asseriscono sui livelli, non sui record**: `getEffectiveLevel()` e
+     `isEnabledFor(DEBUG)` sui nove nomi. Conseguenza diretta del `force=True` del p.1, che
+     rimuove e chiude gli handler del root — compreso quello che `caplog` installa prima del test:
+     un'asserzione "nessun record" sarebbe verde per il motivo sbagliato. Dove serve osservare
+     davvero l'emissione (i due test con valore sentinella, uno per famiglia), l'handler di
+     cattura si installa **dopo** `configure_logging()`. Un **controllo negativo** su un logger
+     fuori dal pavimento dimostra che la batteria sa fallire.
 - Conseguenze: la diagnosi in produzione torna possibile (`LOG_LEVEL=DEBUG` sul solo backend) senza
   aprire la strada alla fuga del folder id; il costo è che il DEBUG delle librerie Google non è
   ottenibile **per nessuna via dall'applicazione** — chi dovesse davvero leggerlo deve farlo fuori
@@ -1543,7 +1561,13 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      il `DROP TABLE chat_sessions` interno alla batch non propaga nulla. Questa è una proprietà
      verificata, non un auspicio: i test di 0007 asseriscono che le righe di `chat_messages`
      sopravvivano, che `PRAGMA foreign_key_list(chat_messages)` punti ancora a `chat_sessions`,
-     che `PRAGMA foreign_key_check` sia vuoto e che `PRAGMA integrity_check` dia `ok`.
+     che `PRAGMA foreign_key_check` sia vuoto e che `PRAGMA integrity_check` dia `ok`. Resta però
+     una proprietà **del chiamante**, non della migration: un test dedicato fa girare `0007` su
+     una connessione con `PRAGMA foreign_keys=ON` attivo. **Se quel test fallisce**, questo punto
+     va riscritto: la migration smette di affidarsi al default e disattiva e ripristina le FK per
+     conto proprio con `op.get_context().autocommit_block()` — necessario perché `PRAGMA
+     foreign_keys` è un no-op dentro una transazione, e Alembic esegue le migration in
+     transazione.
   4. **Copertura del restore**: nessun passo nuovo. ADR-0034 impone già
      copia → `alembic upgrade head` → rebuild FTS → refresh replica, quindi un backup a `0006`
      restaurato riceve `0007` sul file appena sovrascritto; copiando le righe nella tabella nuova,

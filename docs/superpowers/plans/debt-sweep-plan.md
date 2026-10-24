@@ -103,7 +103,13 @@ sovrascritto, altrimenti collide.
 - **Drive disattivato**: nell'override la variabile d'ambiente del token OAuth è impostata a
   stringa **vuota** (il nome della variabile sta già in `config.py`; nessun path va scritto nel
   file) → `get_drive_service` ritorna `None` e il backup resta locale, per costruzione;
-- `backup_on_startup: false` via variabile d'ambiente, così l'avvio non scrive backup.
+- **`AI_PROVIDER` vuoto**: nessun egress verso il provider AI da uno stack di prova (`POST
+  /ai/query` risponde 400 "non configurato", che è l'esito voluto qui);
+- **`backup_on_startup` si spegne nella COPIA del DB, non via variabile d'ambiente**: ADR-0027 p.3
+  impone la precedenza **DB > env**, quindi se la tabella `settings` del DB vivo contiene
+  `backup_on_startup=true` l'ambiente **non vince**. Subito dopo la copia e prima di avviare lo
+  stack si scrive `false` in quella riga **sul file di scratch** (la variabile d'ambiente si può
+  impostare lo stesso, come seconda rete, ma non basta da sola).
 
 ```bash
 # 1. id dell'immagine di produzione PRIMA di qualunque build (si riasserisce a fine verifica)
@@ -137,12 +143,18 @@ Branch `debt-sweep` da `master`; ADR-0036 e ADR-0037 in `docs/DECISIONS.md`; que
 Debito 9. File: `backend/app/drive.py` (`list_backup_files`), test in `backend/tests/test_drive.py`.
 
 - Query: `name contains '<BACKUP_PREFIX>' and trashed = false`; il ramo cartella usa lo stesso
-  escape del probe (`folder_id.replace("'", "\\'")`, `drive.py:193`) — estrarre un helper privato
-  `_quote(value)` usato da **entrambi** i punti, invece di duplicare la stringa.
+  escape del probe (`drive.py:193`) — estrarre un helper privato `_quote(value)` usato da
+  **entrambi** i punti, invece di duplicare la stringa. `_quote` fa l'escape della **barra
+  rovescia prima dell'apice** (`value.replace("\\", "\\\\").replace("'", "\\'")`): invertire
+  l'ordine raddoppierebbe le barre appena introdotte dal primo escape.
 - Rosso→verde 1: fake service che restituisce un file cestinato → oggi conta nella retention; dopo
-  il fix `apply_drive_retention` non lo vede e non cancella una coppia viva di troppo.
+  il fix `apply_drive_retention` non lo vede e non cancella una coppia viva di troppo. **Il test
+  deve poter fallire**: o asserisce sulla `q` passata al fake (deve contenere `trashed = false`),
+  o il fake applica davvero il filtro ai propri file finti. Un fake che restituisce sempre la
+  stessa lista non distingue il prima dal dopo ed è verde in entrambi i casi.
 - Rosso→verde 2: folder id contenente un apice → la `q` prodotta è quella attesa (asserire sulla
-  stringa passata al fake, non sul risultato).
+  stringa passata al fake, non sul risultato). Un terzo caso con una barra rovescia nel valore
+  copre l'ordine degli escape.
 
 ### T2 — Logging applicativo [main + backup-agent]
 
@@ -161,14 +173,29 @@ None)`, chiamato a livello di modulo in `backend/app/main.py` subito dopo gli im
   `propagate: False` e handler propri — niente doppio log.
 - **Validazione**: un `LOG_LEVEL` non riconosciuto (`"verbose"`, `""`, `"12"`) non solleva: si
   ricade su `INFO` e si emette un `warning` che nomina il valore rifiutato.
-- **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`:
-  `googleapiclient`, `googleapiclient.discovery`, `httplib2`, `google_auth_httplib2`,
-  `google.auth`, `urllib3`. Implementato come
-  `logging.getLogger(name).setLevel(max(level, logging.WARNING))`.
-- Rosso→verde: con `LOG_LEVEL=DEBUG`, un `logging.getLogger("googleapiclient.discovery").debug()`
-  contenente un folder id sentinella **non** produce record (`caplog` vuoto, **senza**
-  `caplog.set_level` su quel logger), mentre un `logger.info()` di `app.*` sì. Un test per ogni
-  logger del pavimento, parametrizzato.
+- **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`. Lista chiusa nel codice, **nove
+  logger**, in due famiglie:
+  - catena Drive — `googleapiclient`, `googleapiclient.discovery`, `httplib2`,
+    `google_auth_httplib2`, `google.auth`, `urllib3`;
+  - catena AI — `httpx`, `httpcore`, `google_genai`: con il default a `INFO`, `httpx` logga una
+    riga per **ogni** richiesta HTTP, quindi ogni chiamata a Gemini, URL e header inclusi.
+
+  Implementato come `logging.getLogger(name).setLevel(max(level, logging.WARNING))`.
+- **Come si asserisce il pavimento** (`force=True` **rimuove e chiude gli handler del root**,
+  quindi l'handler installato da `caplog` prima del test sparisce e un'asserzione "nessun record"
+  sarebbe verde per il motivo sbagliato):
+  - test parametrizzato sui nove nomi: dopo `configure_logging("DEBUG")`,
+    `logging.getLogger(name).getEffectiveLevel() >= logging.WARNING` e
+    `isEnabledFor(logging.DEBUG) is False`;
+  - dove serve osservare davvero l'emissione, l'handler di cattura si installa sul root **dopo**
+    `configure_logging()` e lo rimuove la fixture di isolamento;
+  - **controllo negativo obbligatorio**: un logger **fuori** dal pavimento (es. `app.test_canary`)
+    con `LOG_LEVEL=DEBUG` deve dare `isEnabledFor(DEBUG) is True` e produrre un record. Senza, il
+    test non dimostra di saper fallire.
+- **Test con sentinella**, uno per famiglia, sui due valori di blacklist che transitano davvero in
+  quelle catene: un folder id finto in un `googleapiclient.discovery.debug(...)` e una
+  `AI_API_KEY` finta in un `httpx.debug(...)` → con `LOG_LEVEL=DEBUG` nessuno dei due record viene
+  emesso (handler di cattura installato dopo `configure_logging`).
 - **Fixture di isolamento** (in `backend/tests/conftest.py`): salva e ripristina i livelli dei
   logger toccati e gli handler del root tra un test e l'altro — `configure_logging` è globale e
   senza ripristino inquinerebbe l'ordine dei test.
@@ -207,16 +234,36 @@ Debito 11. File: `scripts/gdrive_oauth_setup.py`, `scripts/requirements-oauth.tx
   altrimenti errore e uscita (oggi il consenso andrebbe ripetuto).
 - Guardia `os.path.abspath(args.out) == os.path.abspath(args.client_secrets)` → errore **anche**
   con `--force` (oggi `--force` sovrascriverebbe il JSON del client).
-- `run_local_server(..., timeout_seconds=300)` **con ramo di errore dedicato**: `TimeoutError` /
-  `socket.timeout` → rc 1 e messaggio che nomina la scadenza ("nessuna risposta entro N secondi:
-  riprova"), nessun token né path completo in output. Resta il `except Exception` generico per il
-  resto.
+- **Timeout, allineato al comportamento letto nella versione pinnata.** Verificato in
+  `google-auth-oauthlib 1.2.0` (`flow.py:449-457`): alla scadenza
+  `local_server.handle_request()` chiama `handle_timeout()` di `socketserver.TCPServer`, che è un
+  **no-op**, e ritorna; l'esecuzione prosegue con `wsgi_app.last_request_uri` ancora `None` e
+  muore su `None.replace(...)` → **`AttributeError`**. Nessun `TimeoutError`: il docstring della
+  libreria ("it will raise an error after the timeout timing") è vero solo per caso.
+  Prescrizione:
+  - costante di modulo `CONSENT_TIMEOUT_SECONDS = 300`, passata come `timeout_seconds`;
+  - la scadenza **non si riconosce dal tipo di eccezione** ma dal tempo: si misura l'intervallo
+    attorno alla chiamata e, se fallisce **e** l'intervallo ha raggiunto il timeout, il messaggio
+    è quello di scadenza ("nessuna risposta entro N secondi: riprova"); altrimenti resta il
+    messaggio generico già presente. Così il ramo sopravvive a una futura correzione della
+    libreria invece di legarsi a un `AttributeError` che è un difetto di `1.2.0`;
+  - commento nel codice che cita versione e righe lette, perché la scelta resti verificabile;
+  - in nessun caso token o path completi finiscono in output.
 - `google-auth-httplib2==0.2.0` in `requirements-oauth.txt` — valore **letto da**
-  `backend/requirements.txt:11`, non scelto.
-- Rosso→verde: quattro test su `main([...])` con un `build_flow` fake — directory inesistente e
-  `--out == --client-secrets` ritornano 1 **senza** che il flow venga mai costruito; il caso
-  timeout ritorna 1 con il messaggio giusto e stdout privo di token; un test asserisce che
-  `timeout_seconds` sia davvero passato a `run_local_server`.
+  `backend/requirements.txt:11`, non scelto. Nota registrata: nel venv host dell'utente
+  (`.venv-oauth`, quello del CP2) è installata la `0.4.4`; allineare il venv all'immagine è fuori
+  dal perimetro di `debt-sweep`.
+- **Verifica del pin, in un venv temporaneo di scratch** (non `.venv-oauth`, che non si tocca):
+  `pip install -r scripts/requirements-oauth.txt`, poi `pip check`, poi
+  `python scripts/gdrive_oauth_setup.py --help`. Se la risoluzione o `pip check` falliscono con
+  `0.2.0`, si pinna la versione validata al CP2 (`0.4.4`) **con una nota** che spiega perché si
+  discosta da `backend/requirements.txt`. Il venv di scratch viene rimosso a fine verifica.
+- Rosso→verde: test su `main([...])` con un `build_flow` fake — directory inesistente e
+  `--out == --client-secrets` ritornano 1 **senza** che il flow venga mai costruito; con la
+  costante di modulo abbassata a `0` e un fake che solleva `AttributeError` si ottiene il
+  messaggio di scadenza; un fake che solleva subito con il timeout a 300 dà quello generico; un
+  test asserisce che `timeout_seconds` sia davvero passato a `run_local_server`. Nessun test
+  attende 300 secondi.
 
 ### T5 — Revision 0007: `chat_sessions` con AUTOINCREMENT [schema-agent + ai-agent]
 
@@ -229,27 +276,64 @@ True}` su `ChatSession`), test nuovo `backend/tests/test_chat_session_ids.py`.
   `batch_alter_table`" nata con 0005/0006 (motivata e circoscritta in ADR-0037): `transactions` e i
   3 trigger FTS non vengono sfiorati.
 - `downgrade()`: stessa batch senza il kwarg.
-- Rosso→verde 1: su `fts_engine`, 3 sessioni, cancellare la terza, crearne una nuova → id `4`, non
-  `3`.
-- Rosso→verde 2 (restore): DB scratch migrato a `0006` con sessioni **e** messaggi, poi
-  `upgrade head` → tutte le righe di `chat_messages` ancora presenti; `PRAGMA
-  foreign_key_list(chat_messages)` punta ancora a `chat_sessions`; `PRAGMA foreign_key_check`
-  **vuoto**; `PRAGMA integrity_check` = `ok`; `sqlite_sequence` = `MAX(id)`; una sessione cancellata
-  **dopo** l'upgrade non viene riusata.
-- Rosso→verde 3 (non-regressione di schema): l'insieme di trigger e indici di `chat_sessions` letto
-  da `sqlite_master` è **identico** prima e dopo l'upgrade.
-- Rosso→verde 4 (canary FTS): dopo `upgrade head` i 3 trigger esistono ancora e un
+
+**Tre test rosso→verde** (falliscono prima di `0007`, passano dopo):
+
+- **R→V 1** — id non riusato: su `fts_engine`, 3 sessioni, cancellare la terza, crearne una nuova
+  → id `4`, non `3`.
+- **R→V 2** — restore: DB scratch migrato a `0006` con sessioni **e** messaggi, poi `upgrade head`
+  → tutte le righe di `chat_messages` ancora presenti; `PRAGMA foreign_key_list(chat_messages)`
+  punta ancora a `chat_sessions`; `PRAGMA foreign_key_check` **vuoto**; `PRAGMA integrity_check` =
+  `ok`; `sqlite_sequence` = `MAX(id)`; una sessione cancellata **dopo** l'upgrade non viene
+  riusata.
+- **R→V 3** — downgrade: da `0007` a `0006` su DB scratch → `chat_sessions` **senza**
+  `AUTOINCREMENT` (nessuna riga in `sqlite_sequence` per quella tabella, `sql` in `sqlite_master`
+  privo della parola chiave), righe di `chat_sessions` e `chat_messages` tutte presenti, `PRAGMA
+  foreign_key_check` vuoto. Prima di `0007` il downgrade non esiste proprio.
+
+**Tre test di non-regressione / caratterizzazione** (verdi da subito: fissano un comportamento,
+non dimostrano il fix):
+
+- **NR 1** — schema invariato: l'insieme di trigger e indici di `chat_sessions` letto da
+  `sqlite_master` è **identico** prima e dopo l'upgrade.
+- **NR 2** — canary FTS: dopo `upgrade head` i 3 trigger esistono ancora e un
   INSERT/UPDATE/DELETE su `transactions` si riflette in `transactions_fts` — stesso criterio di
   `test_fts_triggers.py`, che resta **intatto** (è un canary, non si inverte).
-- Rosso→verde 5 (downgrade): `downgrade` da `0007` a `0006` su DB scratch → `chat_sessions`
-  **senza** `AUTOINCREMENT` (nessuna riga in `sqlite_sequence` per quella tabella, `sql` in
-  `sqlite_master` privo della parola chiave), righe di `chat_sessions` e `chat_messages` tutte
-  presenti, `PRAGMA foreign_key_check` vuoto.
-- Rosso→verde 6 (limite dichiarato, ADR-0037 p.5): DB scratch a `0006` con sessioni 1-3, cancellata
-  la 3 **prima** dell'upgrade, poi `upgrade head` → la prima sessione nuova riprende l'id `3` **una
-  volta sola**; la successiva è `4`, e da lì in avanti nessun id si riusa più. Il test fissa il
-  limite invece di lasciarlo scoprire a un restore o al DB vivo: vale sia per il restore di un
-  backup a `0006` sia per il passaggio del DB vivo a `0007` (§9).
+- **NR 3** — limite dichiarato (ADR-0037 p.5): DB scratch a `0006` con sessioni 1-3, cancellata la
+  3 **prima** dell'upgrade, poi `upgrade head` → la prima sessione nuova riprende l'id `3` **una
+  volta sola**; la successiva è `4`, e da lì in avanti nessun id si riusa più. Verde anche a
+  `0006`, dove il riuso è la norma: serve a fissare la finestra, non a provarne la chiusura. Vale
+  sia per il restore di un backup a `0006` sia per il passaggio del DB vivo a `0007` (§9).
+
+**Due test sul percorso reale delle FK** — il listener `PRAGMA foreign_keys=ON` di `app/db.py:19`
+è registrato **sull'istanza** `engine` (riga 12), non sulla classe `Engine`: verificato, nessun
+`event.listens_for(Engine, ...)` esiste nel progetto. Gli engine di Alembic e dei test girano
+quindi con le FK spente. È una proprietà del chiamante, non della migration: questi due test la
+trasformano in garanzia.
+
+- **FK (a)** — percorso del restore, in-process: `upgrade_schema_to_head()` (`app/backup.py`,
+  ADR-0034) su un DB scratch a `0006`, che è ciò che gira davvero dopo `POST /backup/restore` e
+  passa per `alembic/env.py`, non per `run_alembic_upgrade` di `conftest.py`. `env.py:12` ricava
+  l'URL da `settings.db_url`, cioè da `app.config.settings.db_path`, **letto a ogni esecuzione di
+  `env.py`**: il test punta quel path al file di scratch (monkeypatch sull'istanza `settings`
+  condivisa). Asserzioni: ritorna `1`; `chat_messages` integra; `sqlite_sequence` = `MAX(id)`;
+  `alembic_version` = `0007` **sul file di scratch**; e **`data/portfolio.db` non cambia**, con
+  `mtime` e `size` confrontati prima e dopo — è la rete che impedisce a un monkeypatch sbagliato
+  di migrare il DB vivo.
+- **FK (b)** — con FK attive: stessa migration su una connessione con `PRAGMA foreign_keys=ON`
+  già attivo → le righe di `chat_messages` devono essere **tutte** presenti.
+  `backend/alembic/env.py:32-45` **non** supporta oggi una connessione esterna: costruisce sempre
+  il proprio engine con `engine_from_config`. T5 include quindi la **modifica minima** standard a
+  `env.py` — `connectable = config.attributes.get("connection", None)` e, se `None`, il ramo
+  attuale invariato — così il percorso di produzione resta identico ed è già coperto dai test
+  esistenti.
+  **Se (b) fallisce** (il `DROP TABLE` interno alla batch cascata sui figli), la migration deve
+  rendersi indipendente dallo stato del chiamante invece di affidarsi al default: `PRAGMA
+  foreign_keys` è un **no-op dentro una transazione**, quindi va emesso in un
+  `with op.get_context().autocommit_block():` prima della batch e ripristinato in un secondo
+  blocco alla fine — e **ADR-0037 p.3 va riscritto** di conseguenza (non più "le FK non sono
+  enforced perché l'engine di Alembic non ha il listener", ma "la migration le disattiva e
+  ripristina per conto proprio").
 
 ## 6. CP1 — checkpoint umano dopo il backend
 
@@ -309,8 +393,10 @@ stack di produzione.
 ammesse, da **dichiarare nel ledger** quale si è usata:
 
 - preferita: leggere il target da una variabile d'ambiente con default 8000
-  (`process.env.VITE_PROXY_TARGET ?? 'http://localhost:8000'`), in un'unica costante usata dalle
-  nove chiavi — è una modifica committabile e riusabile;
+  (`process.env.PP_PROXY_TARGET ?? 'http://localhost:8000'`), in un'unica costante usata dalle
+  nove chiavi — è una modifica committabile e riusabile. **Mai il prefisso `VITE_`**: quelle
+  variabili vengono esposte al bundle servito al client, e l'indirizzo di un backend di prova non
+  ha ragione di finirci. `vite.config.ts` gira in Node e legge `process.env` senza prefisso;
 - altrimenti: modifica temporanea del file **non committata**, da ripristinare prima del commit e
   da verificare con `git status` pulito a fine CP2.
 
@@ -395,13 +481,19 @@ riportato a `0006` — esattamente ciò da cui si sta tornando indietro. Sequenz
 container **fermo**:
 
 1. `docker compose down`;
-2. ripristino del file DB dal backup del passo 1 con la **sqlite backup API** (`python -I` su uno
-   script di scratch, `sqlite3.connect(backup).backup(sqlite3.connect(dest))`), mai una copia di
-   file: il DB è in WAL e i side file `-wal`/`-shm` residui vanno rimossi con il container giù;
+2. **rimuovere** il DB e i suoi side file `-wal`/`-shm` (container già fermo), poi ripristinare
+   **su un file nuovo** con la **sqlite backup API** (`python -I` su uno script di scratch,
+   `sqlite3.connect(backup).backup(sqlite3.connect(<file nuovo>))`). Mai un backup API sopra un
+   file esistente che potrebbe portarsi dietro un WAL residuo, e mai una copia di file;
 3. `docker compose up -d` con l'immagine pre-merge (`personalportfolio-backend:pre-0007`, via
    override o ritag su `:latest`) — **senza `--build`**, altrimenti torna l'immagine con `0007`;
 4. verifica: `alembic current` = `0006`, `/health` `phase:"14"` con `version` `0.1.0-phase14`,
    `PRAGMA integrity_check` = `ok`, conteggio transazioni pari a quello del backup.
+
+**Dopo un rollback non si ricostruisce da `master`**, che a quel punto contiene `0007`. Deciso con
+l'utente: la produzione **resta sull'immagine `:pre-0007`** finché il difetto non è corretto su un
+branch di fix, che poi arriva con un merge normale. Niente revert del merge: `master` non si tocca
+e la catena Alembic resta lineare.
 
 ## 10. Vincoli
 
