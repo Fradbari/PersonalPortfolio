@@ -134,7 +134,8 @@ def test_every_real_child_of_a_floor_name_is_at_or_above_warning():
             assert entry.getEffectiveLevel() >= logging.WARNING, (
                 f"{name}: livello efficace {entry.getEffectiveLevel()} sotto il pavimento"
             )
-    # Non vacuo: i figli reali di google/googleapiclient/urllib3/httpx ci sono davvero.
+    # Non vacuo: i figli reali di googleapiclient e google ci sono davvero (gli altri nomi del
+    # pavimento sono coperti dal ciclo sopra, ma senza garanzia di avere figli).
     assert any(n.startswith("googleapiclient.") for n in seen)
     assert any(n.startswith("google.") for n in seen)
 

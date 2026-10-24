@@ -281,5 +281,5 @@ def test_rebuild_fts_on_startup_logs_info_with_only_the_row_count(monkeypatch, f
     message = infos[0].getMessage()
     # Solo il conteggio: il messaggio e' esattamente questo, senza path ne' altri valori.
     assert message == "Indice transactions_fts ricostruito all'avvio: 3 righe."
-    assert str(fts_engine.url.database) not in message
+    assert "/" not in message and ".db" not in message
     assert not any(r.levelno >= logging.WARNING for r in capture.records)

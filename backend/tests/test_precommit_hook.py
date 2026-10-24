@@ -31,6 +31,8 @@ pytestmark = [
         _BASH is not None and "system32" in _BASH.lower(),
         reason="bash risolve alla shim WSL di System32",
     ),
+    # Nell'immagine Docker `parents[2]` non porta a `.githooks`: senza l'hook non c'e' nulla da provare.
+    pytest.mark.skipif(not HOOK.exists(), reason=".githooks/pre-commit non presente (immagine Docker)"),
 ]
 
 # Più grande della capacità di una pipe (64 KB): serve perché `git show` abbia ancora dati da
@@ -78,3 +80,4 @@ def test_legitimate_file_passes(tmp_path):
     """Non-regressione: un file legittimo non viene bloccato."""
     result = _run_hook(tmp_path, {"ok.txt": "contenuto innocuo\n" + BIG_FILLER})
     assert result.returncode == 0, result.stdout + result.stderr
+    assert "BLOCKED" not in result.stdout

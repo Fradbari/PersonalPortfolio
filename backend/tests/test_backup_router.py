@@ -411,6 +411,7 @@ def test_gdrive_test_malformed_token_is_auth_invalid_and_leaks_nothing(tmp_path,
     assert body["outcome"] == "auth_invalid" and body["ok"] is False
     assert body["message"] == drive_module.outcome_message("auth_invalid")
     _assert_no_sentinel(resp.text, token)
+    # caplog vuoto per costruzione: il percorso non logga
     _assert_no_sentinel(caplog.text, token)
 
 

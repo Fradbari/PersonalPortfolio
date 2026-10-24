@@ -175,6 +175,7 @@ def test_auth_missing_message_is_outcome_message_and_leaks_nothing(tmp_path, mon
     resp = client.post("/backup")
     last = client.get("/backup/last")
 
+    # caplog vuoto per costruzione: il percorso non logga
     assert resp.json()["drive_uploaded"] is False
     assert resp.json()["drive_error"] == outcome_message("auth_missing")
     assert "service account" not in resp.json()["drive_error"].lower()
@@ -269,9 +270,9 @@ def test_retention_failure_after_upload_message_does_not_contradict_uploaded(tmp
     assert last["drive_uploaded"] is True
     assert last["drive_outcome"] == "permission_denied"
     assert last["message"] == body["drive_error"]
+    assert "stage=cleanup" in caplog.text
     for text in (resp.text, str(last), caplog.text):
         assert SENTINEL not in text and token_path not in text and SENTINEL_PATH not in text
-    assert "stage=cleanup" in caplog.text
 
 
 def test_retention_404_is_folder_not_found(tmp_path, monkeypatch):

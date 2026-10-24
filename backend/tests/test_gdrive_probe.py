@@ -153,6 +153,7 @@ def test_loader_error_is_auth_invalid(monkeypatch, sa_path, caplog, exc_type):
         res = run_gdrive_probe(sa_path, FOLDER)
     assert (res.outcome, res.stage) == ("auth_invalid", "config")
     assert_clean(res, sa_path)
+    # caplog vuoto per costruzione: il percorso non logga
     assert FOLDER not in caplog.text and sa_path not in caplog.text and SA_NAME not in caplog.text
 
 

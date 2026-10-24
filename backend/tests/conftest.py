@@ -18,13 +18,15 @@ Deliberatamente NON usata: eseguire `backend/alembic/env.py` (via
 chiama `run_env()`). Il file `env.py` importa `app.db`/`app.config` e, al fondo, esegue
 sempre `run_migrations_online()`, che costruisce il **proprio** engine con
 `engine_from_config(config.get_section(...))` leggendo `sqlalchemy.url` — cioe' l'URL di
-produzione (`settings.db_url`), impostato da `env.py` stesso alla riga 12. Anche
-`config.attributes['connection']` NON e' un'alternativa valida per lo stesso motivo:
-`run_migrations_online()` non esamina mai `config.attributes`. Imboccare una di queste
-due strade farebbe girare la migration sul DB di produzione invece che su `tmp_path`,
-**senza alcun errore visibile** (il file esiste, la migration ci scrive sopra "con
-successo") — da cui la scelta di non toccare `env.py` per niente e replicare qui solo le
-due chiamate che servono (`configure` + `run_migrations`).
+produzione (`settings.db_url`), impostato da `env.py` stesso (`config.set_main_option`).
+Senza una connessione esterna la migration girerebbe sul DB di produzione invece che su
+`tmp_path`, **senza alcun errore visibile** (il file esiste, la migration ci scrive sopra
+"con successo"). Da T5 `env.py` legge anche `config.attributes.get("connection")` (ricetta
+standard Alembic, usata da `test_chat_session_ids.py`): con una connessione passata li'
+l'engine proprio non viene creato. Questa fixture sceglie comunque di non eseguire
+`env.py` e di replicare solo le due chiamate che servono (`configure` +
+`run_migrations`): nessun PRAGMA FK di `env.py` e nessun rischio di ricadere nel ramo con
+l'URL di produzione se la connessione non viene passata.
 
 LIMITE NOTO, dichiarato invece che solo saputo: `alembic/env.py:8` importa `app.db`
 PRIMA ancora di `app.models` (riga 9), e `app.db` costruisce l'engine di produzione **al

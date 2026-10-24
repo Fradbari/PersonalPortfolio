@@ -49,11 +49,13 @@ def _pragma(connection: Connection, statement: str) -> list:
     """PRAGMA sul cursore DBAPI grezzo, non via `connection.exec_driver_sql`.
 
     In SQLAlchemy 2.0 ogni `execute` fa autobegin lato SQLAlchemy (pysqlite in modalita'
-    legacy non emette BEGIN per un PRAGMA, quindi il PRAGMA avrebbe comunque effetto), e
-    la connessione risulterebbe "in transazione" quando `context.configure()` la esamina:
-    Alembic la tratterebbe come transazione del chiamante e non committerebbe mai le
-    migration, che il `with connectable.connect()` annullerebbe alla chiusura. Il cursore
-    grezzo lascia intatto lo stato transazionale di SQLAlchemy in entrambi i rami."""
+    legacy non emette BEGIN per un PRAGMA, quindi il PRAGMA avrebbe comunque effetto). Qui
+    `context.configure()` gira PRIMA dei PRAGMA, ma `context.begin_transaction()` dopo: la
+    transazione di Alembic partirebbe su una connessione che SQLAlchemy considera gia' in
+    transazione, aperta da un `execute` che non e' suo, e il commit a fine blocco non
+    sarebbe piu' garantito (nel ramo con engine proprio, il `with connectable.connect()`
+    annullerebbe le migration alla chiusura). Il cursore grezzo non tocca lo stato
+    transazionale di SQLAlchemy, in entrambi i rami."""
     cursor = connection.connection.cursor()
     try:
         cursor.execute(statement)

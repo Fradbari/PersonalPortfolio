@@ -32,6 +32,8 @@ const NETWORK_ERROR_MESSAGE =
 // `fetch` rifiuta con `TypeError` ("Failed to fetch") quando la rete o il server non rispondono:
 // solo quello diventa un ApiError con status 0 e messaggio in italiano. Ogni altro errore, in
 // particolare l'`AbortError` (DOMException) di un AbortSignal, viene rilanciato invariato.
+// Assunzione: i path sono relativi e costanti (mai costruiti da input), quindi un `TypeError` di
+// `fetch` e' davvero un errore di rete / backend non raggiungibile, non un URL malformato.
 async function safeFetch(path: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(path, init)
