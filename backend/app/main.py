@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.1", lifespan=lifespan)
 
 app.include_router(imports.router)
 app.include_router(categories.router)

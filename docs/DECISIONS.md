@@ -1474,7 +1474,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   corretta in T2 (verificato con grep su `backend/app`): oggi **nell'app non esiste alcun
   `logger.info`** — nemmeno l'esito del rebuild FTS5 all'avvio (`main.py:_rebuild_fts_on_startup`),
   che non logga il successo. Il debito è quindi anche di contenuto, non solo di configurazione:
-  T2 aggiunge un `logger.info` (solo il conteggio delle righe indicizzate, nessun valore di
+  T2 aggiunge un `logger.info` (solo il conteggio delle righe di `transactions` reindicizzate — il `COUNT(*)` di una tabella FTS5 external-content legge la content table —, nessun valore di
   config) al successo del rebuild, ed è l'INFO che la verifica e2e fa comparire in
   `docker logs pp-debt-backend`. Non è un bug introdotto dal Blocco C, ma ne limita la diagnosi in produzione (debito 4, deciso fuori da C il 2026-10-14).
   La soluzione ovvia — alzare il livello globale a `DEBUG` quando serve diagnosticare — è
@@ -1540,6 +1540,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   ottenibile **per nessuna via dall'applicazione** — chi dovesse davvero leggerlo deve farlo fuori
   dal container e fuori dal repository, consapevolmente. Nuova superficie da mantenere: l'elenco
   dei logger del pavimento, protetto da un test parametrizzato che fallisce se un livello scende.
+  **Limite noto** (review T2): il pavimento è fatto di soli livelli e si applica all'avvio. Una
+  variabile d'ambiente dell'operatore, `GOOGLE_SDK_PYTHON_LOGGING_SCOPE`, fa sì che
+  `google.api_core.client_logging.setup_logging` imposti DEBUG, un handler proprio e
+  `propagate=False` sui logger Google: in quel caso il pavimento non ha effetto. È una scelta
+  esplicita dell'operatore (non un percorso dell'app) e `drive.py` usa `googleapiclient`, quindi il
+  rischio è basso; non va impostata sul container.
   Il footgun già documentato resta valido e va riletto insieme a questo ADR: `_alembic_config()` in
   `backend/app/backup.py` **non** passa `alembic.ini` a `Config`, altrimenti
   `fileConfig(disable_existing_loggers=True)` spegnerebbe proprio questa configurazione a ogni

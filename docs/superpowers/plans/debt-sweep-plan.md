@@ -506,12 +506,12 @@ Debito 6. File: `frontend/vite.config.ts` — il `bypass` del proxy `/backup` co
 stack di produzione.
 
 **Il dev server Vite deve puntare a 8001.** Il `proxy` di `frontend/vite.config.ts` ha
-`http://localhost:8000` scritto a mano in nove punti: 8000 è la porta della produzione. Due vie
+`http://localhost:8000` scritto a mano in dieci punti (nove nella prima stesura del piano; contate 10 in T9): 8000 è la porta della produzione. Due vie
 ammesse, da **dichiarare nel ledger** quale si è usata:
 
 - preferita: leggere il target da una variabile d'ambiente con default 8000
   (`process.env.PP_PROXY_TARGET ?? 'http://localhost:8000'`), in un'unica costante usata dalle
-  nove chiavi — è una modifica committabile e riusabile. **Mai il prefisso `VITE_`**: quelle
+  dieci chiavi — è una modifica committabile e riusabile. **Mai il prefisso `VITE_`**: quelle
   variabili vengono esposte al bundle servito al client, e l'indirizzo di un backend di prova non
   ha ragione di finirci. `vite.config.ts` gira in Node e legge `process.env` senza prefisso;
 - altrimenti: modifica temporanea del file **non committata**, da ripristinare prima del commit e
