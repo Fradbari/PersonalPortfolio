@@ -26,8 +26,25 @@ function resolveErrorMessage(body: unknown, status: number): string {
   return `Errore HTTP ${status}`
 }
 
+const NETWORK_ERROR_MESSAGE =
+  'Impossibile contattare il server. Controlla che il backend sia avviato e la connessione di rete.'
+
+// `fetch` rifiuta con `TypeError` ("Failed to fetch") quando la rete o il server non rispondono:
+// solo quello diventa un ApiError con status 0 e messaggio in italiano. Ogni altro errore, in
+// particolare l'`AbortError` (DOMException) di un AbortSignal, viene rilanciato invariato.
+async function safeFetch(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init)
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new ApiError(0, NETWORK_ERROR_MESSAGE)
+    }
+    throw err
+  }
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, {
+  const res = await safeFetch(path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
   })
@@ -52,7 +69,7 @@ export const api = {
 export async function uploadFile<T>(path: string, file: File): Promise<T> {
   const formData = new FormData()
   formData.append('file', file)
-  const res = await fetch(path, { method: 'POST', body: formData })
+  const res = await safeFetch(path, { method: 'POST', body: formData })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     throw new ApiError(res.status, body.detail)
