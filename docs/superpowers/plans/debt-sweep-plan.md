@@ -614,10 +614,18 @@ Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richies
 
 **Il DB vivo passa a `0007` solo dopo il merge**, in questa sequenza e **solo su ok dell'utente**:
 
+0. **controllo preventivo, dentro il container** (`docker exec pp-backend python -c "..."`, stessa
+   ragione del §4: il DB è in WAL su bind mount): `PRAGMA foreign_key_check` **vuoto** e
+   `PRAGMA integrity_check` = `ok` sul DB vivo. `env.py` esegue `foreign_key_check` su **tutto** il
+   DB a ogni avvio (review finale, I-1): un riferimento pendente preesistente farebbe terminare il
+   `CMD` e il container andrebbe in loop. **Esito non vuoto → STOP**, niente merge dell'immagine;
 1. backup preventivo dallo stack di produzione ancora a `0006` — **via `POST /backup`**, cioè
    fatto dal backend stesso dall'interno del container, non da un comando sull'host (stessa
    ragione del §4: un bind mount con WAL non si apre dall'host). Verificare `drive_uploaded` e la
-   coppia `.db`/`.xlsx` in `backups/`;
+   coppia `.db`/`.xlsx` in `backups/`. **Poi copiare quella coppia** in
+   `data/archive/portfolio-pre-0007-<data>.db` (+ `.xlsx`): sono file di backup, non il DB vivo,
+   non sono in WAL, la copia da host è sicura. La rotazione (`backup_retention`, configurabile da
+   `/settings`) non deve poter far uscire dal perimetro l'unica copia pre-migration;
 2. **ritaggare l'immagine di produzione pre-merge** come punto di ritorno:
    `docker tag personalportfolio-backend:latest personalportfolio-backend:pre-0007`, e annotare
    l'id (`docker image inspect ... --format '{{.Id}}'`). Senza questo tag il rebuild del passo 4
@@ -634,12 +642,14 @@ riportato a `0006` — esattamente ciò da cui si sta tornando indietro. Sequenz
 container **fermo**:
 
 1. `docker compose down`;
-2. **rimuovere** il DB e i suoi side file `-wal`/`-shm` (container già fermo), poi ripristinare
-   **su un file nuovo** con la **sqlite backup API** (`python -I` su uno script di scratch,
+2. **spostare** il DB a `0007` e i suoi side file `-wal`/`-shm` (container già fermo) in
+   `data/archive/portfolio-0007-failed-<ts>.db` (+ `-wal`/`-shm`): è l'unica copia dello stato
+   fallito, utile alla diagnosi, **non si cancella**; poi ripristinare
+   **su un file nuovo** (il path originale, ora libero) con la **sqlite backup API** (`python -I` su uno script di scratch,
    `sqlite3.connect(backup).backup(sqlite3.connect(<file nuovo>))`). Mai un backup API sopra un
    file esistente che potrebbe portarsi dietro un WAL residuo, e mai una copia di file.
    Qui — a differenza del §4 — l'host va bene: il container è **fermo**, nessun altro processo
-   tiene il DB, e i side file sono già stati rimossi al punto precedente, quindi non c'è alcuno
+   tiene il DB, e i side file sono già stati spostati al punto precedente, quindi non c'è alcuno
    stato WAL condiviso fra host e VM da tenere coerente;
 3. **ritag obbligatorio** `docker tag personalportfolio-backend:pre-0007
    personalportfolio-backend:latest`, poi `docker compose up -d` **senza `--build`**. Il ritag

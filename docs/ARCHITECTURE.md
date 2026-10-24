@@ -523,7 +523,8 @@ Emersi durante il Blocco C e **non** risolti da esso. Ognuno richiede un task pr
    si rigenera solo dopo import e restore. Documentato in SECURITY.md; correggerlo è una scelta di
    prodotto (refresh costoso vs privacy), non un task meccanico.
 8. ☑ **CHIUSO in debt-sweep (T5, revision `0007`, ADR-0037)** — **Id di sessione riusato** (review finale C, M5, parcheggiato): `chat_sessions.id` senza
-   `AUTOINCREMENT`, SQLite riusa l'id appena cancellato. Scenario: tab A con `?sessione=7`, tab B
+   `AUTOINCREMENT`, SQLite riusa l'id appena cancellato. (La frase finale "non copre il restore"
+   è superata da ADR-0037 p.4: il restore riceve `0007` da ADR-0034.) Scenario: tab A con `?sessione=7`, tab B
    cancella la 7 e ne apre una nuova che riprende l'id 7; un follow-up dal tab A si accoda alla
    chat di B. Rischio basso (single-user). Il rimedio è una revision `0007` con
    `sqlite_autoincrement=True`, che però non copre il restore: decisione di prodotto, non meccanica.
@@ -581,12 +582,16 @@ STATO
   esplicito dell'utente, --no-ff, niente push). Sul branch: phase "14" / 0.1.0-phase14.1,
   441 test + 2 skip, alembic heads = 0007. Se `git branch` mostra `debt-sweep` non mergiato:
   il merge e il passo post-merge sono la prossima azione, entrambi su ok dell'utente.
-- Passo post-merge sul DB vivo (piano §9, solo su ok): backup preventivo via POST /backup (dal
-  container), `PRAGMA foreign_key_check` e integrity_check sul DB, ritag
-  `personalportfolio-backend:latest` → `personalportfolio-backend:pre-0007`, poi
+- Passo post-merge sul DB vivo (piano §9, solo su ok): PRIMA `PRAGMA foreign_key_check` (deve essere
+  vuoto: env.py lo esegue su tutto il DB a ogni avvio, un pendente preesistente manderebbe il
+  container in loop) e integrity_check, via `docker exec pp-backend python -c ...`; poi backup
+  preventivo via POST /backup (dal container) e copia della coppia in
+  `data/archive/portfolio-pre-0007-<data>.db`; ritag
+  `personalportfolio-backend:latest` → `personalportfolio-backend:pre-0007`; poi
   `docker compose down` + `up -d --build` (applica 0007), verifica in sola lettura. Rollback: NON
-  via POST /backup/restore (ri-applicherebbe 0007); container fermo, sqlite backup API su file
-  nuovo, ritag `:pre-0007` → `:latest`, `up -d` senza --build. L'immagine
+  via POST /backup/restore (ri-applicherebbe 0007); container fermo, il DB a 0007 si SPOSTA in
+  `data/archive/portfolio-0007-failed-<ts>.db` (non si cancella), sqlite backup API su file nuovo,
+  ritag `:pre-0007` → `:latest`, `up -d` senza --build. L'immagine
   `personalportfolio-backend:pre-0007` RESTA come rete di sicurezza: si rimuove solo dopo un
   periodo di stabilità sul DB vivo, la cui durata decide l'utente. Non è un residuo da pulire
   insieme ai tag `:debt*`: nessuno la cancella d'iniziativa.

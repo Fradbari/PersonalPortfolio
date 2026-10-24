@@ -1606,7 +1606,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      False`; con pysqlite in modalità legacy un DDL prima del primo DML gira in autocommit,
      uno dopo rotola indietro con la transazione): l'atomicità vale dal primo DML in poi, e il
      `CREATE TABLE _alembic_tmp_chat_sessions` iniziale resta committato anche se la migration
-     fallisce. Per questo `upgrade()` e `downgrade()` aprono con una guardia: una tabella
+     fallisce (quando `0007` è il primo step del run; da un restore `0002 → head` l'`UPDATE` di
+     `alembic_version` degli step precedenti ha già aperto la transazione, e tutto è atomico). Per questo `upgrade()` e `downgrade()` aprono con una guardia: una tabella
      temporanea residua **vuota** si elimina, una con **righe** blocca con errore esplicito e
      nessun DROP (potrebbero essere le uniche copie delle sessioni). Il prezzo è che `env.py`
      — finora un file di sola infrastruttura — acquista una responsabilità semantica, applicata a
@@ -1650,4 +1651,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   ri-applicherebbe `0007` sul file appena riportato a `0006`. Si torna indietro a container fermo,
   ripristinando il file con la sqlite backup API e riavviando l'immagine pre-merge. Il frontend non
   cambia: un id inesistente produce già un 404 gestito, e ora quel 404 è l'esito **certo** invece
-  che probabile.
+  che probabile. **Effetto collaterale del p.3 da conoscere** (review finale, I-1): il
+  `PRAGMA foreign_key_check` di `env.py` guarda **tutto** il DB a **ogni** esecuzione — anche
+  senza migration da applicare — e gira dopo il commit delle migration. Un riferimento pendente
+  **preesistente** (non creato da una migration) farebbe terminare il `CMD` del container
+  (`alembic upgrade head && uvicorn`, con `restart: unless-stopped` va in loop) e farebbe
+  rispondere 500 al restore pur con migration già applicate. Oggi improbabile (le FK dell'app sono
+  accese, nessun writer `sqlite3` grezzo, i DB restaurabili noti sono puliti); mitigato dal
+  controllo preventivo del §9 sul DB vivo; il rimedio nel codice (fallire solo sulle righe nuove
+  rispetto a quelle presenti prima delle migration) è il debito 16 di ARCHITECTURE.md.
