@@ -1461,3 +1461,106 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   cartella dentro un'altra il probe resta `ok` (conferma il p.3: `drive.file` è legato al file, non
   alla posizione). Avviso "app non verificata" alla schermata di consenso: **non comparso**
   (app risultata registrata), come atteso con soli scope non-sensitive (p.4): domanda chiusa.
+
+## ADR-0036 — Logging applicativo: livello configurabile da `LOG_LEVEL`, pavimento WARNING sui logger di terze parti (applica la regola 7 / ADR-0027 p.6)
+
+- Status: Accepted — Fase: `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) —
+  Data: 2026-10-24
+- Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T2)
+- Contesto: verificato sul codice — in tutto `backend/` **non esiste** alcun `logging.basicConfig`
+  né `dictConfig`. I logger `app.*` ereditano quindi il root, che senza configurazione sta a
+  `WARNING`: in `docker logs` compaiono solo i warning (per esempio `Probe Drive fallito in
+  <stage>`), mentre ogni `logger.info` dell'app — incluso l'esito del rebuild FTS5 all'avvio
+  (`main.py:_rebuild_fts_on_startup`) — **non viene emesso affatto**. Non è un bug introdotto dal
+  Blocco C, ma ne limita la diagnosi in produzione (debito 4, deciso fuori da C il 2026-10-14).
+  La soluzione ovvia — alzare il livello globale a `DEBUG` quando serve diagnosticare — è
+  **vietata**: la review finale del Blocco C ha accertato che `googleapiclient.discovery` logga a
+  `DEBUG` la riga `URL being requested` contenente la query `'<folder_id>' in parents`, cioè il
+  valore di `GDRIVE_BACKUP_FOLDER_ID`, che la regola 7 tiene fuori da ogni superficie osservabile
+  (ADR-0027 p.6, blacklist confermata da ADR-0035). Un livello DEBUG globale farebbe uscire un
+  identificatore di risorsa privata dai log del container.
+- Decisione:
+  1. **Un modulo dedicato**, `backend/app/logging_config.py`, con una sola funzione
+     `configure_logging(level=None)`, chiamata a livello di modulo da `backend/app/main.py` subito
+     dopo gli import. Non dentro il `lifespan`: i log emessi durante l'import dei router andrebbero
+     persi. La chiamata resta effettiva sotto uvicorn, che configura i **propri** logger con
+     `disable_existing_loggers: False` e non installa handler sul root.
+  2. **`LOG_LEVEL` è una variabile d'ambiente** (`log_level: str = "INFO"` in `app/config.py`),
+     **non** una chiave della whitelist `/settings`. Sta con `db_path`, `replica_path`,
+     `backup_dir`: configurazione di infrastruttura, non preferenza utente. La regola 6
+     (`/settings` unico punto di configurazione **esposto all'utente**) non è toccata: nessuna
+     pagina costruisce un pannello proprio, e il valore non compare nella UI.
+  3. **Validazione con fallback**: un valore non riconosciuto (`"verbose"`, `""`, `"12"`) non
+     solleva e non spegne il logging — si ricade su `INFO` e si emette un `warning` che nomina il
+     valore rifiutato. Un typo in una variabile d'ambiente non deve rendere cieco il backend.
+  4. **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`, su
+     `googleapiclient`, `googleapiclient.discovery`, `httplib2`, `google_auth_httplib2`,
+     `google.auth`, `urllib3` — `setLevel(max(level, WARNING))`. I primi quattro sono la catena
+     che costruisce e firma le richieste Drive; `google.auth` e `urllib3` sono sulla stessa catena
+     e loggano URL e header a DEBUG. L'elenco è una **lista chiusa nel codice**, non una
+     convenzione: una libreria nuova che logghi segreti va aggiunta qui, con il suo test.
+  5. **Fixture di isolamento nella suite**: `configure_logging` ha effetto globale sul processo;
+     una fixture in `conftest.py` salva e ripristina livelli e handler toccati, altrimenti
+     l'ordine dei test diventa significativo.
+- Conseguenze: la diagnosi in produzione torna possibile (`LOG_LEVEL=DEBUG` sul solo backend) senza
+  aprire la strada alla fuga del folder id; il costo è che il DEBUG delle librerie Google non è
+  ottenibile **per nessuna via dall'applicazione** — chi dovesse davvero leggerlo deve farlo fuori
+  dal container e fuori dal repository, consapevolmente. Nuova superficie da mantenere: l'elenco
+  dei logger del pavimento, protetto da un test parametrizzato che fallisce se un livello scende.
+  Il footgun già documentato resta valido e va riletto insieme a questo ADR: `_alembic_config()` in
+  `backend/app/backup.py` **non** passa `alembic.ini` a `Config`, altrimenti
+  `fileConfig(disable_existing_loggers=True)` spegnerebbe proprio questa configurazione a ogni
+  restore.
+
+## ADR-0037 — `chat_sessions.id` con `AUTOINCREMENT`: nessun riuso di id, copertura del restore e limite dichiarato (specializza ADR-0032, si appoggia ad ADR-0034)
+
+- Status: Accepted — Fase: `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) —
+  Data: 2026-10-24
+- Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T5)
+- Contesto: `chat_sessions.id` è un `INTEGER PRIMARY KEY` senza `AUTOINCREMENT` (revision `0006`),
+  quindi SQLite riusa il rowid più alto appena liberato. Scenario reale su single-user, trovato
+  dalla review finale del Blocco C (M5, parcheggiato): il tab A ha in URL `?sessione=7`; dal tab B
+  l'utente cancella la sessione 7 e ne apre una nuova, che riprende l'id 7; un follow-up inviato
+  dal tab A **si accoda alla chat del tab B** invece di ricevere il 404 che la UI sa già gestire.
+  Rischio basso, conseguenza silenziosa: due conversazioni distinte si fondono senza errore.
+- Decisione:
+  1. **Revision `0007`**: `chat_sessions` ricreata con `sqlite_autoincrement=True`
+     (`AUTOINCREMENT` sulla chiave primaria), che obbliga SQLite a tenere il massimo storico in
+     `sqlite_sequence` e a non riusare mai un id. `__table_args__` corrispondente su
+     `ChatSession` in `app/models.py`, così la metadata resta la verità anche per
+     `create_all()`.
+  2. **Deroga esplicita e circoscritta alla regola "nessun `batch_alter_table`"** nata con 0005 e
+     ribadita in 0006. La regola nasce per proteggere `transactions`: un ALTER via batch su quella
+     tabella la ricrea e **droppa i 3 trigger FTS** di 0005. Qui la batch
+     (`recreate="always"`, `table_kwargs={"sqlite_autoincrement": True}`) tocca **solo**
+     `chat_sessions`, che non ha trigger né indici propri e non è sorgente di alcun indice FTS.
+     La deroga vale per questa revision e questa tabella; non si estende.
+  3. **Perché non cancella i messaggi a cascata**: `chat_messages.session_id` ha
+     `ON DELETE CASCADE`, ma il `PRAGMA foreign_keys=ON` vive sul listener di `app/db.py`, legato
+     all'engine **dell'applicazione**. Alembic costruisce il proprio engine in
+     `env.py:run_migrations_online()` (`engine_from_config`, `NullPool`), e `conftest.py` un
+     `create_engine` nudo: in entrambi i casi le FK **non sono enforced** durante la migration, e
+     il `DROP TABLE chat_sessions` interno alla batch non propaga nulla. Questa è una proprietà
+     verificata, non un auspicio: i test di 0007 asseriscono che le righe di `chat_messages`
+     sopravvivano, che `PRAGMA foreign_key_list(chat_messages)` punti ancora a `chat_sessions`,
+     che `PRAGMA foreign_key_check` sia vuoto e che `PRAGMA integrity_check` dia `ok`.
+  4. **Copertura del restore**: nessun passo nuovo. ADR-0034 impone già
+     copia → `alembic upgrade head` → rebuild FTS → refresh replica, quindi un backup a `0006`
+     restaurato riceve `0007` sul file appena sovrascritto; copiando le righe nella tabella nuova,
+     SQLite semina `sqlite_sequence` a `MAX(id)` da sé. Un backup preso a `0007` porta
+     `sqlite_sequence` **dentro il file** (è una tabella interna come le altre), quindi conserva
+     il massimo storico per intero.
+  5. **Limite dichiarato e accettato**: un id cancellato **prima** che venisse preso un backup a
+     `0006` resta riusabile dopo il restore di quel backup. Un file `0006` non registra da nessuna
+     parte il massimo storico, e nessuna informazione nel file permette di ricostruirlo (le
+     cascate hanno già rimosso i messaggi delle sessioni cancellate). Accettato perché il restore
+     è **già** un rollback dichiarato della cronologia chat: si torna allo stato del backup, id
+     compresi. L'alternativa scartata — un contatore persistente in `settings` usato dal router
+     come pavimento — sposterebbe in logica applicativa una garanzia che SQLite dà da solo, per
+     coprire il solo caso di un restore da uno schema ormai superato.
+- Conseguenze: chiude il debito 8. Il costo è una tabella ricreata in migration (operazione a
+  rischio contenuto ma non nullo su SQLite) e una deroga da tenere stretta: ogni futura batch va
+  giustificata allo stesso modo, e `test_fts_triggers.py` resta il canary che nessuno inverte.
+  Dopo il merge il DB vivo passa a `0007` all'avvio del container, con backup preventivo e su ok
+  esplicito dell'utente (sequenza nel §9 del piano). Il frontend non cambia: un id inesistente
+  produce già un 404 gestito, e ora quel 404 è l'esito **certo** invece che probabile.
