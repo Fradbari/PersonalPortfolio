@@ -1651,12 +1651,20 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   ri-applicherebbe `0007` sul file appena riportato a `0006`. Si torna indietro a container fermo,
   ripristinando il file con la sqlite backup API e riavviando l'immagine pre-merge. Il frontend non
   cambia: un id inesistente produce già un 404 gestito, e ora quel 404 è l'esito **certo** invece
-  che probabile. **Effetto collaterale del p.3 da conoscere** (review finale, I-1): il
-  `PRAGMA foreign_key_check` di `env.py` guarda **tutto** il DB a **ogni** esecuzione — anche
-  senza migration da applicare — e gira dopo il commit delle migration. Un riferimento pendente
-  **preesistente** (non creato da una migration) farebbe terminare il `CMD` del container
-  (`alembic upgrade head && uvicorn`, con `restart: unless-stopped` va in loop) e farebbe
-  rispondere 500 al restore pur con migration già applicate. Oggi improbabile (le FK dell'app sono
-  accese, nessun writer `sqlite3` grezzo, i DB restaurabili noti sono puliti); mitigato dal
-  controllo preventivo del §9 sul DB vivo; il rimedio nel codice (fallire solo sulle righe nuove
-  rispetto a quelle presenti prima delle migration) è il debito 16 di ARCHITECTURE.md.
+  che probabile. **Rettifica al p.3 (review finale, I-1; chiude il debito 16)**: nella prima
+  stesura il `PRAGMA foreign_key_check` di `env.py` guardava **tutto** il DB a **ogni**
+  esecuzione, anche senza migration da applicare: un riferimento pendente **preesistente** (non
+  creato da una migration) avrebbe terminato il `CMD` del container (`alembic upgrade head &&
+  uvicorn`, con `restart: unless-stopped` va in loop). Ora il check gira **solo se in quel run
+  sono state applicate migration**, cioè la revision del DB letta (via `get_current_heads()`, che
+  rilegge `alembic_version` a ogni chiamata, senza cache) prima di `run_migrations()` è diversa da
+  quella letta dopo. Nessuna migration in sospeso = nessun check = nessun loop all'avvio. Il
+  messaggio d'errore, quando il check gira e trova righe, indica **tabella, tabella padre e numero
+  di righe pendenti**, mai rowid né valori. Conseguenze da conoscere: (i) il check resta globale
+  quando gira, quindi un orfano preesistente fa fallire il run che applica migration (per
+  esempio il restore di un backup a `0006`, o il passaggio del DB vivo a `0007`: per questo il §9
+  del piano ha il controllo preventivo); (ii) il fallimento non annulla le migration, già
+  committate: il run successivo non ha nulla da applicare, quindi non ripete il check e il
+  container riparte (un solo avvio fallito, il segnale resta nel log di quel run); (iii)
+  `alembic current` non fa più il check, `alembic stamp` e `downgrade` lo fanno scattare perché
+  cambiano la revision.

@@ -617,8 +617,9 @@ Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richies
 0. **controllo preventivo, dentro il container** (`docker exec pp-backend python -c "..."`, stessa
    ragione del §4: il DB è in WAL su bind mount): `PRAGMA foreign_key_check` **vuoto** e
    `PRAGMA integrity_check` = `ok` sul DB vivo. `env.py` esegue `foreign_key_check` su **tutto** il
-   DB a ogni avvio (review finale, I-1): un riferimento pendente preesistente farebbe terminare il
-   `CMD` e il container andrebbe in loop. **Esito non vuoto → STOP**, niente merge dell'immagine;
+   DB **dopo ogni run che applica migration** (rettifica ADR-0037 p.3, debito 16): un riferimento
+   pendente preesistente farebbe fallire proprio il run 0006→0007 (la migration resta committata,
+   il container esce una volta e al riavvio riparte). **Esito non vuoto → STOP**, niente rebuild;
 1. backup preventivo dallo stack di produzione ancora a `0006` — **via `POST /backup`**, cioè
    fatto dal backend stesso dall'interno del container, non da un comando sull'host (stessa
    ragione del §4: un bind mount con WAL non si apre dall'host). Verificare `drive_uploaded` e la

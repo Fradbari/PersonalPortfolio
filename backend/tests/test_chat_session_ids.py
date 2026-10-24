@@ -1,6 +1,6 @@
 """`chat_sessions` con AUTOINCREMENT (revision 0007, ADR-0037) e FK governate in `env.py`.
 
-Quattro gruppi, tutti su DB di scratch in `tmp_path` (mai `data/portfolio.db` per scrivere):
+Cinque gruppi, tutti su DB di scratch in `tmp_path` (mai `data/portfolio.db` per scrivere):
 - rosso->verde (falliscono senza 0007): id non riusato, upgrade da 0006 con dati, downgrade;
 - non-regressione / caratterizzazione (verdi anche a 0006): schema di `chat_sessions`
   invariato salvo AUTOINCREMENT, canary dei trigger FTS, limite dichiarato di ADR-0037 p.5;
@@ -9,18 +9,26 @@ Quattro gruppi, tutti su DB di scratch in `tmp_path` (mai `data/portfolio.db` pe
   transazione -> errore esplicito;
 - tabella temporanea orfana (ADR-0037 p.3): il CREATE della tmp della batch gira in
   autocommit e sopravvive a un fallimento a meta'; vuota -> rimossa e la migration riesce
-  (upgrade e downgrade), con righe -> errore esplicito e nulla toccato.
+  (upgrade e downgrade), con righe -> errore esplicito e nulla toccato;
+- `foreign_key_check` condizionato (debito 16): gira solo se il run ha applicato migration.
+  DB gia' a head con un riferimento pendente preesistente -> upgrade riuscito e DB intatto;
+  migration applicata su un DB con pendenti -> errore con tabella e conteggio, senza valori;
+  stato FK del chiamante invariato in entrambi i casi.
 
 Le migration dei gruppi 1, 2 e 4 passano per `run_alembic_upgrade` di `conftest.py`
 (EnvironmentContext proprio, FK spente perche' `create_engine` nudo); quelle del terzo per
-`alembic/env.py`, l'unico punto in cui le FK sono governate.
+`alembic/env.py`, l'unico punto in cui le FK sono governate. Il quinto prepara i DB con
+`run_alembic_upgrade` e mette alla prova solo l'upgrade successivo, via `alembic/env.py`:
+`run_alembic_upgrade` non esegue `env.py` e quindi non vedrebbe mai il check.
 """
+import re
 import sqlite3
 from pathlib import Path
 
 import pytest
 import sqlalchemy
 from alembic import command
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, event, text
 
 from app.backup import _alembic_config, upgrade_schema_to_head
@@ -629,3 +637,201 @@ def test_downgrade_drops_empty_orphan_tmp_table(tmp_path):
             assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         engine.dispose()
+
+
+# --- foreign_key_check condizionato (debito 16) ----------------------------------------
+
+# Valori distintivi delle righe pendenti: nessuno deve comparire nel messaggio d'errore.
+_ORPHAN_MESSAGES = ((4242, 98765), (4243, 98766))  # (id in chat_messages, session_id inesistente)
+_ORPHAN_MAP = (3131, 55555)  # (id in category_map, category_id inesistente)
+_ORPHAN_CONTENT = "contenuto-orfano"
+_ORPHAN_SOURCE_NAME = "nome-orfano"
+_ORPHAN_CREATED_AT = "2025-12-31 23:59:58"
+
+
+def _head_revision() -> str:
+    """Head della catena (oggi 0007): i test restano validi quando la head avanza."""
+    return ScriptDirectory.from_config(_alembic_config()).get_current_head()
+
+
+def _scratch_db_at_head(tmp_path: Path, name: str = "head.db") -> Path:
+    """Come `_scratch_db_at_0006`, ma migrato a head prima del seed."""
+    db_path = tmp_path / name
+    engine = create_engine(_url(db_path), future=True)
+    try:
+        with engine.connect() as conn:
+            run_alembic_upgrade(conn)
+            conn.commit()
+        with engine.begin() as conn:
+            _seed_chat(conn)
+    finally:
+        engine.dispose()
+    return db_path
+
+
+def _insert_dangling(db_path: Path, *, category_map: bool = False) -> None:
+    """Riferimenti pendenti PREESISTENTI, non creati da alcuna migration: scritti con
+    `sqlite3` grezzo, dove una connessione nuova ha `PRAGMA foreign_keys` = 0, quindi gli
+    INSERT passano senza riga padre. Due `chat_messages` verso sessioni inesistenti e,
+    a richiesta, una `category_map` verso una categoria inesistente."""
+    conn = sqlite3.connect(db_path)
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0
+        for message_id, session_id in _ORPHAN_MESSAGES:
+            conn.execute(
+                "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
+                "VALUES (?, ?, 'user', ?, ?)",
+                (message_id, session_id, _ORPHAN_CONTENT, _ORPHAN_CREATED_AT),
+            )
+        if category_map:
+            conn.execute(
+                "INSERT INTO category_map (id, source, source_name, category_id) "
+                "VALUES (?, 'my_finance', ?, ?)",
+                (_ORPHAN_MAP[0], _ORPHAN_SOURCE_NAME, _ORPHAN_MAP[1]),
+            )
+        conn.commit()
+        dangling = conn.execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        conn.close()
+    assert len(dangling) == len(_ORPHAN_MESSAGES) + (1 if category_map else 0)  # precondizione
+
+
+def _file_state(db_path: Path) -> dict:
+    """Fotografia logica del file via `sqlite3` grezzo (nessuna connessione SQLAlchemy
+    resta aperta): versione, schema completo, righe delle tabelle con i pendenti,
+    `sqlite_sequence` se esiste, esito di `foreign_key_check`."""
+    queries = {
+        "version": "SELECT version_num FROM alembic_version",
+        "schema": "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
+        "sessions": "SELECT * FROM chat_sessions ORDER BY id",
+        "messages": "SELECT * FROM chat_messages ORDER BY id",
+        "category_map": "SELECT * FROM category_map ORDER BY id",
+        "dangling": "PRAGMA foreign_key_check",
+    }
+    conn = sqlite3.connect(db_path)
+    try:
+        state = {name: conn.execute(sql).fetchall() for name, sql in queries.items()}
+        has_sequence = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'"
+        ).fetchone()[0]
+        state["sequence"] = (
+            conn.execute("SELECT name, seq FROM sqlite_sequence ORDER BY name").fetchall() if has_sequence else None
+        )
+        return state
+    finally:
+        conn.close()
+
+
+def _point_env_to(monkeypatch, db_path: Path) -> list:
+    """Come in FK (a): `settings.db_path` sul file di scratch (env.py ne ricava l'URL a ogni
+    esecuzione) e spy su `engine_from_config` che registra l'URL risolto e poi crea
+    l'engine davvero. L'URL registrato prova che `env.py` e' girato, e sul file giusto."""
+    monkeypatch.setattr(settings, "db_path", str(db_path))
+    urls: list = []
+    original_engine_from_config = sqlalchemy.engine_from_config
+
+    def _spy(configuration, *args, **kwargs):
+        urls.append(configuration.get("sqlalchemy.url"))
+        return original_engine_from_config(configuration, *args, **kwargs)
+
+    monkeypatch.setattr(sqlalchemy, "engine_from_config", _spy)
+    return urls
+
+
+def test_preexisting_dangling_reference_at_head_does_not_block_upgrade(tmp_path, monkeypatch):
+    """Debito 16 (a), R->V: DB gia' a head con riferimenti pendenti preesistenti.
+    `upgrade_schema_to_head()` e' lo stesso `alembic upgrade head` del CMD del container e
+    del restore (ADR-0034): non c'e' nulla da applicare, quindi niente check, nessuna
+    eccezione e DB identico (versione, schema, righe, `sqlite_sequence`, pendenti compresi:
+    il check non li "ripara" ne' li tocca).
+
+    Rosso sul codice precedente: il check girava a ogni esecuzione di `env.py` e sollevava
+    RuntimeError (container in loop con `restart: unless-stopped`, 500 al restore)."""
+    db_path = _scratch_db_at_head(tmp_path)
+    _insert_dangling(db_path, category_map=True)
+    before = _file_state(db_path)
+    assert before["version"] == [(_head_revision(),)]  # precondizione: nulla da applicare
+    urls = _point_env_to(monkeypatch, db_path)
+
+    assert upgrade_schema_to_head() == 0
+
+    assert urls == [_url(db_path)]  # env.py e' girato davvero, sul file di scratch
+    assert _file_state(db_path) == before
+
+
+def test_dangling_reference_after_applied_migration_fails_without_row_values(tmp_path, monkeypatch):
+    """Debito 16 (b), R->V: DB a 0006 con riferimenti pendenti (due `chat_messages` verso
+    sessioni inesistenti, una `category_map` verso una categoria inesistente). L'upgrade
+    applica 0007, quindi il check gira e fallisce. Il messaggio nomina tabella, tabella
+    padre e numero di righe per gruppo, MAI rowid ne' valori delle righe (CLAUDE.md
+    regola 7).
+
+    Rosso sul codice precedente: il messaggio riportava le tuple grezze di
+    `foreign_key_check` (rowid compresi) e nessun conteggio per tabella."""
+    db_path = _scratch_db_at_0006(tmp_path)
+    _insert_dangling(db_path, category_map=True)
+    sessions_before, messages_before = _snapshot(db_path)
+    urls = _point_env_to(monkeypatch, db_path)
+
+    with pytest.raises(RuntimeError, match="foreign_key_check non vuoto dopo le migration") as excinfo:
+        upgrade_schema_to_head()
+
+    message = str(excinfo.value)
+    assert "chat_messages -> chat_sessions: 2 righe pendenti" in message
+    assert "category_map -> categories: 1 riga pendente" in message
+    forbidden = [str(value) for pair in (*_ORPHAN_MESSAGES, _ORPHAN_MAP) for value in pair]
+    forbidden += [_ORPHAN_CONTENT, _ORPHAN_SOURCE_NAME, _ORPHAN_CREATED_AT, "my_finance"]
+    for value in forbidden:
+        assert value not in message, f"valore di una riga nel messaggio d'errore: {value!r}"
+    # Gli unici numeri ammessi sono i conteggi: un rowid o un id di riga ne aggiungerebbe altri.
+    assert sorted(re.findall(r"\d+", message)) == ["1", "2"]
+    assert urls == [_url(db_path)]
+
+    # Stato dopo il fallimento, ricavato dal sorgente (il main lo conferma eseguendo il test):
+    # il check gira DOPO `run_migrations()` e su SQLite ogni step ha la propria transazione
+    # (`transactional_ddl = False`), committata a fine step. Quindi la migration resta
+    # applicata e la RuntimeError segnala i pendenti senza annullarla; i dati non cambiano.
+    after = _file_state(db_path)
+    assert after["version"] == [(_head_revision(),)]
+    assert "AUTOINCREMENT" in next(row[3] for row in after["schema"] if row[1] == "chat_sessions").upper()
+    assert len(after["dangling"]) == 3
+    assert _snapshot(db_path) == (sessions_before, messages_before)
+
+    # Conseguenza da conoscere: il segnale e' uno solo. Il rerun (riavvio del container,
+    # restore successivo) non ha piu' nulla da applicare e quindi non ripete il check.
+    assert upgrade_schema_to_head() == 0
+    assert _file_state(db_path) == after
+
+
+@pytest.mark.parametrize("fk_on", [True, False], ids=["on-resta-on", "off-resta-off"])
+@pytest.mark.parametrize("scenario", ["head", "0006"], ids=["a-gia-a-head", "b-migration-applicata"])
+def test_caller_foreign_keys_state_restored_with_dangling_reference(tmp_path, monkeypatch, scenario, fk_on):
+    """Debito 16 (c): stato FK del chiamante invariato con riferimenti pendenti, sia quando
+    il check non gira (DB gia' a head: upgrade riuscito) sia quando gira e solleva (DB a
+    0006: il ripristino passa dal percorso d'errore). Stesso schema di FK (c): connessione
+    esterna via `config.attributes["connection"]`, nessuna transazione aperta (la versione
+    di partenza si legge dal file PRIMA di aprire la connessione: una `conn.execute` farebbe
+    autobegin e Alembic tratterebbe la connessione come gia' in transazione)."""
+    db_path = _scratch_db_at_head(tmp_path) if scenario == "head" else _scratch_db_at_0006(tmp_path)
+    _insert_dangling(db_path)
+    version_before = _file_state(db_path)["version"]
+    own_engine_calls = _forbid_own_engine(monkeypatch, tmp_path)
+    expected = 1 if fk_on else 0
+
+    engine = _engine_with_fk(db_path, on=fk_on)
+    try:
+        with engine.connect() as conn:
+            assert _foreign_keys(conn) == expected
+            if scenario == "head":
+                _upgrade_on(conn)  # nessuna migration da applicare -> nessun check
+                assert _foreign_keys(conn) == expected
+                assert [(_version(conn),)] == version_before
+            else:
+                with pytest.raises(RuntimeError, match="chat_messages -> chat_sessions: 2 righe pendenti"):
+                    _upgrade_on(conn)
+                assert _foreign_keys(conn) == expected
+                assert _version(conn) == _head_revision()  # la migration e' girata su questa connessione
+    finally:
+        engine.dispose()
+
+    assert own_engine_calls == []

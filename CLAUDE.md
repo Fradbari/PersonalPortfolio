@@ -45,8 +45,8 @@ F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6
 **Fase corrente: rientro del debito tecnico `debt-sweep` — branch COMPLETO, IN ATTESA DI MERGE**
 (ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
 [docs/superpowers/plans/debt-sweep-plan.md](docs/superpowers/plans/debt-sweep-plan.md)). Sul branch:
-**441 test + 2 skip**, `alembic heads` = `0007`, `phase` `"14"` / `app.version` `0.1.0-phase14.1`.
-Chiude i debiti 1-4, 6, 8-11 (e conferma il 5); resta aperto il 7 e ne nascono 12-16 (elenco in
+**447 test + 2 skip**, `alembic heads` = `0007`, `phase` `"14"` / `app.version` `0.1.0-phase14.1`.
+Chiude i debiti 1-4, 6, 8-11 (e conferma il 5); resta aperto il 7 e ne nascono 12-15 e 17 (il 16 è già chiuso; elenco in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §"Debito tecnico aperto"). **Merge `--no-ff` e passo
 post-merge sul DB vivo (0006 → 0007) solo su ok esplicito dell'utente, niente push**: sequenza,
 rollback e immagine `personalportfolio-backend:pre-0007` (da non cancellare d'iniziativa) nel
