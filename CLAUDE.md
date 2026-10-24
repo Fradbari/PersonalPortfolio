@@ -42,16 +42,19 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: rientro del debito tecnico `debt-sweep` — branch COMPLETO, IN ATTESA DI MERGE**
-(ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
-[docs/superpowers/plans/debt-sweep-plan.md](docs/superpowers/plans/debt-sweep-plan.md)). Sul branch:
-**447 test + 2 skip**, `alembic heads` = `0007`, `phase` `"14"` / `app.version` `0.1.0-phase14.1`.
-Chiude i debiti 1-4, 6, 8-11 (e conferma il 5); resta aperto il 7 e ne nascono 12-15 e 17 (il 16 è già chiuso; elenco in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §"Debito tecnico aperto"). **Merge `--no-ff` e passo
-post-merge sul DB vivo (0006 → 0007) solo su ok esplicito dell'utente, niente push**: sequenza,
-rollback e immagine `personalportfolio-backend:pre-0007` (da non cancellare d'iniziativa) nel
-"Prompt di ripresa". Novità da ricordare: `LOG_LEVEL` (env, fuori da `/settings`) con pavimento
-WARNING su 8 logger di terze parti; `alembic/env.py` governa le FK per tutte le migration.
+**Fase corrente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
+(2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
+[docs/superpowers/plans/debt-sweep-plan.md](docs/superpowers/plans/debt-sweep-plan.md), §11 "Esito").
+Merge `--no-ff` `c3e9283` su `master`; **447 test + 2 skip**, `alembic heads` = `0007`, `phase`
+`"14"` / `app.version` `0.1.0-phase14.1`. Il DB vivo è passato a `0007` (§9 eseguita: backup in
+`data/archive/portfolio-pre-0007-20261024.db`, conteggi invariati, FK check vuoto). L'immagine
+`personalportfolio-backend:pre-0007` (a `0006`) **resta** come rete di sicurezza: si rimuove solo dopo
+un periodo di stabilità deciso dall'utente, mai d'iniziativa. Chiusi i debiti 1-6, 8-11, 16; aperti il 7
+(replica Metabase) e 12-15, 17 (elenco in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §"Debito tecnico
+aperto"). Novità: `LOG_LEVEL` (env, fuori da `/settings`) con pavimento WARNING su 8 logger di terze
+parti; `alembic/env.py` governa le FK per tutte le migration (`foreign_key_check` solo se nel run sono
+state applicate migration). Prossimi passi dal "Prompt di ripresa" in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (caricamento dati mese per mese, F7 parcheggiata).
 
 **Fase precedente: rimedio Drive (ADR-0035) MERGIATO in `master`** (`e40d381` + `f0e3f43`, `--no-ff`, non
 pushato; **385 test + 2 skip**, `alembic heads` = `0006`, `phase` `"14"`). Il DB vivo è in caricamento mese
