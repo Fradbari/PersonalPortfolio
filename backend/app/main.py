@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -47,6 +48,10 @@ def _rebuild_fts_on_startup() -> None:
         return
     try:
         rebuild_fts_index(engine)
+        with Session(engine) as session:
+            indexed = session.execute(text("SELECT COUNT(*) FROM transactions_fts")).scalar_one()
+        # Solo il conteggio: nessun path, id o valore di configurazione (regola 7).
+        logger.info("Indice transactions_fts ricostruito all'avvio: %d righe.", indexed)
     except Exception as exc:  # l'indice non deve bloccare l'avvio
         logger.error("Rebuild di transactions_fts all'avvio fallito (non bloccante): %s", exc)
 

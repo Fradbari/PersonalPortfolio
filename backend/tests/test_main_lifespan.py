@@ -26,6 +26,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import main as main_module
 from app.db import Base
+from app.logging_config import configure_logging
 from app.models import Settings, Transaction
 from app.services import settings as settings_service
 from app.services.search import sqlite_has_fts5
@@ -234,3 +235,51 @@ def test_lifespan_rebuild_failure_logs_error_and_does_not_raise(monkeypatch, fts
         record.levelno == logging.ERROR and "rebuild" in record.message.lower()
         for record in caplog.records
     )
+
+
+class _InfoCapture(logging.Handler):
+    """Cattura i record emessi sul logger `app.main` (a livello DEBUG: filtra il logger)."""
+
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+def test_rebuild_fts_on_startup_logs_info_with_only_the_row_count(monkeypatch, fts_engine):
+    """Il rebuild riuscito all'avvio emette UN INFO col solo conteggio delle righe indicizzate
+    (visibile in `docker logs`). Niente `caplog`: `configure_logging()` usa `force=True` e
+    rimuoverebbe l'handler installato prima, quindi l'handler di cattura si attacca al
+    logger `app.main` DOPO la configurazione (regola di test_logging_config.py)."""
+    _patch_engine(monkeypatch, fts_engine)
+
+    Session = sessionmaker(bind=fts_engine, future=True)
+    with Session() as session:
+        for n in range(3):
+            session.add(
+                Transaction(
+                    date=datetime(2026, 3, 1 + n), amount=10.0 + n, currency="EUR", type="expense",
+                    category_raw="Alimentari", account="principale", comment=f"pranzo {n}",
+                    tag=None, source="my_finance", hash_dedup=f"lifespan-info-{n}",
+                )
+            )
+        session.commit()
+
+    configure_logging("INFO")
+    capture = _InfoCapture()
+    app_logger = logging.getLogger("app.main")
+    app_logger.addHandler(capture)
+    try:
+        main_module._rebuild_fts_on_startup()
+    finally:
+        app_logger.removeHandler(capture)
+
+    infos = [r for r in capture.records if r.levelno == logging.INFO]
+    assert len(infos) == 1
+    message = infos[0].getMessage()
+    # Solo il conteggio: il messaggio e' esattamente questo, senza path ne' altri valori.
+    assert message == "Indice transactions_fts ricostruito all'avvio: 3 righe."
+    assert str(fts_engine.url.database) not in message
+    assert not any(r.levelno >= logging.WARNING for r in capture.records)

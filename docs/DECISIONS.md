@@ -1470,9 +1470,13 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Contesto: verificato sul codice — in tutto `backend/` **non esiste** alcun `logging.basicConfig`
   né `dictConfig`. I logger `app.*` ereditano quindi il root, che senza configurazione sta a
   `WARNING`: in `docker logs` compaiono solo i warning (per esempio `Probe Drive fallito in
-  <stage>`), mentre ogni `logger.info` dell'app — incluso l'esito del rebuild FTS5 all'avvio
-  (`main.py:_rebuild_fts_on_startup`) — **non viene emesso affatto**. Non è un bug introdotto dal
-  Blocco C, ma ne limita la diagnosi in produzione (debito 4, deciso fuori da C il 2026-10-14).
+  <stage>`), mentre ogni `logger.info` dell'app **non verrebbe emesso affatto**. Premessa
+  corretta in T2 (verificato con grep su `backend/app`): oggi **nell'app non esiste alcun
+  `logger.info`** — nemmeno l'esito del rebuild FTS5 all'avvio (`main.py:_rebuild_fts_on_startup`),
+  che non logga il successo. Il debito è quindi anche di contenuto, non solo di configurazione:
+  T2 aggiunge un `logger.info` (solo il conteggio delle righe indicizzate, nessun valore di
+  config) al successo del rebuild, ed è l'INFO che la verifica e2e fa comparire in
+  `docker logs pp-debt-backend`. Non è un bug introdotto dal Blocco C, ma ne limita la diagnosi in produzione (debito 4, deciso fuori da C il 2026-10-14).
   La soluzione ovvia — alzare il livello globale a `DEBUG` quando serve diagnosticare — è
   **vietata**: la review finale del Blocco C ha accertato che `googleapiclient.discovery` logga a
   `DEBUG` la riga `URL being requested` contenente la query `'<folder_id>' in parents`, cioè il
@@ -1591,7 +1595,14 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      **Scartato `op.get_context().autocommit_block()` dentro la migration**: spezzerebbe la
      transazione di `0007` a metà, e una ricreazione di tabella interrotta lascerebbe il DB con
      `_alembic_tmp_chat_sessions` e senza `chat_sessions`. L'atomicità della singola migration
-     vale più della comodità di risolvere il problema dove si manifesta. Il prezzo è che `env.py`
+     vale più della comodità di risolvere il problema dove si manifesta. **Precisazione
+     verificata**: il DDL di `0007` **non** è transazionale (`SQLiteImpl.transactional_ddl =
+     False`; con pysqlite in modalità legacy un DDL prima del primo DML gira in autocommit,
+     uno dopo rotola indietro con la transazione): l'atomicità vale dal primo DML in poi, e il
+     `CREATE TABLE _alembic_tmp_chat_sessions` iniziale resta committato anche se la migration
+     fallisce. Per questo `upgrade()` e `downgrade()` aprono con una guardia: una tabella
+     temporanea residua **vuota** si elimina, una con **righe** blocca con errore esplicito e
+     nessun DROP (potrebbero essere le uniche copie delle sessioni). Il prezzo è che `env.py`
      — finora un file di sola infrastruttura — acquista una responsabilità semantica, applicata a
      **tutte** le migration e non solo a `0007`: in cambio nessuna migration futura dovrà più
      ricordarsene.
