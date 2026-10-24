@@ -128,8 +128,10 @@ class Settings(Base):
 
 
 class ChatSession(Base):
-    """Sessione di chat AI persistita (F14, ADR-0032)."""
+    """Sessione di chat AI persistita (F14, ADR-0032). `AUTOINCREMENT` (revision 0007,
+    ADR-0037): un id cancellato non viene mai riassegnato a una sessione nuova."""
     __tablename__ = "chat_sessions"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
