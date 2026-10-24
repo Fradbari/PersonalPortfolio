@@ -1,14 +1,17 @@
 """`chat_sessions` con AUTOINCREMENT (revision 0007, ADR-0037) e FK governate in `env.py`.
 
-Tre gruppi, tutti su DB di scratch in `tmp_path` (mai `data/portfolio.db` per scrivere):
+Quattro gruppi, tutti su DB di scratch in `tmp_path` (mai `data/portfolio.db` per scrivere):
 - rosso->verde (falliscono senza 0007): id non riusato, upgrade da 0006 con dati, downgrade;
 - non-regressione / caratterizzazione (verdi anche a 0006): schema di `chat_sessions`
   invariato salvo AUTOINCREMENT, canary dei trigger FTS, limite dichiarato di ADR-0037 p.5;
 - percorso reale delle FK (ADR-0037 p.3): restore via `upgrade_schema_to_head()`, upgrade su
   una connessione con FK accese, stato del chiamante invariato, connessione gia' in
-  transazione -> errore esplicito.
+  transazione -> errore esplicito;
+- tabella temporanea orfana (ADR-0037 p.3): il CREATE della tmp della batch gira in
+  autocommit e sopravvive a un fallimento a meta'; vuota -> rimossa e la migration riesce
+  (upgrade e downgrade), con righe -> errore esplicito e nulla toccato.
 
-Le migration dei primi due gruppi passano per `run_alembic_upgrade` di `conftest.py`
+Le migration dei gruppi 1, 2 e 4 passano per `run_alembic_upgrade` di `conftest.py`
 (EnvironmentContext proprio, FK spente perche' `create_engine` nudo); quelle del terzo per
 `alembic/env.py`, l'unico punto in cui le FK sono governate.
 """
@@ -492,3 +495,137 @@ def test_connection_in_open_transaction_raises_before_migrating(tmp_path, monkey
         engine.dispose()
 
     assert own_engine_calls == []
+
+
+# --- tabella temporanea orfana (preambolo di 0007) --------------------------------------
+
+_TMP_TABLE = "_alembic_tmp_chat_sessions"
+
+
+def _create_orphan_tmp(conn, *, autoincrement: bool, rows: tuple = ()) -> None:
+    """Simula il residuo di un'esecuzione fallita a meta': la tmp con lo schema che le da'
+    la batch (con AUTOINCREMENT in upgrade, senza in downgrade), committata da sola."""
+    if autoincrement:
+        columns = "id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "
+        pk = ""
+    else:
+        columns = "id INTEGER NOT NULL, "
+        pk = ", PRIMARY KEY (id)"
+    conn.exec_driver_sql(
+        f'CREATE TABLE "{_TMP_TABLE}" ({columns}title VARCHAR NOT NULL, '
+        f"created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL{pk})"
+    )
+    for row_id, title in rows:
+        conn.execute(
+            text(
+                f'INSERT INTO "{_TMP_TABLE}" (id, title, created_at, updated_at) '
+                "VALUES (:id, :t, '2026-01-01 10:00:00', '2026-01-01 10:00:00')"
+            ),
+            {"id": row_id, "t": title},
+        )
+
+
+def _has_tmp(conn) -> bool:
+    return bool(
+        conn.execute(
+            text("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = :n"), {"n": _TMP_TABLE}
+        ).scalar_one()
+    )
+
+
+def _tmp_rows(conn) -> list:
+    return [tuple(r) for r in conn.execute(text(f'SELECT id, title FROM "{_TMP_TABLE}" ORDER BY id'))]
+
+
+def test_upgrade_drops_empty_orphan_tmp_table(tmp_path):
+    """Orfana (a): DB a 0006 con sessioni e messaggi piu' una tmp vuota rimasta da un
+    tentativo fallito. Senza il preambolo la batch fallisce su "already exists" (e il
+    container va in loop); con il preambolo la tmp sparisce e l'upgrade riesce."""
+    db_path = _scratch_db_at_0006(tmp_path)
+    engine = create_engine(_url(db_path), future=True)
+    try:
+        with engine.begin() as conn:
+            _create_orphan_tmp(conn, autoincrement=True)
+        with engine.connect() as conn:
+            assert _has_tmp(conn) and _tmp_rows(conn) == []  # precondizione
+            sessions_before, messages_before = _sessions(conn), _messages(conn)
+        assert len(messages_before) == 6
+
+        with engine.connect() as conn:
+            run_alembic_upgrade(conn)
+            conn.commit()
+
+        with engine.connect() as conn:
+            assert not _has_tmp(conn)
+            assert "AUTOINCREMENT" in _table_sql(conn).upper()
+            assert _sessions(conn) == sessions_before
+            assert _messages(conn) == messages_before
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+            assert conn.exec_driver_sql("PRAGMA integrity_check").scalar() == "ok"
+            assert _sequence(conn) == 3
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_refuses_non_empty_orphan_tmp_table(tmp_path):
+    """Orfana (b): una tmp CON righe non e' il residuo vuoto del CREATE in autocommit e
+    potrebbe contenere le uniche copie delle sessioni: niente DROP, errore esplicito.
+    Si asserisce il messaggio della RuntimeError del preambolo: senza di esso l'errore
+    sarebbe l'OperationalError "already exists" della batch e il test resterebbe rosso."""
+    db_path = _scratch_db_at_0006(tmp_path)
+    engine = create_engine(_url(db_path), future=True)
+    try:
+        with engine.begin() as conn:
+            _create_orphan_tmp(conn, autoincrement=True, rows=((7, "copia unica"), (8, "altra copia")))
+        with engine.connect() as conn:
+            tmp_before = _tmp_rows(conn)
+            sessions_before, messages_before = _sessions(conn), _messages(conn)
+        assert tmp_before == [(7, "copia unica"), (8, "altra copia")]  # precondizione
+
+        with engine.connect() as conn:
+            with pytest.raises(
+                RuntimeError, match=r"tabella temporanea residua _alembic_tmp_chat_sessions non e' vuota \(2 righe\)"
+            ) as excinfo:
+                run_alembic_upgrade(conn)
+        assert "nessun DROP eseguito" in str(excinfo.value)
+        assert "intervento manuale" in str(excinfo.value)
+
+        with engine.connect() as conn:
+            assert _tmp_rows(conn) == tmp_before
+            assert _version(conn) == "0006"
+            assert "AUTOINCREMENT" not in _table_sql(conn).upper()
+            assert _sessions(conn) == sessions_before
+            assert _messages(conn) == messages_before
+    finally:
+        engine.dispose()
+
+
+def test_downgrade_drops_empty_orphan_tmp_table(tmp_path):
+    """Orfana (c): stesso preambolo sul downgrade. DB a 0007 con dati e una tmp vuota
+    senza AUTOINCREMENT (lo schema che le darebbe la batch del downgrade)."""
+    db_path = tmp_path / "downgrade_orphan.db"
+    engine = create_engine(_url(db_path), future=True)
+    try:
+        with engine.connect() as conn:
+            run_alembic_upgrade(conn, "0007")
+            conn.commit()
+        with engine.begin() as conn:
+            _seed_chat(conn)
+            _create_orphan_tmp(conn, autoincrement=False)
+        with engine.connect() as conn:
+            assert _has_tmp(conn) and _tmp_rows(conn) == []  # precondizione
+            sessions_before, messages_before = _sessions(conn), _messages(conn)
+
+        with engine.connect() as conn:
+            run_alembic_downgrade(conn, "0006")
+            conn.commit()
+
+        with engine.connect() as conn:
+            assert not _has_tmp(conn)
+            assert _version(conn) == "0006"
+            assert "AUTOINCREMENT" not in _table_sql(conn).upper()
+            assert _sessions(conn) == sessions_before
+            assert _messages(conn) == messages_before
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    finally:
+        engine.dispose()
