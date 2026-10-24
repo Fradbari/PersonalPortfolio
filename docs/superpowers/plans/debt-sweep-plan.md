@@ -50,8 +50,11 @@ Fatti accertati leggendo il codice, non dedotti:
 - `backend/alembic/env.py:32-45` — Alembic costruisce il **proprio** engine con
   `engine_from_config(...)`: il listener `PRAGMA foreign_keys=ON` di `app/db.py:19` è legato
   all'engine dell'app e **non** si applica alle migration. Idem in `backend/tests/conftest.py`
-  (`create_engine` nudo). Ricreare `chat_sessions` non cancella quindi a cascata `chat_messages`
-  — da blindare comunque con un test, non da dare per scontato.
+  (`create_engine` nudo). Oggi quindi ricreare `chat_sessions` non cancella a cascata
+  `chat_messages`, ma **per caso, non per decisione**: la garanzia si dà in `env.py` (FK portate a
+  `OFF` fuori transazione, con rilettura e errore esplicito se il PRAGMA non ha effetto,
+  `foreign_key_check` finale, stato del chiamante ripristinato — ADR-0037 p.3, T5) e si blinda con
+  test, non si lascia dipendere dal chiamante.
 - `backend/tests/conftest.py` espone già `run_alembic_upgrade` / `run_alembic_downgrade` e la
   fixture `fts_engine` (DB su `tmp_path` migrato a head): è l'infrastruttura dei test di 0007.
 - `frontend/package.json` ha già `@radix-ui/react-alert-dialog`, ma
@@ -379,10 +382,10 @@ non dimostrano il fix):
   la norma: fissa la finestra, non ne prova la chiusura. Vale sia per il restore di un backup a
   `0006` sia per il passaggio del DB vivo a `0007` (§9).
 
-**Tre test sul percorso reale delle FK** — il listener `PRAGMA foreign_keys=ON` di `app/db.py:19`
+**Quattro test sul percorso reale delle FK** — il listener `PRAGMA foreign_keys=ON` di `app/db.py:19`
 è registrato **sull'istanza** `engine` (riga 12), non sulla classe `Engine`: verificato, nessun
 `event.listens_for(Engine, ...)` esiste nel progetto. Gli engine di Alembic e dei test girano
-quindi con le FK spente — ma per caso, non per decisione. Questi tre test, insieme al rimedio in
+quindi con le FK spente — ma per caso, non per decisione. Questi quattro test, insieme al rimedio in
 `env.py` descritto in (b), rendono la cosa indipendente dal chiamante.
 
 - **FK (a)** — percorso del restore, in-process: `upgrade_schema_to_head()` (`app/backup.py`,
@@ -390,13 +393,15 @@ quindi con le FK spente — ma per caso, non per decisione. Questi tre test, ins
   passa per `alembic/env.py`, non per `run_alembic_upgrade` di `conftest.py`. `env.py:12` ricava
   l'URL da `settings.db_url`, cioè da `app.config.settings.db_path`, **letto a ogni esecuzione di
   `env.py`**: il test punta quel path al file di scratch (monkeypatch sull'istanza `settings`
-  condivisa). Asserzioni: ritorna `1`; `chat_messages` integra; `sqlite_sequence` = `MAX(id)`;
-  `alembic_version` = `0007` **sul file di scratch**; e **`data/portfolio.db` non cambia**, con
-  `mtime` e `size` confrontati prima e dopo — è la rete che impedisce a un monkeypatch sbagliato
-  di migrare il DB vivo. Due dettagli obbligatori:
-  - **`pytest.mark.skipif` se `data/portfolio.db` non esiste** (CI, clone pulito, macchina di un
-    altro): senza il file, l'asserzione `mtime`/`size` non ha oggetto e il test darebbe un errore
-    invece di un salto onesto;
+  condivisa). Il test **gira sempre**, su DB di scratch, anche dove `data/portfolio.db` non
+  esiste. Asserzioni: ritorna `1`; `chat_messages` integra; `sqlite_sequence` = `MAX(id)`;
+  `alembic_version` = `0007` **sul file di scratch**; e, **se `data/portfolio.db` esiste**,
+  `mtime` e `size` di quel file sono invariati prima e dopo — è la rete che impedisce a un
+  monkeypatch sbagliato di migrare il DB vivo. Due dettagli obbligatori:
+  - **solo l'asserzione `mtime`/`size` è condizionata alla presenza di `data/portfolio.db`** (CI,
+    clone pulito, macchina di un altro: senza il file non ha oggetto); **non** si salta l'intero
+    test con `skipif`, perché il resto non dipende dal file vivo e perderlo toglierebbe la
+    copertura del percorso del restore proprio dove la CI lo gira;
   - **spy su `engine_from_config`** (`backend/alembic/env.py:33`) per asserire che l'URL
     effettivamente risolto punti al **file di scratch**. `mtime` e `size` dicono che il DB vivo
     non è cambiato, non che la migration sia finita dove doveva: senza lo spy, un `env.py` che
@@ -413,7 +418,10 @@ quindi con le FK spente — ma per caso, non per decisione. Questi tre test, ins
   (`connectable = config.attributes.get("connection", None)`, e se `None` il ramo attuale
   invariato) e, **solo per SQLite e prima di `context.begin_transaction()`**:
   1. legge lo stato corrente di `PRAGMA foreign_keys`;
-  2. lo imposta a `OFF` — fuori transazione, dove il PRAGMA ha davvero effetto;
+  2. lo imposta a `OFF` — fuori transazione, dove il PRAGMA ha davvero effetto — e **rilegge il
+     valore**: se non è `0` solleva un errore esplicito (dentro una transazione aperta il PRAGMA è
+     un **no-op silenzioso**, e proseguire lascerebbe le FK accese con la cascata di `0007`
+     pronta a partire);
   3. dopo `run_migrations()`, esegue `PRAGMA foreign_key_check`: se torna una riga, **errore**,
      perché una migration ha lasciato un riferimento pendente;
   4. **ripristina lo stato letto al punto 1** — non forza `ON`: se il chiamante le aveva spente,
@@ -423,6 +431,10 @@ quindi con le FK spente — ma per caso, non per decisione. Questi tre test, ins
   metà, e una ricreazione di tabella interrotta lascerebbe il DB con `_alembic_tmp_chat_sessions`
   e senza `chat_sessions`. L'atomicità della singola migration vale più della comodità.
   `ADR-0037 p.3` è riscritto di conseguenza.
+- **FK (d)** — PRAGMA no-op: connessione esterna già **dentro una transazione aperta** con FK
+  accese (il `PRAGMA foreign_keys=OFF` non ha effetto) → `env.py` solleva l'errore esplicito del
+  punto 2 e `chat_messages` resta integra (nessuna migration è partita). Rosso→verde: senza la
+  rilettura la migration procederebbe e la cascata cancellerebbe i messaggi.
 - **FK (c)** — stato del chiamante invariato: dopo l'upgrade, `PRAGMA foreign_keys` sulla
   connessione passata vale **esattamente quello che valeva prima**, provato nei due versi (ON che
   resta ON, OFF che resta OFF).
@@ -431,7 +443,20 @@ quindi con le FK spente — ma per caso, non per decisione. Questi tre test, ins
 
 Il main presenta, con output reale: suite completa verde; `alembic heads` = una sola riga;
 `upgrade head` + `downgrade` fino a `0002` su DB scratch con i 3 trigger FTS ricreati; output del
-test dell'hook. Si prosegue solo con l'ok dell'utente.
+test dell'hook; e la **prova generale di `0007` sullo stack `pp-debt`** (§4: copia del DB vivo
+fatta dentro `pp-backend`, migrata a `0007` **all'avvio** del container di prova), con letture
+eseguite **dal container `pp-debt-backend`** (mai dall'host sul file, mai su `pp-backend`):
+
+- `alembic current` = `0007`;
+- `PRAGMA foreign_key_check` **vuoto**;
+- `PRAGMA integrity_check` = `ok`;
+- `COUNT(*)` di `transactions`, `chat_sessions` e `chat_messages` **uguali** a quelli letti sulla
+  copia **prima** dell'avvio (i tre conteggi si registrano nel ledger, prima e dopo, con l'output
+  reale);
+- `sqlite_sequence` per `chat_sessions` = `MAX(id)` della copia (la finestra di ADR-0037 p.5 si
+  registra, non si corregge).
+
+Si prosegue solo con l'ok dell'utente.
 
 ## 7. Task — frontend
 

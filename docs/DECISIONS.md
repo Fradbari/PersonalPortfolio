@@ -1499,22 +1499,33 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      solleva e non spegne il logging — si ricade su `INFO` e si emette un `warning` che nomina il
      valore rifiutato. Un typo in una variabile d'ambiente non deve rendere cieco il backend.
   4. **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL` — `setLevel(max(level,
-     WARNING))` — su **nove** logger, in due famiglie:
-     - **catena Drive**: `googleapiclient`, `googleapiclient.discovery`, `httplib2`,
-       `google_auth_httplib2`, `google.auth`, `urllib3`. I primi quattro costruiscono e firmano le
-       richieste Drive; gli altri due sono sulla stessa catena e loggano URL e header a DEBUG.
-     - **catena AI**: `httpx`, `httpcore`, `google_genai`. `httpx` logga **a `INFO`** una riga per
-       ogni richiesta HTTP, quindi per ogni chiamata a Gemini: senza pavimento il default `INFO`
-       deciso al p.2 aprirebbe una superficie nuova proprio mentre ne chiude un'altra, e
-       `AI_API_KEY` è la terza voce della blacklist.
+     WARNING))` — su **otto nomi**, tutti verificati dentro l'immagine importando le librerie e
+     leggendo `logging.root.manager.loggerDict` (non dedotti dai nomi dei pacchetti). Si usano i
+     nomi **padre**: i figli ereditano per gerarchia solo se non hanno un livello proprio, e il
+     test controlla i figli reali. In due famiglie:
+     - **catena Drive**: `google` (nome padre, non `google.auth`: nel dict compaiono anche
+       `google.oauth2._client`, lo scambio di token, e `google.api_core`; copre `google.auth*`,
+       `google.oauth2*`, `google.api_core*`), `googleapiclient` (copre `.discovery`, che a DEBUG
+       logga la riga `URL being requested` con il folder id, e `.http`, `.model`, `._helpers`),
+       `google_auth_httplib2`, `urllib3`, più `httplib2`. **`httplib2` non usa `logging` affatto**
+       (verificato: nessun `getLogger`/`logging.` nei suoi sorgenti nell'immagine, e il nome non
+       compare nel dict dopo l'import): resta in lista per completezza, come pavimento
+       **difensivo e non attivo**, ed è l'unico nome atteso **assente** da `loggerDict`.
+     - **catena AI**: `google_genai` (con l'underscore: è così che si registra, `google.genai` non
+       esiste nel dict), `httpx`, `httpcore`. `httpx` logga **a `INFO`** una riga per ogni richiesta
+       HTTP, quindi per ogni chiamata a Gemini: senza pavimento il default `INFO` deciso al p.2
+       aprirebbe una superficie nuova proprio mentre ne chiude un'altra, e `AI_API_KEY` è la terza
+       voce della blacklist.
 
      L'elenco è una **lista chiusa nel codice**, non una convenzione: una libreria nuova che
-     logghi segreti va aggiunta qui, con il suo test.
+     logghi segreti va aggiunta qui, con il suo test. Un test di esistenza protegge dal rinominare
+     silenzioso di una libreria: ogni nome del pavimento, eccetto `httplib2`, **deve** comparire in
+     `loggerDict` dopo l'import.
   5. **Fixture di isolamento nella suite**: `configure_logging` ha effetto globale sul processo;
      una fixture in `conftest.py` salva e ripristina livelli e handler toccati, altrimenti
      l'ordine dei test diventa significativo.
   6. **I test del pavimento asseriscono sui livelli, non sui record**: `getEffectiveLevel()` e
-     `isEnabledFor(DEBUG)` sui nove nomi. Conseguenza diretta del `force=True` del p.1, che
+     `isEnabledFor(DEBUG)` sugli otto nomi. Conseguenza diretta del `force=True` del p.1, che
      rimuove e chiude gli handler del root — compreso quello che `caplog` installa prima del test:
      un'asserzione "nessun record" sarebbe verde per il motivo sbagliato. Dove serve osservare
      davvero l'emissione (i due test con valore sentinella, uno per famiglia), l'handler di
@@ -1566,7 +1577,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
      Decisione: **`backend/alembic/env.py`**, solo per SQLite e **prima** di
      `context.begin_transaction()`, (a) legge lo stato corrente di `PRAGMA foreign_keys`, (b) lo
-     porta a `OFF` — fuori transazione, dove il PRAGMA ha effetto — (c) dopo `run_migrations()`
+     porta a `OFF` — fuori transazione, dove il PRAGMA ha effetto — e **rilegge il valore**: se
+     non è `0` fallisce con un errore esplicito, perché `PRAGMA foreign_keys` è un **no-op
+     silenzioso dentro una transazione aperta** (una connessione esterna già in transazione
+     lascerebbe le FK accese senza alcun segnale, e la cascata di `0007` cancellerebbe i
+     messaggi) — (c) dopo `run_migrations()`
      esegue `PRAGMA foreign_key_check` e **fallisce** se torna una riga, (d) **ripristina lo
      stato letto in (a)**, senza forzare `ON`: un chiamante che le aveva spente le ritrova
      spente. `env.py` accetta inoltre una connessione esterna
@@ -1584,7 +1599,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      Coperto da test, non dato per buono: le righe di `chat_messages` sopravvivono,
      `PRAGMA foreign_key_list(chat_messages)` punta ancora a `chat_sessions`,
      `PRAGMA foreign_key_check` è vuoto, `PRAGMA integrity_check` dà `ok`, la migration regge su
-     una connessione con FK **accese**, e lo stato di `PRAGMA foreign_keys` del chiamante è
+     una connessione con FK **accese**, una connessione già in transazione (dove il PRAGMA è
+     no-op) produce l'errore esplicito invece di una cascata silenziosa, e lo stato di `PRAGMA foreign_keys` del chiamante è
      identico prima e dopo l'upgrade in entrambi i versi.
   4. **Copertura del restore**: nessun passo nuovo. ADR-0034 impone già
      copia → `alembic upgrade head` → rebuild FTS → refresh replica, quindi un backup a `0006`
