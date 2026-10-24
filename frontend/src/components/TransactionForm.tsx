@@ -1,6 +1,13 @@
 // frontend/src/components/TransactionForm.tsx
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -86,9 +93,34 @@ function emptyForm(): FormState {
   }
 }
 
+// Candidati al focus dentro il pannello; il filtro vero (disabled, tabindex -1,
+// nascosti) è in focusableIn(), perché i selettori CSS da soli non vedono
+// `display: none` ereditato né `visibility`.
+const FOCUSABLE_SELECTOR =
+  'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]'
+
+function focusableIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if ((el as HTMLButtonElement).disabled) return false
+    if (el.tabIndex < 0) return false
+    // getClientRects() è vuoto per display:none (anche ereditato); visibility
+    // nascosta lascia il box ma toglie il focus.
+    if (el.getClientRects().length === 0) return false
+    return getComputedStyle(el).visibility !== 'hidden'
+  })
+}
+
 export function TransactionForm() {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState<FormState>(emptyForm)
+
+  // Pannello del dialog (focus iniziale + trap) e pulsante d'apertura. Il pulsante
+  // "Nuova transazione" viene SMONTATO mentre il dialog è aperto e rimontato come
+  // nodo nuovo alla chiusura: il nodo salvato in `openerRef` è quindi quasi sempre
+  // scollegato al momento del restore, e `triggerRef` punta al sostituto.
+  const panelRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
 
   const queryClient = useQueryClient()
 
@@ -124,6 +156,79 @@ export function TransactionForm() {
     setOpen(false)
     setForm(emptyForm())
     createMutation.reset()
+  }
+
+  function openDialog(e: MouseEvent<HTMLButtonElement>) {
+    // Va salvato qui, non nell'effect: a effect eseguito il pulsante è già
+    // smontato e activeElement sarebbe <body>. Safari non dà focus al <button>
+    // cliccato (activeElement = body): in quel caso ricade su currentTarget.
+    const active = document.activeElement
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : e.currentTarget
+    setOpen(true)
+  }
+
+  // Focus iniziale all'apertura e restore alla chiusura. Il restore sta nella cleanup
+  // così copre TUTTI i modi di chiudere (Escape, backdrop, Annulla, salvataggio
+  // riuscito) senza ripeterlo in ognuno; la cleanup passiva gira dopo il commit, quindi
+  // il pulsante rimontato ha già `triggerRef` valorizzato.
+  useEffect(() => {
+    if (!open) return
+    const panel = panelRef.current
+    const initial = panel?.querySelector<HTMLElement>('#txn-date') ?? panel
+    initial?.focus()
+    return () => {
+      const opener = openerRef.current
+      openerRef.current = null
+      // Guardia: il nodo salvato può essere stato smontato nel frattempo (caso
+      // normale, vedi sopra) o aver perso il focus (disabled): in tal caso si
+      // ripiega sul pulsante corrente, se c'è. Allo smontaggio del componente
+      // (cambio pagina) entrambi sono assenti e non si fa nulla.
+      if (opener && opener.isConnected) {
+        opener.focus()
+        if (document.activeElement === opener) return
+      }
+      triggerRef.current?.focus()
+    }
+  }, [open])
+
+  // Escape e focus trap sul backdrop: gli eventi tastiera dei campi risalgono fin qui.
+  function handleKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === 'Escape') {
+      // Durante la composizione IME Escape annulla la composizione, non è un
+      // comando al dialog.
+      if (e.nativeEvent.isComposing) return
+      e.preventDefault()
+      e.stopPropagation()
+      // SOLO setOpen(false), come per il backdrop: vedi il commento sull'onClick.
+      setOpen(false)
+      return
+    }
+    if (e.key !== 'Tab') return
+    const panel = panelRef.current
+    if (!panel) return
+    const focusable = focusableIn(panel)
+    if (focusable.length === 0) {
+      // Niente di focusabile: il focus resta sul pannello (tabIndex -1), non esce.
+      e.preventDefault()
+      panel.focus()
+      return
+    }
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    const active = document.activeElement
+    // Dal pannello stesso (focus dopo un click su area non interattiva) o da un
+    // nodo fuori dal pannello si rientra dal lato corretto.
+    const outside = !(active instanceof Node) || active === panel || !panel.contains(active)
+    if (e.shiftKey) {
+      if (outside || active === first) {
+        e.preventDefault()
+        last.focus()
+      }
+    } else if (outside || active === last) {
+      e.preventDefault()
+      first.focus()
+    }
   }
 
   // Punto unico di aggiornamento campo (review T10, Important #1): un edit dopo un
@@ -189,7 +294,7 @@ export function TransactionForm() {
 
   if (!open) {
     return (
-      <Button size="sm" onClick={() => setOpen(true)}>
+      <Button ref={triggerRef} size="sm" onClick={openDialog}>
         Nuova transazione
       </Button>
     )
@@ -210,13 +315,21 @@ export function TransactionForm() {
       // qui perderebbe input dell'utente senza conferma su un gesto incidentale;
       // riaprendo il form i dati sono ancora lì. Solo Annulla o un salvataggio
       // riuscito azzerano davvero (closeAndReset).
+      // Stessa regola per Escape (onKeyDown, handleKeyDown): è un gesto incidentale
+      // quanto il click sul backdrop (es. Escape per chiudere il popup della datalist
+      // sul campo Conto) e deve conservare l'input, quindi solo setOpen(false).
       onClick={() => setOpen(false)}
+      onKeyDown={handleKeyDown}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Nuova transazione"
-        className="fixed left-1/2 top-1/2 max-h-[90vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg bg-background p-6 shadow-lg"
+        // tabIndex -1: un click su un'area non interattiva del pannello porta il
+        // focus qui invece che su <body>, così Escape e Tab restano dentro il dialog.
+        tabIndex={-1}
+        className="fixed left-1/2 top-1/2 max-h-[90vh] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg bg-background p-6 shadow-lg outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <h3 className="mb-4 text-lg font-semibold">Nuova transazione</h3>
