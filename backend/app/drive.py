@@ -102,6 +102,12 @@ def redact(text: str) -> str:
     return text
 
 
+def _quote(value: str) -> str:
+    """Escape per un letterale tra apici nella `q` di Drive: prima la barra rovescia, poi l'apice
+    (invertendo l'ordine si raddoppierebbero le barre appena introdotte)."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
 def classify_drive_error(exc: Exception, stage: str) -> tuple[str, int | None, str | None]:
     """(outcome, google_status, google_reason) da tipo e campi strutturati, mai dal testo."""
     if isinstance(exc, HttpError):
@@ -190,8 +196,7 @@ def run_gdrive_probe(token_path: str, folder_id: str) -> ProbeResult:
     error: tuple[str, str, int | None, str | None] | None = None
     file_id: str | None = None
     try:
-        safe_folder = folder_id.replace("'", "\\'")
-        query = f"name contains '{PROBE_PREFIX}' and '{safe_folder}' in parents"
+        query = f"name contains '{PROBE_PREFIX}' and '{_quote(folder_id)}' in parents"
         orphans = service.files().list(q=query, fields="files(id, name)").execute().get("files", [])
         for orphan in orphans:
             if orphan["name"].startswith(PROBE_PREFIX):
@@ -258,9 +263,10 @@ def upload_file(service, file_path: str, folder_id: str) -> str:
 
 def list_backup_files(service, folder_id: str) -> list[dict]:
     """Lista {id, name} dei file di backup nella cartella Drive, piu' recenti (per nome) prima."""
-    query = f"name contains '{BACKUP_PREFIX}'"
+    # trashed = false: i file nel cestino restano visibili alla list e falserebbero la retention.
+    query = f"name contains '{BACKUP_PREFIX}' and trashed = false"
     if folder_id:
-        query += f" and '{folder_id}' in parents"
+        query += f" and '{_quote(folder_id)}' in parents"
     response = service.files().list(q=query, fields="files(id, name)", orderBy="name desc").execute()
     return response.get("files", [])
 

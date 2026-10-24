@@ -13,10 +13,13 @@ import argparse
 import os
 import sys
 import tempfile
+import time
 
 # Scope minimo (ADR-0035 p.2): l'app vede solo i file che crea.
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+# Attesa massima del consenso nel browser, passata a run_local_server come timeout_seconds.
+CONSENT_TIMEOUT_SECONDS = 300
 
 
 def build_flow(client_secrets_path, scopes):
@@ -133,19 +136,43 @@ def _create_folder(creds, name):
 def main(argv=None):
     args = _parser().parse_args(argv)
 
-    # Rifiuto prima del consenso: niente browser inutile se il file esiste.
+    # Tutti i rifiuti avvengono prima del consenso: niente browser inutile, niente consenso da
+    # ripetere. Il confronto dei path vale anche con --force, che altrimenti sovrascriverebbe
+    # il JSON del client (normcase: su Windows i path non distinguono maiuscole).
+    out_abs = os.path.abspath(args.out)
+    if os.path.normcase(out_abs) == os.path.normcase(os.path.abspath(args.client_secrets)):
+        return _error("--out coincide con --client-secrets: scegliere un altro file di output.")
+
+    if not os.path.isdir(os.path.dirname(out_abs)):
+        return _error("la cartella di --out non esiste: crearla prima di avviare il consenso.")
+
     if os.path.exists(args.out) and not args.force:
         return _error(
             "il file di output esiste gia': usare --force per sovrascriverlo "
             "oppure scegliere un altro --out."
         )
 
+    # Timeout del consenso. In google-auth-oauthlib 1.2.0 (flow.py, righe 449-457) alla scadenza
+    # local_server.handle_request() chiama handle_timeout() di socketserver.TCPServer, che e' un
+    # no-op, e ritorna: l'esecuzione prosegue con last_request_uri ancora None e muore su
+    # None.replace(...) con AttributeError, non con un TimeoutError. La scadenza quindi non si
+    # riconosce dal tipo di eccezione (difetto di 1.2.0, potrebbe essere corretto) ma dal tempo
+    # trascorso, misurato con un orologio monotono (immune a cambi d'ora e aggiustamenti NTP).
+    started = time.monotonic()
     try:
         flow = build_flow(args.client_secrets, DRIVE_SCOPES)
         creds = flow.run_local_server(
-            host="127.0.0.1", port=0, access_type="offline", prompt="consent"
+            host="127.0.0.1",
+            port=0,
+            access_type="offline",
+            prompt="consent",
+            timeout_seconds=CONSENT_TIMEOUT_SECONDS,
         )
     except Exception as exc:  # dettagli omessi di proposito: potrebbero contenere path o secret
+        if time.monotonic() - started >= CONSENT_TIMEOUT_SECONDS:
+            return _error(
+                f"nessuna risposta entro {CONSENT_TIMEOUT_SECONDS} secondi: riprova."
+            )
         return _error(f"autorizzazione non riuscita ({type(exc).__name__}).")
 
     if not creds.refresh_token:

@@ -74,6 +74,8 @@ def test_drive_error_sanitized_everywhere(tmp_path, monkeypatch, caplog):
     post = client.post("/backup")
     last = client.get("/backup/last")
 
+    # Prima il record atteso (ADR-0036): senza, "sentinella assente" sarebbe vero anche a log vuoto.
+    assert "Backup Drive fallito" in caplog.text and "stage=write folder_not_found" in caplog.text
     for text in (post.text, last.text, caplog.text):
         assert SENTINEL not in text
         assert token_path not in text and SENTINEL_PATH not in text
@@ -173,6 +175,7 @@ def test_auth_missing_message_is_outcome_message_and_leaks_nothing(tmp_path, mon
     resp = client.post("/backup")
     last = client.get("/backup/last")
 
+    # caplog vuoto per costruzione: il percorso non logga
     assert resp.json()["drive_uploaded"] is False
     assert resp.json()["drive_error"] == outcome_message("auth_missing")
     assert "service account" not in resp.json()["drive_error"].lower()
@@ -267,9 +270,9 @@ def test_retention_failure_after_upload_message_does_not_contradict_uploaded(tmp
     assert last["drive_uploaded"] is True
     assert last["drive_outcome"] == "permission_denied"
     assert last["message"] == body["drive_error"]
+    assert "stage=cleanup" in caplog.text
     for text in (resp.text, str(last), caplog.text):
         assert SENTINEL not in text and token_path not in text and SENTINEL_PATH not in text
-    assert "stage=cleanup" in caplog.text
 
 
 def test_retention_404_is_folder_not_found(tmp_path, monkeypatch):
@@ -292,6 +295,8 @@ def test_malformed_token_is_auth_invalid_like_probe(tmp_path, monkeypatch, caplo
     resp = client.post("/backup")
     body = resp.json()
 
+    # Prima il record atteso (ADR-0036): token non parsabile -> warning in stage=config.
+    assert "Backup Drive fallito" in caplog.text and "stage=config auth_invalid" in caplog.text
     assert resp.status_code == 200
     assert body["drive_uploaded"] is False
     assert body["drive_error"] == outcome_message("auth_invalid")

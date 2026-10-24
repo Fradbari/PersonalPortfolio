@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     ai_provider: str = ""
     ai_model: str = "gemini-3.1-flash-lite"
 
+    # Logging (ADR-0036): variabile d'ambiente di infrastruttura, NON in whitelist /settings.
+    log_level: str = "INFO"
+
     # Import
     import_min_year: int = 2026
 

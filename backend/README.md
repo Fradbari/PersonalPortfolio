@@ -43,6 +43,18 @@ Test:
 pytest
 ```
 
+## Logging (`LOG_LEVEL`, ADR-0036)
+
+Variabile d'ambiente `LOG_LEVEL`: `DEBUG`, `INFO` (default), `WARNING`, `ERROR`, `CRITICAL`, senza
+distinzione di maiuscole. Un valore non riconosciuto non spegne il logging: si ricade su `INFO` e
+parte un warning che nomina il valore rifiutato. Non sta in `/settings` (è configurazione di
+infrastruttura, non preferenza utente). Il livello vale per i logger dell'app; sugli **otto**
+logger di terze parti (`google`, `googleapiclient`, `google_auth_httplib2`, `urllib3`,
+`google_genai`, `httpx`, `httpcore`, `httplib2`) c'è un pavimento a `WARNING` che `LOG_LEVEL=DEBUG`
+non può abbassare: `googleapiclient.discovery` a DEBUG logga la query con l'id della cartella
+Drive e `httpx` logga ogni richiesta (regola 7). Non impostare `GOOGLE_SDK_PYTHON_LOGGING_SCOPE`
+sul container: aggira il pavimento.
+
 ## Regole non negoziabili
 
 - **FastAPI unico writer** su SQLite; Metabase legge solo la replica (ADR-0004).

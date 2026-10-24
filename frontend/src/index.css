@@ -4,6 +4,11 @@
 
 @layer base {
   :root {
+    /* Dichiara al browser lo schema colori della pagina: scrollbar, controlli
+       nativi (select, date picker, checkbox) e canvas di overscroll seguono il
+       tema invece di restare chiari in dark. Unica fonte di verità: index.html
+       non imposta nessun color-scheme (né meta né stile). */
+    color-scheme: light;
     --background: 0 0% 100%;
     --foreground: 222.2 84% 4.9%;
     --card: 0 0% 100%;
@@ -33,6 +38,7 @@
   }
 
   .dark {
+    color-scheme: dark;
     --background: 222.2 84% 4.9%;
     --foreground: 210 40% 98%;
     --card: 222.2 84% 4.9%;
@@ -73,5 +79,44 @@
   textarea,
   select {
     @apply bg-background text-foreground;
+  }
+
+  /* Scrollbar a tema. Due vie ALTERNATIVE, mai sovrapposte: in Chromium
+     recente, se scrollbar-color/scrollbar-width sono impostati su un elemento,
+     i pseudo ::-webkit-scrollbar di quell'elemento vengono ignorati (e con essi
+     pillola e hover).
+       1. PRIMARIA, Chrome/Edge/Safari: ::-webkit-scrollbar (pillola sottile,
+          track trasparente, hover più marcato). Nessuna proprietà standard
+          impostata fuori dal blocco Firefox.
+       2. Solo Firefox (non supporta i pseudo WebKit): scrollbar-width +
+          scrollbar-color, isolati in @supports (-moz-appearance: none), che
+          Chromium e Safari non riconoscono (blocco scartato per intero).
+     Colore dal token --muted-foreground (grigio-azzurro, presente in light e
+     dark) con alpha: thumb 0.8 (contrasto stimato light ~3.25:1, dark ~4.6:1),
+     hover pieno senza alpha (light ~4.8:1). Track trasparente: lo sfondo è
+     quello del contenitore (bg-background / bg-card), quindi segue il tema. */
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--muted-foreground) / 0.8);
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--muted-foreground));
+  }
+
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: hsl(var(--muted-foreground) / 0.8) transparent;
+    }
   }
 }

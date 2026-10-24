@@ -7,14 +7,19 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import engine
 from app.drive import redact
+from app.logging_config import configure_logging
 from app.routers import accounts, ai, backup, categories, imports, insights, settings as settings_router, transactions
 from app.services.search import fts_available, rebuild_fts_index, sqlite_has_fts5
 from app.services.settings import get_effective
+
+# Subito dopo gli import, a livello di modulo (non nel lifespan): ADR-0036 p.1.
+configure_logging()
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +48,10 @@ def _rebuild_fts_on_startup() -> None:
         return
     try:
         rebuild_fts_index(engine)
+        with Session(engine) as session:
+            indexed = session.execute(text("SELECT COUNT(*) FROM transactions_fts")).scalar_one()
+        # Solo il conteggio: nessun path, id o valore di configurazione (regola 7).
+        logger.info("Indice transactions_fts ricostruito all'avvio: %d righe.", indexed)
     except Exception as exc:  # l'indice non deve bloccare l'avvio
         logger.error("Rebuild di transactions_fts all'avvio fallito (non bloccante): %s", exc)
 
@@ -80,7 +89,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.1", lifespan=lifespan)
 
 app.include_router(imports.router)
 app.include_router(categories.router)

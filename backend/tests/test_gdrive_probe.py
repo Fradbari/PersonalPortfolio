@@ -153,6 +153,7 @@ def test_loader_error_is_auth_invalid(monkeypatch, sa_path, caplog, exc_type):
         res = run_gdrive_probe(sa_path, FOLDER)
     assert (res.outcome, res.stage) == ("auth_invalid", "config")
     assert_clean(res, sa_path)
+    # caplog vuoto per costruzione: il percorso non logga
     assert FOLDER not in caplog.text and sa_path not in caplog.text and SA_NAME not in caplog.text
 
 
@@ -218,6 +219,8 @@ def test_error_outcomes_and_no_leak(monkeypatch, sa_path, caplog, op, exc, outco
         res = probe(monkeypatch, sa_path, fake)
     assert (res.outcome, res.stage, res.ok) == (outcome, stage, False)
     assert_clean(res, sa_path)
+    # Prima il record atteso (ADR-0036): senza, "sentinella assente" sarebbe vero anche a log vuoto.
+    assert f"Probe Drive fallito in {stage}" in caplog.text
     assert FOLDER not in caplog.text
     assert sa_path not in caplog.text and SA_NAME not in caplog.text
 
@@ -231,6 +234,8 @@ def test_get_drive_service_unexpected_error_is_redacted(monkeypatch, sa_path, ca
         res = run_gdrive_probe(sa_path, FOLDER)
     assert (res.outcome, res.stage) == ("unexpected", "config")
     assert_clean(res, sa_path)
+    # Prima il record atteso (ADR-0036).
+    assert "Probe Drive fallito in config" in caplog.text
     assert sa_path not in caplog.text and SA_NAME not in caplog.text
 
 
@@ -403,6 +408,8 @@ def test_real_transport_error_in_probe_is_network_error_not_unexpected(monkeypat
         res = probe(monkeypatch, sa_path, fake)
     assert (res.outcome, res.stage, res.ok) == ("network_error", "cleanup", False)
     assert_clean(res, sa_path)
+    # Prima il record atteso (ADR-0036).
+    assert "Probe Drive fallito in cleanup" in caplog.text
     assert FOLDER not in caplog.text
 
 
@@ -436,6 +443,8 @@ def test_refresh_error_content_never_reaches_output(monkeypatch, sa_path, caplog
         res = probe(monkeypatch, sa_path, FakeDrive(fail={"list": exc}))
     assert res.outcome == "auth_expired"
     assert_clean(res, sa_path)
+    # Prima il record atteso (ADR-0036).
+    assert "Probe Drive fallito in cleanup" in caplog.text
     assert FOLDER not in caplog.text and sa_path not in caplog.text
 
 

@@ -14,7 +14,7 @@ export default function App() {
   return (
     <div className="flex h-screen bg-background">
       <Sidebar />
-      <main className="flex-1 overflow-y-auto p-6">
+      <main className="min-w-0 flex-1 overflow-y-auto p-6">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/transazioni" element={<Transactions />} />
