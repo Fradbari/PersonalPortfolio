@@ -569,11 +569,14 @@ normale:
 
 ### Gate finali
 
-1. Suite pytest completa verde (385 + nuovi). I test preesistenti **invariati**, con **due sole
+1. Suite pytest completa verde (385 + nuovi). I test preesistenti **invariati**, con **tre sole
    eccezioni ammesse**: `backend/tests/test_health_version.py`, limitatamente all'asserzione su
-   `version` (`phase` resta `"14"` e la sua asserzione non si tocca); e i 15 test che usano
-   `caplog` (T2), limitatamente all'**aggiunta** dell'asserzione sulla presenza del record atteso
-   dove oggi manca — nessuna asserzione esistente rimossa o indebolita, elenco nel ledger.
+   `version` (`phase` resta `"14"` e la sua asserzione non si tocca); i 15 (di fatto 16) test che
+   usano `caplog` (T2), limitatamente all'**aggiunta** dell'asserzione sulla presenza del record
+   atteso dove oggi manca — nessuna asserzione esistente rimossa o indebolita, elenco nel
+   ledger; e `backend/tests/test_backup_router.py::test_restore_runs_migrations_and_reports_applied`,
+   limitatamente al **valore atteso** di `migrations_applied` (4 → 5, `0007` si aggiunge alla
+   catena da 0002) e al commento — nessuna asserzione indebolita (ok dell'utente a CP1).
 2. `alembic heads` = **una sola** riga (`0007`); `upgrade head` + `downgrade` fino a `0002` su DB
    scratch; 3 trigger FTS presenti dopo l'upgrade.
 3. `npm run build` (include `tsc -b`) pulito.
