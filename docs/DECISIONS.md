@@ -1464,8 +1464,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0036 — Logging applicativo: livello configurabile da `LOG_LEVEL`, pavimento WARNING sui logger di terze parti (applica la regola 7 / ADR-0027 p.6)
 
-- Status: Accepted — Fase: `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) —
-  Data: 2026-10-24
+- Status: **Proposed** — passa ad `Accepted` in T10, dopo la review finale whole-branch — Fase:
+  `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) — Data: 2026-10-24
 - Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T2)
 - Contesto: verificato sul codice — in tutto `backend/` **non esiste** alcun `logging.basicConfig`
   né `dictConfig`. I logger `app.*` ereditano quindi il root, che senza configurazione sta a
@@ -1514,8 +1514,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0037 — `chat_sessions.id` con `AUTOINCREMENT`: nessun riuso di id, copertura del restore e limite dichiarato (specializza ADR-0032, si appoggia ad ADR-0034)
 
-- Status: Accepted — Fase: `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) —
-  Data: 2026-10-24
+- Status: **Proposed** — passa ad `Accepted` in T10, dopo la review finale whole-branch — Fase:
+  `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) — Data: 2026-10-24
 - Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T5)
 - Contesto: `chat_sessions.id` è un `INTEGER PRIMARY KEY` senza `AUTOINCREMENT` (revision `0006`),
   quindi SQLite riusa il rowid più alto appena liberato. Scenario reale su single-user, trovato
@@ -1550,17 +1550,29 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      SQLite semina `sqlite_sequence` a `MAX(id)` da sé. Un backup preso a `0007` porta
      `sqlite_sequence` **dentro il file** (è una tabella interna come le altre), quindi conserva
      il massimo storico per intero.
-  5. **Limite dichiarato e accettato**: un id cancellato **prima** che venisse preso un backup a
-     `0006` resta riusabile dopo il restore di quel backup. Un file `0006` non registra da nessuna
-     parte il massimo storico, e nessuna informazione nel file permette di ricostruirlo (le
-     cascate hanno già rimosso i messaggi delle sessioni cancellate). Accettato perché il restore
-     è **già** un rollback dichiarato della cronologia chat: si torna allo stato del backup, id
-     compresi. L'alternativa scartata — un contatore persistente in `settings` usato dal router
-     come pavimento — sposterebbe in logica applicativa una garanzia che SQLite dà da solo, per
-     coprire il solo caso di un restore da uno schema ormai superato.
+  5. **Limite dichiarato e accettato**, in due forme della stessa causa: `sqlite_sequence` nasce
+     quando la tabella nuova viene popolata, quindi può partire solo da `MAX(id)` **presente** nel
+     file, e un id cancellato prima non lascia traccia (le cascate hanno già rimosso i messaggi
+     delle sessioni cancellate). Ne segue che:
+     - **sul DB vivo, all'upgrade a `0007`**: se la sessione con l'id più alto era stata cancellata
+       **prima** della migration, quell'id viene assegnato **una volta sola** alla prima sessione
+       creata dopo; da lì in avanti nessun id si riusa più. Una finestra singola, non una
+       condizione permanente;
+     - **al restore di un backup a `0006`**: stessa cosa sul file restaurato.
+
+     Accettato in entrambi i casi: la finestra è di un id, su single-user, e il restore è **già**
+     un rollback dichiarato della cronologia chat (si torna allo stato del backup, id compresi).
+     Un test dedicato fissa il comportamento invece di lasciarlo scoprire in produzione.
+     L'alternativa scartata — un contatore persistente in `settings` usato dal router come
+     pavimento — sposterebbe in logica applicativa una garanzia che SQLite dà da solo, per coprire
+     una finestra di un id.
 - Conseguenze: chiude il debito 8. Il costo è una tabella ricreata in migration (operazione a
   rischio contenuto ma non nullo su SQLite) e una deroga da tenere stretta: ogni futura batch va
   giustificata allo stesso modo, e `test_fts_triggers.py` resta il canary che nessuno inverte.
   Dopo il merge il DB vivo passa a `0007` all'avvio del container, con backup preventivo e su ok
-  esplicito dell'utente (sequenza nel §9 del piano). Il frontend non cambia: un id inesistente
-  produce già un 404 gestito, e ora quel 404 è l'esito **certo** invece che probabile.
+  esplicito dell'utente (sequenza nel §9 del piano). **Il rollback non passa da
+  `POST /backup/restore`**: ADR-0034 impone `alembic upgrade head` dopo la copia, quindi un restore
+  ri-applicherebbe `0007` sul file appena riportato a `0006`. Si torna indietro a container fermo,
+  ripristinando il file con la sqlite backup API e riavviando l'immagine pre-merge. Il frontend non
+  cambia: un id inesistente produce già un 404 gestito, e ora quel 404 è l'esito **certo** invece
+  che probabile.

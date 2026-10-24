@@ -2,7 +2,8 @@
 
 - Branch: `debt-sweep` (da `master` = `7913512`)
 - Data: 2026-10-24
-- ADR prodotti: **ADR-0036** (logging), **ADR-0037** (`chat_sessions.id` AUTOINCREMENT)
+- ADR prodotti: **ADR-0036** (logging), **ADR-0037** (`chat_sessions.id` AUTOINCREMENT) — nascono
+  `Proposed` in T0 e passano ad `Accepted` in T10, dopo la review finale
 - Metodo: `superpowers:subagent-driven-development`, review dopo ogni task
 - Revision Alembic: **una**, `0007` (numero e `down_revision` si fissano **al merge**)
 
@@ -23,7 +24,13 @@ tutta) spariscono.
 **Esclusi per decisione**: replica Metabase dopo la cancellazione di chat (debito 7, scelta di
 prodotto) · F7 Raspberry (attesa hardware).
 
-## 2. Stato verificato (2026-10-23)
+**Debito 5 (rimedio Drive per Service Account senza quota)**: **già chiuso**, non è nel perimetro.
+La sua riga in `ARCHITECTURE.md` dice "il debito si chiude con il merge" e il merge è avvenuto
+(`e40d381` + `f0e3f43`, ADR-0035, CP2 dal vivo superato il 2026-10-23). In T10 la riga va marcata
+come chiusa insieme alle altre, senza alcun lavoro di codice. Resta pendente **sull'utente**, non
+su questo branch, la revoca della vecchia chiave della Service Account.
+
+## 2. Stato verificato (letto il 2026-10-23, riconfermato il 2026-10-24)
 
 | Cosa | Valore letto |
 |---|---|
@@ -75,21 +82,46 @@ Fatti accertati leggendo il codice, non dedotti:
 > vivo, in caricamento mese per mese: un `docker compose up -d --build` dal branch applicherebbe
 > `0007` al DB vivo all'avvio del container (`Dockerfile:27`), senza che nessuno l'abbia chiesto.
 
-Ogni verifica che richiede un container gira su uno **stack separato**:
+Ogni verifica che richiede un container gira su uno **stack separato**.
+
+**Stato letto di `docker-compose.yml`** (2026-10-24): il servizio `backend` **non** ha una chiave
+`image:`, solo `build:` — compose deriva quindi il nome dell'immagine dal nome del progetto, e
+l'immagine di produzione sul host si chiama `personalportfolio-backend:latest`. Il servizio
+`metabase` ha invece `image:` **fisso e pinnato** (`metabase/metabase:v0.62.4`, ADR-0016), ma non
+viene mai avviato qui. `container_name` è fisso su entrambi (`pp-backend`, `pp-metabase`): va
+sovrascritto, altrimenti collide.
+
+**Contenuto obbligatorio dell'override** (`<scratch>/docker-compose.debt.yml`, path dei volumi
+**assoluti**: compose risolve i relativi rispetto alla directory del primo `-f`):
+
+- `image: personal-portfolio-backend:debt` — tag distinto e dichiarato, così la build del branch
+  non può in nessun caso sovrascrivere `personalportfolio-backend:latest`;
+- `container_name: pp-debt-backend`;
+- `ports: ["8001:8000"]` — **nessuna porta per Metabase**: non si avvia e non le serve;
+- volumi su directory di scratch: DB, replica e **backups** (mai `./backups` reale: una verifica
+  non deve aggiungere o ruotare file nella rotazione vera);
+- **Drive disattivato**: nell'override la variabile d'ambiente del token OAuth è impostata a
+  stringa **vuota** (il nome della variabile sta già in `config.py`; nessun path va scritto nel
+  file) → `get_drive_service` ritorna `None` e il backup resta locale, per costruzione;
+- `backup_on_startup: false` via variabile d'ambiente, così l'avvio non scrive backup.
 
 ```bash
-# 1. copia del DB vivo in scratch, connessione read-only (mai una copia di file: WAL)
-#    scripts di appoggio in scratch, eseguiti con: python -I <script>
+# 1. id dell'immagine di produzione PRIMA di qualunque build (si riasserisce a fine verifica)
+docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
+# 2. copia del DB vivo in scratch: sqlite backup API su connessione read-only
+#    (mai una copia di file: il DB è in WAL). Script di appoggio in scratch, eseguito con -I:
+#    python -I <scratch>/copy_db.py
 #    sqlite3.connect(f"file:{src}?mode=ro", uri=True).backup(sqlite3.connect(dst))
-# 2. override in scratch: container_name pp-debt-*, porte 8001/3001, volumi sulla dir scratch
+# 3. stack separato, solo il backend
 docker compose -p pp-debt -f docker-compose.yml -f <scratch>/docker-compose.debt.yml up -d --build backend
-# 3. a fine verifica
+# 4. a fine verifica
 docker compose -p pp-debt -f docker-compose.yml -f <scratch>/docker-compose.debt.yml down
+# 5. GATE: l'id dell'immagine di produzione deve essere IDENTICO a quello del passo 1
+docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
 ```
 
-Metabase non si avvia (`up -d backend` da solo: `depends_on` punta da metabase a backend, non il
-contrario). I path dei volumi nell'override sono **assoluti**: compose risolve i path relativi
-rispetto alla directory del primo `-f`.
+Metabase non si avvia: `up -d backend` da solo basta, perché `depends_on` punta da metabase a
+backend e non il contrario.
 
 Il DB vivo passa a `0007` **solo dopo il merge**, nel passo post-merge del §9.
 
@@ -118,9 +150,15 @@ Debito 4. File nuovo `backend/app/logging_config.py` con `configure_logging(leve
 None)`, chiamato a livello di modulo in `backend/app/main.py` subito dopo gli import;
 `log_level: str = "INFO"` in `backend/app/config.py`.
 
-- `logging.basicConfig(level=..., stream=sys.stdout, format=...)` — uvicorn configura i **suoi**
-  logger con `disable_existing_loggers: False` e non tocca il root: la chiamata all'import dell'app
-  resta effettiva.
+- `logging.basicConfig(level=..., stream=sys.stdout, format=..., force=True)`. Due proprietà di
+  `basicConfig` vanno trattate, non assunte: **(a)** senza `force=True` la chiamata è un **no-op
+  silenzioso** se il root ha già almeno un handler, e **(b)** uvicorn configura i propri logger
+  (`disable_existing_loggers: False`) prima di importare l'app. Oggi uvicorn non installa handler
+  sul root, quindi la chiamata passerebbe anche senza `force`; ma basta un `--log-config`, una
+  libreria importata prima o un runner di test che tocchi il root perché diventi muta senza alcun
+  errore. `force=True` rende il risultato indipendente da chi è arrivato prima: rimuove e chiude
+  gli handler del root e ne installa uno. Non tocca i logger `uvicorn.*`, che hanno
+  `propagate: False` e handler propri — niente doppio log.
 - **Validazione**: un `LOG_LEVEL` non riconosciuto (`"verbose"`, `""`, `"12"`) non solleva: si
   ricade su `INFO` e si emette un `warning` che nomina il valore rifiutato.
 - **Pavimento duro a WARNING**, non superabile da `LOG_LEVEL`:
@@ -138,7 +176,10 @@ None)`, chiamato a livello di modulo in `backend/app/main.py` subito dopo gli im
   `alembic.ini`, altrimenti `fileConfig(disable_existing_loggers=True)` spegnerebbe proprio questa
   configurazione a ogni restore (footgun già documentato).
 - Verifica e2e: **sullo stack separato** del §4 — `docker logs pp-debt-backend` mostra l'INFO del
-  rebuild FTS all'avvio (oggi invisibile) e **non** contiene il folder id.
+  rebuild FTS all'avvio, oggi invisibile. **Solo questo**: l'assenza del folder id dai log è
+  garantita dai test con sentinella del punto precedente, non da un'ispezione a occhio dei log
+  reali — l'agente non conosce il valore vero, e nell'override del §4 il token Drive è vuoto,
+  quindi nessuna chiamata a Google parte nemmeno.
 
 ### T3 — Hook pre-commit e SIGPIPE [main]
 
@@ -148,10 +189,14 @@ Debito 10. File: `.githooks/pre-commit`; test nuovo `backend/tests/test_precommi
   `set -o pipefail` un `git show` ucciso da SIGPIPE restituisce 141 e il file **non** viene
   bloccato.
 - Rosso→verde: test pytest che crea un repo git in `tmp_path`, ci copia l'hook, mette in stage un
-  file > 64 KB con `"refresh_token"` nelle prime righe e lancia `bash .githooks/pre-commit`
-  → exit code 1 e il nome del file nell'output. Un secondo caso: file legittimo → exit 0.
+  file > 64 KB con un marcatore nelle prime righe e lancia `bash .githooks/pre-commit` → exit code
+  1 e il nome del file nell'output. Un secondo caso: file legittimo → exit 0.
   `pytest.mark.skipif` se `shutil.which("bash")` o `shutil.which("git")` è `None` (stessa classe
   dei 2 skip POSIX-only già presenti).
+- **Il marcatore si compone a runtime**, per esempio `'"refresh' + '_token"'`, e **mai** come
+  letterale quotato nel sorgente del test: `backend/tests/` non è tra le eccezioni dell'hook
+  (`docs/*.md`, `.githooks/pre-commit`), quindi un letterale renderebbe il file di test stesso
+  incommittabile. Vale per ogni marcatore usato nel test.
 
 ### T4 — Script OAuth, minor rimandati [backup-agent]
 
@@ -196,6 +241,15 @@ True}` su `ChatSession`), test nuovo `backend/tests/test_chat_session_ids.py`.
 - Rosso→verde 4 (canary FTS): dopo `upgrade head` i 3 trigger esistono ancora e un
   INSERT/UPDATE/DELETE su `transactions` si riflette in `transactions_fts` — stesso criterio di
   `test_fts_triggers.py`, che resta **intatto** (è un canary, non si inverte).
+- Rosso→verde 5 (downgrade): `downgrade` da `0007` a `0006` su DB scratch → `chat_sessions`
+  **senza** `AUTOINCREMENT` (nessuna riga in `sqlite_sequence` per quella tabella, `sql` in
+  `sqlite_master` privo della parola chiave), righe di `chat_sessions` e `chat_messages` tutte
+  presenti, `PRAGMA foreign_key_check` vuoto.
+- Rosso→verde 6 (limite dichiarato, ADR-0037 p.5): DB scratch a `0006` con sessioni 1-3, cancellata
+  la 3 **prima** dell'upgrade, poi `upgrade head` → la prima sessione nuova riprende l'id `3` **una
+  volta sola**; la successiva è `4`, e da lì in avanti nessun id si riusa più. Il test fissa il
+  limite invece di lasciarlo scoprire a un restore o al DB vivo: vale sia per il restore di un
+  backup a `0006` sia per il passaggio del DB vivo a `0007` (§9).
 
 ## 6. CP1 — checkpoint umano dopo il backend
 
@@ -247,12 +301,25 @@ Debito 6. File: `frontend/vite.config.ts` — il `bypass` del proxy `/backup` co
 
 ## 8. CP2 — checkpoint umano dopo il frontend
 
-**Sullo stack separato del §4** (`pp-debt`, porta 8001, DB = copia scratch del vivo), mai sullo
-stack di produzione. Verifica visiva in **light e dark**:
+**Sullo stack separato del §4** (`pp-debt`, porta **8001**, DB = copia scratch del vivo), mai sullo
+stack di produzione.
+
+**Il dev server Vite deve puntare a 8001.** Il `proxy` di `frontend/vite.config.ts` ha
+`http://localhost:8000` scritto a mano in nove punti: 8000 è la porta della produzione. Due vie
+ammesse, da **dichiarare nel ledger** quale si è usata:
+
+- preferita: leggere il target da una variabile d'ambiente con default 8000
+  (`process.env.VITE_PROXY_TARGET ?? 'http://localhost:8000'`), in un'unica costante usata dalle
+  nove chiavi — è una modifica committabile e riusabile;
+- altrimenti: modifica temporanea del file **non committata**, da ripristinare prima del commit e
+  da verificare con `git status` pulito a fine CP2.
+
+Verifica visiva in **light e dark**:
 
 1. dialog con la sola tastiera: focus iniziale, `Tab` che non esce, `Escape` che chiude senza
    azzerare, focus che torna sul pulsante "Nuova transazione";
-2. backend fermo → messaggio di rete **in italiano**;
+2. backend fermo = `docker stop pp-debt-backend` (**mai** il container di produzione) → messaggio
+   di rete **in italiano**; poi `docker start pp-debt-backend`;
 3. `/insights` in errore → degrada solo "Saldo per conto", i sei pannelli restano;
 4. reload diretto su `/backup-restore?x=1` dal dev server Vite;
 5. console pulita.
@@ -263,8 +330,9 @@ stack di produzione. Verifica visiva in **light e dark**:
 
 `app.version` → `"0.1.0-phase14.1"` (`phase` invariata a `"14"`);
 `backend/tests/test_health_version.py` aggiornato **sulla sola `version`**; `docs/ARCHITECTURE.md`
-(righe di debito 1-3, 4, 6, 8, 9, 10, 11 chiuse, tabella fasi, prompt di ripresa) e `CLAUDE.md`
-(fase corrente) allineati.
+(righe di debito 1-3, 4, 6, 8, 9, 10, 11 chiuse — più la 5, già chiusa dal merge di ADR-0035 —
+tabella fasi, prompt di ripresa) e `CLAUDE.md` (fase corrente) allineati. **ADR-0036 e ADR-0037
+passano da `Proposed` ad `Accepted`**, dopo la review finale e non prima.
 
 ### Review finale
 
@@ -276,7 +344,13 @@ normale:
   pavimento, nemmeno con `LOG_LEVEL=DEBUG`;
 - **deroga `batch_alter_table`**: ammessa solo in `0007` e solo su `chat_sessions`;
 - **integrità delle FK** dopo la ricreazione della tabella;
-- **`AbortError`** non deve essere convertito in `ApiError` da `api.ts`.
+- **`AbortError`** non deve essere convertito in `ApiError` da `api.ts`;
+- **immagine di produzione invariata**: nessun comando del branch può ricostruire o ritaggare
+  `personalportfolio-backend:latest`, e l'id registrato prima della prima build deve coincidere
+  con quello di fine verifica;
+- **override senza Drive né backups reali**: nell'override del §4 il token OAuth è vuoto,
+  `backup_on_startup` è falso e la directory dei backup è di scratch — nessuna verifica scrive
+  nella rotazione vera né chiama Google.
 
 ### Gate finali
 
@@ -305,14 +379,29 @@ Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richies
 
 1. backup preventivo dallo stack di produzione ancora a `0006` (`POST /backup`, verificare
    `drive_uploaded` e la coppia `.db`/`.xlsx` in `backups/`);
-2. `docker compose down`;
-3. `docker compose up -d --build` → il `CMD` applica `alembic upgrade head` = `0007`;
-4. verifica in sola lettura: `/health` `phase:"14"`, `version` `0.1.0-phase14.1`, `alembic current`
+2. **ritaggare l'immagine di produzione pre-merge** come punto di ritorno:
+   `docker tag personalportfolio-backend:latest personalportfolio-backend:pre-0007`, e annotare
+   l'id (`docker image inspect ... --format '{{.Id}}'`). Senza questo tag il rebuild del passo 4
+   rende irraggiungibile l'unica immagine che gira su `0006`;
+3. `docker compose down`;
+4. `docker compose up -d --build` → il `CMD` applica `alembic upgrade head` = `0007`;
+5. verifica in sola lettura: `/health` `phase:"14"`, `version` `0.1.0-phase14.1`, `alembic current`
    = `0007`, `PRAGMA integrity_check` = `ok`, conteggio transazioni invariato, cronologia chat
    invariata.
 
-Se qualcosa non torna: restore dal backup del passo 1 (che riporta il file a `0006`, poi
-`upgrade_schema_to_head()` lo riallinea, ADR-0034).
+**Rollback se il passo 5 va male.** Non si usa `POST /backup/restore`: ADR-0034 impone
+`alembic upgrade head` dopo la copia, quindi il restore **ri-applicherebbe `0007`** sul file appena
+riportato a `0006` — esattamente ciò da cui si sta tornando indietro. Sequenza corretta, a
+container **fermo**:
+
+1. `docker compose down`;
+2. ripristino del file DB dal backup del passo 1 con la **sqlite backup API** (`python -I` su uno
+   script di scratch, `sqlite3.connect(backup).backup(sqlite3.connect(dest))`), mai una copia di
+   file: il DB è in WAL e i side file `-wal`/`-shm` residui vanno rimossi con il container giù;
+3. `docker compose up -d` con l'immagine pre-merge (`personalportfolio-backend:pre-0007`, via
+   override o ritag su `:latest`) — **senza `--build`**, altrimenti torna l'immagine con `0007`;
+4. verifica: `alembic current` = `0006`, `/health` `phase:"14"` con `version` `0.1.0-phase14`,
+   `PRAGMA integrity_check` = `ok`, conteggio transazioni pari a quello del backup.
 
 ## 10. Vincoli
 
