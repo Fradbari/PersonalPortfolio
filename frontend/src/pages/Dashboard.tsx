@@ -42,15 +42,6 @@ interface InsightsPanels {
   }
 }
 
-// Sottoinsieme di `GET /insights` (F5/F6): qui serve solo `balance_by_account`,
-// l'unico pannello di questa pagina rimasto su questo endpoint (T14) — gli
-// altri tre campi (`monthly_trend`/`category_breakdown`/`cumulative_balance`)
-// sono quelli sostituiti dai pannelli nuovi sopra, non dichiarati qui perché
-// non consumati.
-interface Insights {
-  balance_by_account: { account: string; balance: number }[]
-}
-
 export function Dashboard() {
   const {
     data: panels,
@@ -61,19 +52,11 @@ export function Dashboard() {
     queryFn: () => api.get<InsightsPanels>('/insights/panels'),
   })
 
-  const {
-    data: insights,
-    isLoading: insightsLoading,
-    error: insightsError,
-  } = useQuery<Insights>({
-    queryKey: ['insights'],
-    queryFn: () => api.get<Insights>('/insights'),
-  })
-
-  if (panelsLoading || insightsLoading) return <p>Caricamento...</p>
+  // `GET /insights` (solo "Saldo per conto") è fuori dal gate: lo gestisce il
+  // pannello stesso (T8), un suo fallimento non svuota la dashboard.
+  if (panelsLoading) return <p>Caricamento...</p>
   if (panelsError) return <p className="text-destructive">Errore: {(panelsError as Error).message}</p>
-  if (insightsError) return <p className="text-destructive">Errore: {(insightsError as Error).message}</p>
-  if (!panels || !insights) return null
+  if (!panels) return null
 
   return (
     <div className="space-y-6">
@@ -84,7 +67,7 @@ export function Dashboard() {
         <CategoryDonutPanel data={panels.category_donut} />
         <SavingsTrendPanel data={panels.savings_trend} />
         <MonthOverMonthPanel data={panels.month_over_month} />
-        <BalanceByAccountPanel data={insights.balance_by_account} />
+        <BalanceByAccountPanel />
       </div>
     </div>
   )
