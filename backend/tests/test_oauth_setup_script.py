@@ -337,22 +337,29 @@ def test_flow_failure_is_generic_and_exits_nonzero(
     assert str(tmp_path) not in captured.out + captured.err
 
 
-def _forbid_build_flow(monkeypatch, script):
-    def boom(client_secrets_path, scopes):
-        raise AssertionError("il flow non deve essere costruito: il rifiuto precede il consenso")
+def _record_build_flow(monkeypatch, script):
+    """Registra le costruzioni del flow. Non si solleva dal fake: main() inghiotte le eccezioni
+    attorno a build_flow, quindi un'asserzione li' dentro non farebbe fallire il test."""
+    built = []
 
-    monkeypatch.setattr(script, "build_flow", boom)
+    def fake_build_flow(client_secrets_path, scopes):
+        built.append(client_secrets_path)
+        return FakeFlow(FakeCreds(FAKE_TOKEN))
+
+    monkeypatch.setattr(script, "build_flow", fake_build_flow)
+    return built
 
 
 def test_missing_out_directory_fails_before_flow(
     script, monkeypatch, tmp_path, secrets_file, capsys
 ):
-    _forbid_build_flow(monkeypatch, script)
+    built = _record_build_flow(monkeypatch, script)
     out = tmp_path / "inesistente" / "token.json"
 
     rc = script.main(["--client-secrets", str(secrets_file), "--out", str(out)])
 
     assert rc == 1
+    assert built == []
     captured = capsys.readouterr()
     assert captured.err.strip() != ""
     assert str(tmp_path) not in captured.out + captured.err
@@ -362,7 +369,7 @@ def test_missing_out_directory_fails_before_flow(
 def test_out_equal_to_client_secrets_fails_even_with_force(
     script, monkeypatch, tmp_path, secrets_file, capsys, force
 ):
-    _forbid_build_flow(monkeypatch, script)
+    built = _record_build_flow(monkeypatch, script)
     argv = ["--client-secrets", str(secrets_file), "--out", str(secrets_file)]
     if force:
         argv.append("--force")
@@ -370,6 +377,7 @@ def test_out_equal_to_client_secrets_fails_even_with_force(
     rc = script.main(argv)
 
     assert rc == 1
+    assert built == []
     # Il JSON del client non va mai toccato.
     assert secrets_file.read_text(encoding="utf-8") == "{}"
     captured = capsys.readouterr()
@@ -379,13 +387,14 @@ def test_out_equal_to_client_secrets_fails_even_with_force(
 def test_out_equal_to_client_secrets_via_different_spelling(
     script, monkeypatch, tmp_path, secrets_file
 ):
-    _forbid_build_flow(monkeypatch, script)
+    built = _record_build_flow(monkeypatch, script)
     alias = tmp_path / "sub" / ".." / "client.json"
     (tmp_path / "sub").mkdir()
 
     rc = script.main(["--client-secrets", str(secrets_file), "--out", str(alias), "--force"])
 
     assert rc == 1
+    assert built == []
     assert secrets_file.read_text(encoding="utf-8") == "{}"
 
 
