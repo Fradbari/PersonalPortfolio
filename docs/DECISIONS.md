@@ -1592,7 +1592,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      silenzioso dentro una transazione aperta** (una connessione esterna già in transazione
      lascerebbe le FK accese senza alcun segnale, e la cascata di `0007` cancellerebbe i
      messaggi) — (c) dopo `run_migrations()`
-     esegue `PRAGMA foreign_key_check` e **fallisce** se torna una riga, (d) **ripristina lo
+     esegue `PRAGMA foreign_key_check` (**solo se in quel run sono state applicate migration**: vedi
+     "Rettifica al p.3" in Conseguenze) e **fallisce** se torna una riga, (d) **ripristina lo
      stato letto in (a)**, senza forzare `ON`: un chiamante che le aveva spente le ritrova
      spente. `env.py` accetta inoltre una connessione esterna
      (`config.attributes.get("connection")`), con il ramo esistente invariato quando manca, così
@@ -1664,7 +1665,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   quando gira, quindi un orfano preesistente fa fallire il run che applica migration (per
   esempio il restore di un backup a `0006`, o il passaggio del DB vivo a `0007`: per questo il §9
   del piano ha il controllo preventivo); (ii) il fallimento non annulla le migration, già
-  committate: il run successivo non ha nulla da applicare, quindi non ripete il check e il
-  container riparte (un solo avvio fallito, il segnale resta nel log di quel run); (iii)
+  committate: al **riavvio del container** il run non ha nulla da applicare, quindi non ripete il
+  check e il container riparte (un solo avvio fallito, il segnale resta nel log di quel run e
+  `/health` verde non lo esclude: il §9 verifica `foreign_key_check`, `RestartCount` e i log); un
+  **nuovo restore** dello stesso backup a `0006` ricopia il file e fallisce ogni volta; (iii)
   `alembic current` non fa più il check, `alembic stamp` e `downgrade` lo fanno scattare perché
   cambiano la revision.

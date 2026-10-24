@@ -65,13 +65,15 @@ def _pragma(connection: Connection, statement: str) -> list:
     """PRAGMA sul cursore DBAPI grezzo, non via `connection.exec_driver_sql`.
 
     In SQLAlchemy 2.0 ogni `execute` fa autobegin lato SQLAlchemy (pysqlite in modalita'
-    legacy non emette BEGIN per un PRAGMA, quindi il PRAGMA avrebbe comunque effetto). Qui
-    `context.configure()` gira PRIMA dei PRAGMA, ma `context.begin_transaction()` dopo: la
-    transazione di Alembic partirebbe su una connessione che SQLAlchemy considera gia' in
-    transazione, aperta da un `execute` che non e' suo, e il commit a fine blocco non
-    sarebbe piu' garantito (nel ramo con engine proprio, il `with connectable.connect()`
-    annullerebbe le migration alla chiusura). Il cursore grezzo non tocca lo stato
-    transazionale di SQLAlchemy, in entrambi i rami."""
+    legacy non emette BEGIN per un PRAGMA, quindi il PRAGMA avrebbe comunque effetto). Il
+    rischio reale sarebbe un `execute` PRIMA di `context.configure()`: il `MigrationContext`
+    fisserebbe `_in_external_transaction=True` (letto in `__init__`, dentro `configure()`) e
+    tratterebbe la transazione come del chiamante, quindi le migration non verrebbero
+    committate (nel ramo con engine proprio, il `with connectable.connect()` le annullerebbe
+    alla chiusura). In `_run_migrations` `configure()` gira prima di ogni PRAGMA e lettura,
+    quindi dopo di essa l'autobegin e' innocuo (vedi `_db_revision`). Il cursore grezzo
+    evita comunque di toccare lo stato transazionale di SQLAlchemy e fa si' che il PRAGMA
+    non sia mai dentro una transazione SQLite, in entrambi i rami."""
     cursor = connection.connection.cursor()
     try:
         cursor.execute(statement)
@@ -123,7 +125,11 @@ def _db_revision() -> tuple:
     per-migration: su SQLite (`transactional_ddl = False`) `begin_transaction()` esterno e'
     un nullcontext e quello per-migration riusa la transazione gia' aperta
     (`_safe_begin_connection_transaction`) e la committa a fine step. Lato SQLite una SELECT
-    non apre BEGIN (pysqlite legacy), quindi i PRAGMA successivi restano efficaci."""
+    non apre BEGIN (pysqlite legacy), quindi i PRAGMA successivi restano efficaci.
+
+    Dopo una migration riuscita la connessione esterna del chiamante resta "in transazione"
+    lato SQLAlchemy (un `conn.begin()` successivo del chiamante solleverebbe); oggi nessun
+    chiamante lo fa."""
     return tuple(sorted(context.get_context().get_current_heads()))
 
 

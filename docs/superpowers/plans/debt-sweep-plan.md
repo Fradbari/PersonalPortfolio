@@ -422,7 +422,9 @@ quindi con le FK spente — ma per caso, non per decisione. Questi quattro test,
      valore**: se non è `0` solleva un errore esplicito (dentro una transazione aperta il PRAGMA è
      un **no-op silenzioso**, e proseguire lascerebbe le FK accese con la cascata di `0007`
      pronta a partire);
-  3. dopo `run_migrations()`, esegue `PRAGMA foreign_key_check`: se torna una riga, **errore**,
+  3. dopo `run_migrations()`, esegue `PRAGMA foreign_key_check` (**rettificato dopo la review
+     finale, debito 16: solo se nel run sono state applicate migration**, vedi ADR-0037): se torna
+     una riga, **errore**,
      perché una migration ha lasciato un riferimento pendente;
   4. **ripristina lo stato letto al punto 1** — non forza `ON`: se il chiamante le aveva spente,
      le ritrova spente.
@@ -635,7 +637,12 @@ Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richies
 4. `docker compose up -d --build` → il `CMD` applica `alembic upgrade head` = `0007`;
 5. verifica in sola lettura: `/health` `phase:"14"`, `version` `0.1.0-phase14.1`, `alembic current`
    = `0007`, `PRAGMA integrity_check` = `ok`, conteggio transazioni invariato, cronologia chat
-   invariata.
+   invariata, **più** (review mirata sul debito 16, I-1: il check FK ora produce un solo avvio
+   fallito e poi un avvio regolare, quindi `/health` verde non basta a escluderlo):
+   `PRAGMA foreign_key_check` **vuoto** (via `docker exec pp-backend python -c ...`),
+   `docker inspect -f '{{.RestartCount}}' pp-backend` = `0`, e **nessuna** riga
+   `foreign_key_check non vuoto` in `docker compose logs backend`. Esito negativo → STOP e
+   rollback come sotto.
 
 **Rollback se il passo 5 va male.** Non si usa `POST /backup/restore`: ADR-0034 impone
 `alembic upgrade head` dopo la copia, quindi il restore **ri-applicherebbe `0007`** sul file appena
@@ -671,3 +678,50 @@ e la catena Alembic resta lineare.
 (niente MCP). I subagent non hanno shell: test, build e gate li esegue il main. Test e migration
 **solo** su DB scratch; sul DB vivo solo letture read-only. Niente heredoc: `Write`/`Edit`.
 Dubbi → STOP e chiedi.
+
+## 11. Esito (2026-10-24)
+
+Branch `debt-sweep` completato; **non mergiato, non pushato** (merge e passo post-merge sul DB vivo
+solo su ok esplicito dell'utente). Ledger completo, con ogni `Ruling:`, in
+`.superpowers/sdd/debt-sweep-plan/progress.md` (git-ignored, **da non cancellare**). Review finale
+whole-branch e review mirata sul debito 16: Agent tool con `model: "opus"` (claude-opus-5-5).
+
+**Eccezioni e scostamenti dal piano** (tutti registrati nel ledger):
+
+1. **Terza eccezione al gate 1** ("test preesistenti invariati"), approvata dall'utente a CP1:
+   `backend/tests/test_backup_router.py::test_restore_runs_migrations_and_reports_applied`,
+   limitatamente al **valore atteso** `migrations_applied` 4 → 5 (la `0007` si aggiunge alla catena
+   da 0002) e al commento; nessuna asserzione indebolita. Il piano ne ammetteva due
+   (`test_health_version` solo `version`; aggiunte di presenza nei test `caplog`, che sono 16 e
+   non 15).
+2. **Scostamento sul test NR1** (T5): il piano chiedeva l'identità del testo `sql` di
+   `chat_sessions` a meno di `AUTOINCREMENT`; non è confrontabile (SQLAlchemy sposta la PK inline
+   e il RENAME quota il nome). Si confrontano `PRAGMA table_xinfo`, trigger e indici e si verifica
+   la sola presenza/assenza della parola chiave. Costo: i vincoli di tabella (CHECK/UNIQUE) non
+   sono visti da `xinfo`; oggi `chat_sessions` non ne ha.
+3. **Listener di Escape su `document`** (T6, fix round): il piano diceva "`onKeyDown` Escape sul
+   contenitore"; si è aggiunto, **in aggiunta**, un listener `keydown` su `document` attivo solo
+   mentre il dialog è aperto (cleanup simmetrico), perché il focus può finire su `<body>` (Salva
+   disabilitato, dopo un 409) e `aria-modal` altrimenti mente. Stessa semantica: `setOpen(false)`,
+   non `closeAndReset`.
+4. **`PP_PROXY_TARGET` in T9** invece che a CP2: la costante unica (senza prefisso `VITE_`) per
+   le chiavi del proxy Vite, via preferita del §8, è stata committata in T9 (le chiavi sono 10, non
+   9 come scritto nella prima stesura).
+5. **`::-webkit-scrollbar` come via primaria** (fix da CP2): l'utente ha chiesto pillola e hover
+   e usa Chromium, che **ignora** i pseudo `::-webkit-scrollbar` se `scrollbar-color` o
+   `scrollbar-width` sono impostati; le proprietà standard sono quindi confinate a Firefox con
+   `@supports (-moz-appearance: none)`. Alpha del thumb 0.8 (contrasto light ≈ 3.25:1).
+6. **Violazioni della regola "niente heredoc"**, dichiarate: una del main (scrittura sul ledger) e
+   tre di subagent (messaggio di commit di T5, `cat >>` su `test_main_lifespan.py` nel fix T2,
+   un `python -` innocuo nel fix CP2 del dialog). Nessun file di progetto è stato scritto così
+   senza essere poi verificato.
+
+**Altre decisioni approvate dall'utente nel corso del lavoro**: guardia sulla tabella temporanea
+residua in `0007` (vuota → DROP, con righe → errore); `logger.info` col conteggio del rebuild FTS
+(la premessa "esiste già un `logger.info`" era falsa, ADR-0036 corretto); CP2 step 2 (errore di
+rete) verificato sulla SPA servita dal container su `:8001` perché con Vite il proxy risponde
+5xx; debiti 12-15 lasciati come debito documentato; **debito 16 chiuso dopo la review finale**:
+`foreign_key_check` in `env.py` solo se nel run sono state applicate migration (ADR-0037,
+rettifica al p.3).
+
+(Gate finali sul HEAD definitivo: vedi riga "Gate" qui sotto, aggiornata a fine giro.)

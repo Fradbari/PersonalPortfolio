@@ -798,7 +798,8 @@ def test_dangling_reference_after_applied_migration_fails_without_row_values(tmp
     assert _snapshot(db_path) == (sessions_before, messages_before)
 
     # Conseguenza da conoscere: il segnale e' uno solo. Il rerun (riavvio del container,
-    # restore successivo) non ha piu' nulla da applicare e quindi non ripete il check.
+    # senza migration da applicare) non ripete il check. Vale per il riavvio: un nuovo
+    # restore dello stesso backup a 0006 ricopia il file e fallisce di nuovo ogni volta.
     assert upgrade_schema_to_head() == 0
     assert _file_state(db_path) == after
 

@@ -562,8 +562,11 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     tabella, tabella padre e numero di righe, mai valori. Resta vero che, quando gira, il check è
     globale: un orfano preesistente fa fallire il run che applica migration (restore di un backup
     a `0006`, passaggio del DB vivo a `0007`), per questo il piano §9 mantiene il controllo
-    preventivo sul DB vivo; il fallimento non annulla le migration (già committate) e il run
-    successivo riparte.
+    preventivo sul DB vivo; il fallimento non annulla le migration (già committate) e il riavvio del
+    container riparte (un nuovo restore dello stesso backup fallisce invece ogni volta). Il restore
+    mostra "migration fallita" anche quando la causa è il check FK (lo schema è a head, ma rebuild
+    FTS e replica vengono saltati): classe d'eccezione dedicata e messaggio specifico nel router
+    sono il rimedio futuro.
 17. Minor residui: thumb delle scrollbar in light ~3.25:1 (sotto 3:1 su `bg-muted`) e blocco Firefox
     non verificato dal vivo · `PP_PROXY_TARGET=""` non coperto da `??` · `/backup-restore/` con slash
     finale in dev va al backend · la guardia della tabella temporanea di `0007` copre solo
@@ -597,7 +600,11 @@ STATO
   preventivo via POST /backup (dal container) e copia della coppia in
   `data/archive/portfolio-pre-0007-<data>.db` con `integrity_check` sulla copia; ritag
   `personalportfolio-backend:latest` → `personalportfolio-backend:pre-0007`; poi
-  `docker compose down` + `up -d --build` (applica 0007), verifica in sola lettura. Rollback: NON
+  `docker compose down` + `up -d --build` (applica 0007), verifica in sola lettura: /health,
+  alembic current = 0007, conteggi invariati, integrity_check ok E `PRAGMA foreign_key_check`
+  vuoto, `RestartCount` = 0 e nessuna riga "foreign_key_check non vuoto" nei log (un orfano creato
+  dalla 0007 ora produce un solo avvio fallito e poi un avvio regolare: /health verde non basta).
+  Esito negativo → STOP e rollback. Rollback: NON
   via POST /backup/restore (ri-applicherebbe 0007); container fermo, il DB a 0007 si SPOSTA in
   `data/archive/portfolio-0007-failed-<ts>.db` (non si cancella), sqlite backup API su file nuovo,
   ritag `:pre-0007` → `:latest`, `up -d` senza --build. L'immagine
