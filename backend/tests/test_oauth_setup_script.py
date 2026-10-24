@@ -9,6 +9,7 @@ import json
 import os
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -103,7 +104,9 @@ def test_flow_called_with_expected_parameters(script, monkeypatch, tmp_path, sec
         "port": 0,
         "access_type": "offline",
         "prompt": "consent",
+        "timeout_seconds": script.CONSENT_TIMEOUT_SECONDS,
     }
+    assert script.CONSENT_TIMEOUT_SECONDS == 300
 
 
 def test_refuses_existing_out_without_force(script, monkeypatch, tmp_path, secrets_file, capsys):
@@ -332,6 +335,117 @@ def test_flow_failure_is_generic_and_exits_nonzero(
     assert not out.exists()
     captured = capsys.readouterr()
     assert str(tmp_path) not in captured.out + captured.err
+
+
+def _forbid_build_flow(monkeypatch, script):
+    def boom(client_secrets_path, scopes):
+        raise AssertionError("il flow non deve essere costruito: il rifiuto precede il consenso")
+
+    monkeypatch.setattr(script, "build_flow", boom)
+
+
+def test_missing_out_directory_fails_before_flow(
+    script, monkeypatch, tmp_path, secrets_file, capsys
+):
+    _forbid_build_flow(monkeypatch, script)
+    out = tmp_path / "inesistente" / "token.json"
+
+    rc = script.main(["--client-secrets", str(secrets_file), "--out", str(out)])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() != ""
+    assert str(tmp_path) not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_out_equal_to_client_secrets_fails_even_with_force(
+    script, monkeypatch, tmp_path, secrets_file, capsys, force
+):
+    _forbid_build_flow(monkeypatch, script)
+    argv = ["--client-secrets", str(secrets_file), "--out", str(secrets_file)]
+    if force:
+        argv.append("--force")
+
+    rc = script.main(argv)
+
+    assert rc == 1
+    # Il JSON del client non va mai toccato.
+    assert secrets_file.read_text(encoding="utf-8") == "{}"
+    captured = capsys.readouterr()
+    assert str(tmp_path) not in captured.out + captured.err
+
+
+def test_out_equal_to_client_secrets_via_different_spelling(
+    script, monkeypatch, tmp_path, secrets_file
+):
+    _forbid_build_flow(monkeypatch, script)
+    alias = tmp_path / "sub" / ".." / "client.json"
+    (tmp_path / "sub").mkdir()
+
+    rc = script.main(["--client-secrets", str(secrets_file), "--out", str(alias), "--force"])
+
+    assert rc == 1
+    assert secrets_file.read_text(encoding="utf-8") == "{}"
+
+
+class _RaisingFlow:
+    def __init__(self, exc):
+        self._exc = exc
+
+    def run_local_server(self, **_kwargs):
+        raise self._exc
+
+
+def test_consent_timeout_reports_expiry_message(
+    script, monkeypatch, tmp_path, secrets_file, capsys
+):
+    # Con la costante a 0 qualunque fallimento ha gia' "raggiunto" il timeout: nessuna attesa
+    # reale. AttributeError e' cio' che google-auth-oauthlib 1.2.0 solleva alla scadenza.
+    monkeypatch.setattr(script, "CONSENT_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(
+        script, "build_flow", lambda _path, _scopes: _RaisingFlow(AttributeError("None"))
+    )
+    out = tmp_path / "token.json"
+
+    rc = script.main(["--client-secrets", str(secrets_file), "--out", str(out)])
+
+    assert rc == 1
+    assert not out.exists()
+    captured = capsys.readouterr()
+    assert "nessuna risposta entro 0 secondi" in captured.err
+    assert "autorizzazione non riuscita" not in captured.err
+    assert str(tmp_path) not in captured.out + captured.err
+
+
+def test_fast_failure_keeps_generic_message(script, monkeypatch, tmp_path, secrets_file, capsys):
+    monkeypatch.setattr(
+        script, "build_flow", lambda _path, _scopes: _RaisingFlow(AttributeError("None"))
+    )
+
+    rc = script.main(["--client-secrets", str(secrets_file), "--out", str(tmp_path / "t.json")])
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "autorizzazione non riuscita (AttributeError)" in captured.err
+    assert "nessuna risposta entro" not in captured.err
+
+
+def test_timeout_is_measured_with_monotonic_clock(
+    script, monkeypatch, tmp_path, secrets_file, capsys
+):
+    # Modulo `time` sostituito nel solo script: la chiamata "dura" 300 secondi senza attesa
+    # reale e il finto modulo non espone time(), quindi un suo uso darebbe AttributeError.
+    ticks = iter([1000.0, 1300.0])
+    monkeypatch.setattr(script, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(
+        script, "build_flow", lambda _path, _scopes: _RaisingFlow(AttributeError("None"))
+    )
+
+    rc = script.main(["--client-secrets", str(secrets_file), "--out", str(tmp_path / "t.json")])
+
+    assert rc == 1
+    assert "nessuna risposta entro 300 secondi" in capsys.readouterr().err
 
 
 def test_help_mentions_windows_permissions_and_force(script, capsys):

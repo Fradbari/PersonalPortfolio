@@ -4,3 +4,6 @@
 google-auth-oauthlib==1.2.0
 google-api-python-client==2.149.0
 google-auth==2.55.2
+# Letto da backend/requirements.txt (immagine). Il venv host del CP2 ha la 0.4.4: allinearlo
+# all'immagine e' fuori dal perimetro di debt-sweep.
+google-auth-httplib2==0.2.0
