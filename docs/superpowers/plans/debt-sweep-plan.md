@@ -724,4 +724,12 @@ rete) verificato sulla SPA servita dal container su `:8001` perché con Vite il 
 `foreign_key_check` in `env.py` solo se nel run sono state applicate migration (ADR-0037,
 rettifica al p.3).
 
-(Gate finali sul HEAD definitivo: vedi riga "Gate" qui sotto, aggiornata a fine giro.)
+**Gate** (rieseguiti per intero sul HEAD che include il debito 16, perché `env.py` è nel percorso
+di avvio): suite 447 test + 2 skip; `alembic heads` = `0007`, upgrade → downgrade fino a `0002` →
+upgrade su DB scratch con i 3 trigger FTS presenti; `npm run build` pulito; `git add -A` poi
+`git grep -i patrimon` senza match; `GOOGLE_API_KEY`/`GEMINI_API_KEY` solo come divieti nei docs;
+arm64 su `personal-portfolio-backend:debt-arm64` fuori da compose (`:8002`, DB scratch vuoto):
+`aarch64`, alembic 0001→0007, `/health` `phase:"14"`, `0.1.0-phase14.1` in `/openapi.json`,
+`ENABLE_FTS5` + virtual table fts5, `foreign_key_check` vuoto; `docker compose config` valido;
+per ultimo `personalportfolio-backend:latest` invariato (`sha256:bb8ccabe…bf31`). Tag `:debt*`
+rimossi a fine giro.
