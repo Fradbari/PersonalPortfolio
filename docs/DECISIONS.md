@@ -1464,7 +1464,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0036 — Logging applicativo: livello configurabile da `LOG_LEVEL`, pavimento WARNING sui logger di terze parti (applica la regola 7 / ADR-0027 p.6)
 
-- Status: **Proposed** — passa ad `Accepted` in T10, dopo la review finale whole-branch — Fase:
+- Status: **Accepted** (2026-10-24, dopo la review finale whole-branch, Opus 5.5: 0 Critical) — Fase:
   `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) — Data: 2026-10-24
 - Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T2)
 - Contesto: verificato sul codice — in tutto `backend/` **non esiste** alcun `logging.basicConfig`
@@ -1553,7 +1553,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0037 — `chat_sessions.id` con `AUTOINCREMENT`: nessun riuso di id, copertura del restore e limite dichiarato (specializza ADR-0032, si appoggia ad ADR-0034)
 
-- Status: **Proposed** — passa ad `Accepted` in T10, dopo la review finale whole-branch — Fase:
+- Status: **Accepted** (2026-10-24, dopo la review finale whole-branch, Opus 5.5: 0 Critical) — Fase:
   `debt-sweep` (rientro del debito tecnico, nessuna fase di roadmap) — Data: 2026-10-24
 - Piano: `docs/superpowers/plans/debt-sweep-plan.md` (T5)
 - Contesto: `chat_sessions.id` è un `INTEGER PRIMARY KEY` senza `AUTOINCREMENT` (revision `0006`),
