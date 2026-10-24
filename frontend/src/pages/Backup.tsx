@@ -33,6 +33,17 @@ interface ProbeResult {
   elapsed_ms: number
 }
 
+// Contratto backend/app/routers/backup.py::_drive_and_retention. Il payload contiene anche
+// db_path/xlsx_path (interni al container): volutamente non tipizzati ne' mostrati.
+// `local_deleted`/`drive_deleted` sono liste di nomi file: la UI ne mostra solo il numero.
+interface BackupNowResponse {
+  row_count: number
+  drive_uploaded: boolean
+  drive_error: string | null
+  local_deleted: string[]
+  drive_deleted: string[]
+}
+
 interface LastBackup {
   at: string
   trigger: 'manual' | 'startup'
@@ -65,11 +76,12 @@ export function Backup() {
     queryClient.invalidateQueries({ queryKey: ['backup', 'last'] })
   }
 
-  const backupNowMutation = useMutation({
-    mutationFn: () => api.post('/backup'),
+  const backupNowMutation = useMutation<BackupNowResponse, Error>({
+    mutationFn: () => api.post<BackupNowResponse>('/backup'),
     onSuccess: refreshAfterBackup,
     onError: refreshAfterBackup,
   })
+  const backupNow = backupNowMutation.data
 
   // Solo al click: nessuna query/effect automatica su gdrive-test.
   const driveTestMutation = useMutation<ProbeResult, Error>({
@@ -109,8 +121,8 @@ export function Backup() {
               <p
                 className={
                   last.local_ok
-                    ? 'rounded border border-warning bg-warning/15 p-2 text-foreground'
-                    : 'rounded border border-destructive bg-destructive/15 p-2 text-foreground'
+                    ? 'break-words rounded border border-warning bg-warning/15 p-2 text-foreground'
+                    : 'break-words rounded border border-destructive bg-destructive/15 p-2 text-foreground'
                 }
               >
                 {last.message ?? last.drive_outcome ?? 'Backup fallito.'}
@@ -123,8 +135,23 @@ export function Backup() {
       <Button disabled={backupNowMutation.isPending} onClick={() => backupNowMutation.mutate()}>
         Backup ora
       </Button>
-      {backupNowMutation.data ? (
-        <pre className="mt-3 rounded bg-muted p-3 text-xs">{JSON.stringify(backupNowMutation.data, null, 2)}</pre>
+      {backupNow ? (
+        <div role="status" aria-live="polite" className="mt-3 space-y-1 rounded border p-3 text-sm">
+          <p className="font-medium">Backup completato</p>
+          <p>Righe salvate: {backupNow.row_count}</p>
+          <p>
+            Locale: ok · Drive: {backupNow.drive_uploaded ? 'caricato' : 'non caricato'}
+          </p>
+          <p className="text-muted-foreground">
+            File eliminati dalla rotazione: locale {backupNow.local_deleted.length} · Drive{' '}
+            {backupNow.drive_deleted.length}
+          </p>
+          {backupNow.drive_error ? (
+            <p className="break-words rounded border border-warning bg-warning/15 p-2 text-foreground">
+              {backupNow.drive_error}
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       <h3 className="mb-2 mt-6 font-semibold">Google Drive</h3>
@@ -150,22 +177,24 @@ export function Backup() {
             >
               {probe.ok ? 'Connessione OK' : 'Connessione fallita'}
             </span>
-            <p>{probe.message}</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="break-words">{probe.message}</p>
+            <p className="break-words text-xs text-muted-foreground">
               outcome: {probe.outcome}
               {probe.stage ? ` · stage: ${probe.stage}` : ''}
               {probe.google_status !== null ? ` · google_status: ${probe.google_status}` : ''}
               {probe.google_reason ? ` · google_reason: ${probe.google_reason}` : ''}
             </p>
             {probe.probe_written && !probe.probe_deleted ? (
-              <p className="rounded bg-warning/15 p-2 text-warning-foreground">
+              <p className="break-words rounded bg-warning/15 p-2 text-warning-foreground">
                 Il file di prova potrebbe essere rimasto nella cartella Drive: verrà rimosso al prossimo test.
               </p>
             ) : null}
           </>
         ) : null}
         {driveTestErrorText ? (
-          <p className="rounded border border-destructive bg-destructive/15 p-2 text-foreground">{driveTestErrorText}</p>
+          <p className="break-words rounded border border-destructive bg-destructive/15 p-2 text-foreground">
+            {driveTestErrorText}
+          </p>
         ) : null}
       </div>
 
@@ -205,9 +234,11 @@ export function Backup() {
         })}
       </ul>
       {restoreMutation.data ? (
-        <p className="mt-3 text-success">Restore completato: {JSON.stringify(restoreMutation.data)}</p>
+        <p className="mt-3 break-words text-success">Restore completato: {JSON.stringify(restoreMutation.data)}</p>
       ) : null}
-      {restoreMutation.error ? <p className="mt-3 text-destructive">{(restoreMutation.error as Error).message}</p> : null}
+      {restoreMutation.error ? (
+        <p className="mt-3 break-words text-destructive">{(restoreMutation.error as Error).message}</p>
+      ) : null}
     </div>
   )
 }
