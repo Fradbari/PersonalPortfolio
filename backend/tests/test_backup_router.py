@@ -466,6 +466,8 @@ def test_backup_drive_error_is_redacted(tmp_path, monkeypatch, caplog):
     assert resp.status_code == 200
     body = resp.json()
     assert body["drive_error"] and body["drive_uploaded"] is False
+    # Prima il record atteso (ADR-0036): senza, "sentinella assente" sarebbe vero anche a log vuoto.
+    assert "Backup Drive fallito" in caplog.text
     _assert_no_sentinel(resp.text, token)
     _assert_no_sentinel(caplog.text, token)
 
@@ -476,6 +478,9 @@ def test_folder_id_absent_from_both_endpoints_same_404(tmp_path, monkeypatch, ca
         resp = client.post(path)
         assert resp.status_code == 200
         _assert_no_sentinel(resp.text, token)
+    # Prima i record attesi, uno per endpoint (ADR-0036): entrambi falliscono in write con 404.
+    assert "Backup Drive fallito" in caplog.text
+    assert "Probe Drive fallito in write" in caplog.text
     _assert_no_sentinel(caplog.text, token)
 
 

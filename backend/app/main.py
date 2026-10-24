@@ -12,9 +12,13 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import engine
 from app.drive import redact
+from app.logging_config import configure_logging
 from app.routers import accounts, ai, backup, categories, imports, insights, settings as settings_router, transactions
 from app.services.search import fts_available, rebuild_fts_index, sqlite_has_fts5
 from app.services.settings import get_effective
+
+# Subito dopo gli import, a livello di modulo (non nel lifespan): ADR-0036 p.1.
+configure_logging()
 
 logger = logging.getLogger(__name__)
 

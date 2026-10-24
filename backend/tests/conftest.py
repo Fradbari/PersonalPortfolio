@@ -40,6 +40,7 @@ finche' qualcuno non la usa): se un giorno `app.db` eseguisse un PRAGMA o un
 per cui il criterio di accettazione include esplicitamente "`data/portfolio.db` intatto
 dopo il run" — e' la rete di sicurezza che renderebbe rumoroso un eventuale regressione.
 """
+import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -106,6 +107,49 @@ def run_alembic_upgrade(connection: Connection, revision: str = "head") -> None:
 def run_alembic_downgrade(connection: Connection, revision: str = "-1") -> None:
     """Equivalente di `alembic downgrade <revision>` sulla connessione data."""
     _migrate(connection, revision=revision, downgrade=True)
+
+
+def _is_pytest_handler(handler: logging.Handler) -> bool:
+    """Handler installati da pytest stesso (caplog, report, live log): vivono per fase
+    (setup/call/teardown) e li installa/rimuove il plugin, non vanno ne' toccati ne' ripristinati."""
+    return type(handler).__module__ == "_pytest.logging"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_logging():
+    """Salva e ripristina livelli dei logger e handler del root attorno a OGNI test (ADR-0036 p.5).
+
+    `configure_logging()` ha effetto globale sul processo e gira all'import di `app.main`
+    (alla raccolta dei test): senza isolamento, un test che la richiama (con `force=True` rimuove
+    e chiude gli handler del root) o che tocca il livello di un logger altera lo stato dei test
+    successivi e l'ordine diventa significativo. `autouse`, non opt-in: i test che ne risentono
+    sono gia' scritti e non sanno di doverla chiedere.
+
+    Gli handler di pytest (`caplog`) sono esclusi dal ripristino: il plugin li installa e li
+    rimuove da solo a ogni fase, e rimettere sul root quelli della fase di setup li farebbe
+    sopravvivere (e accumulare) oltre il test.
+    """
+    root = logging.getLogger()
+    saved_root_level = root.level
+    saved_handlers = [h for h in root.handlers if not _is_pytest_handler(h)]
+    saved_levels = {
+        name: lg.level
+        for name, lg in logging.root.manager.loggerDict.items()
+        if isinstance(lg, logging.Logger)
+    }
+    yield
+    # handler non-pytest comparsi durante il test: via. Quelli salvati e rimossi (force=True): di nuovo su.
+    for handler in list(root.handlers):
+        if not _is_pytest_handler(handler) and handler not in saved_handlers:
+            root.removeHandler(handler)
+    for handler in saved_handlers:
+        if handler not in root.handlers:
+            root.addHandler(handler)
+    root.setLevel(saved_root_level)
+    # Tutti i logger oggi noti: quelli creati durante il test tornano a NOTSET (ereditano).
+    for name, lg in list(logging.root.manager.loggerDict.items()):
+        if isinstance(lg, logging.Logger):
+            lg.setLevel(saved_levels.get(name, logging.NOTSET))
 
 
 @pytest.fixture

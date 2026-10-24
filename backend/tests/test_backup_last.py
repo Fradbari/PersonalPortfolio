@@ -74,6 +74,8 @@ def test_drive_error_sanitized_everywhere(tmp_path, monkeypatch, caplog):
     post = client.post("/backup")
     last = client.get("/backup/last")
 
+    # Prima il record atteso (ADR-0036): senza, "sentinella assente" sarebbe vero anche a log vuoto.
+    assert "Backup Drive fallito" in caplog.text and "stage=write folder_not_found" in caplog.text
     for text in (post.text, last.text, caplog.text):
         assert SENTINEL not in text
         assert token_path not in text and SENTINEL_PATH not in text
@@ -292,6 +294,8 @@ def test_malformed_token_is_auth_invalid_like_probe(tmp_path, monkeypatch, caplo
     resp = client.post("/backup")
     body = resp.json()
 
+    # Prima il record atteso (ADR-0036): token non parsabile -> warning in stage=config.
+    assert "Backup Drive fallito" in caplog.text and "stage=config auth_invalid" in caplog.text
     assert resp.status_code == 200
     assert body["drive_uploaded"] is False
     assert body["drive_error"] == outcome_message("auth_invalid")
