@@ -1,0 +1,650 @@
+"""Test T3 (data-ops, ADR-0039 p.3-5): risoluzione raw -> canonico e dedup per famiglia di hash.
+
+Copre `resolve_account_name`/`account_name_family` (unit), i due importer (My Finance e commit
+dello storico master sheet) e il twin check di `POST /transactions`.
+
+Infrastruttura (nessun test di router import esisteva prima): i parser sono sostituiti con
+`monkeypatch` (restituiscono le righe che il test imposta in `env.state.rows`), e
+`app.routers.imports.refresh_read_only_replica` e' neutralizzata qui: la fixture autouse di
+conftest patcha solo `app.db.refresh_read_only_replica`, ma `imports.py` importa la funzione per
+nome, quindi quel patch non la copre e un test potrebbe copiare un DB sulla replica reale.
+
+Il merge dei conti (endpoint di T4) non esiste ancora: i test lo riproducono con
+`_simulate_merge`, che esegue gli stessi 4 passi sul DB. T4 sostituisce quell'helper con una
+chiamata a `POST /accounts/{id}/merge`; e' l'unico punto da cambiare.
+"""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, func, select, update
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.db import Base, get_session
+from app.ingestion.reconciliation import account_name_family, compute_hash_dedup, resolve_account_name
+from app.models import Account, AccountAlias, Category, Transaction
+from app.routers import imports as imports_router
+from app.routers import transactions as transactions_router
+
+XLSX_UPLOAD = (
+    "export.xlsx",
+    b"contenuto-irrilevante-i-parser-sono-sostituiti",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
+
+IMPORTERS = ["my_finance", "master_sheet"]
+
+# (conto sorgente, conto di destinazione) dei due versi possibili del merge: il conto che
+# sopravvive e' il target, il nome della sorgente diventa alias.
+MERGE_DIRECTIONS = [
+    pytest.param("Principale", "principale", id="Principale-nel-principale"),
+    pytest.param("principale", "Principale", id="principale-nel-Principale"),
+]
+
+
+# --------------------------------------------------------------------------------------
+# Infrastruttura
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def env(monkeypatch):
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, future=True)
+
+    with Session() as session:
+        category = Category(name="Alimentari")
+        session.add(category)
+        session.commit()
+        category_id = category.id
+
+    def override_get_session():
+        session = Session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app = FastAPI()
+    app.include_router(imports_router.router)
+    app.include_router(transactions_router.router)
+    app.dependency_overrides[get_session] = override_get_session
+
+    state = SimpleNamespace(rows=[])
+
+    def _fake_my_finance(_file):
+        return list(state.rows), 0
+
+    def _fake_master_sheet(_file, **_kwargs):
+        # Il parser master sheet non produce la chiave `tag`.
+        rows = [{k: v for k, v in row.items() if k != "tag"} for row in state.rows]
+        return {"rows": rows, "skipped": [], "monthly_reference": []}
+
+    monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", _fake_my_finance)
+    monkeypatch.setattr(imports_router, "parse_master_sheet_xlsx", _fake_master_sheet)
+    # Per nome, non via `app.db`: vedi docstring del modulo.
+    monkeypatch.setattr(imports_router, "refresh_read_only_replica", lambda: None)
+    # Il dry-run chiama `get_effective("import_min_year")` senza sessione: aprirebbe il DB reale.
+    monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))
+
+    try:
+        yield SimpleNamespace(
+            client=TestClient(app), Session=Session, engine=engine, state=state, category_id=category_id
+        )
+    finally:
+        engine.dispose()
+
+
+def make_rows(
+    account: str,
+    count: int = 5,
+    *,
+    first_amount: float = 10.0,
+    month: int = 1,
+    category: str = "Alimentari",
+    type_: str = "expense",
+) -> list[dict]:
+    """Righe nel contratto dei parser (`date`, `amount`, `currency`, `type`, `category_raw`,
+    `account_raw`, `comment`, `tag`): date e importi distinti, quindi hash distinti."""
+    return [
+        {
+            "date": datetime(2026, month, 1 + i),
+            "amount": first_amount + i,
+            "currency": "EUR",
+            "type": type_,
+            "category_raw": category,
+            "account_raw": account,
+            "comment": None,
+            "tag": None,
+        }
+        for i in range(count)
+    ]
+
+
+def run_import(env, importer: str, rows: list[dict]) -> dict:
+    env.state.rows = rows
+    if importer == "my_finance":
+        resp = env.client.post("/import/my-finance", files={"file": XLSX_UPLOAD})
+    else:
+        resp = env.client.post("/import/historical/commit", files={"file": XLSX_UPLOAD})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def row_hash(row: dict, account_name: str) -> str:
+    return compute_hash_dedup(row["date"], row["amount"], row["category_raw"], account_name, row["type"])
+
+
+def count(env, model) -> int:
+    with env.Session() as session:
+        return session.scalar(select(func.count()).select_from(model))
+
+
+def account_names(env) -> set[str]:
+    with env.Session() as session:
+        return set(session.execute(select(Account.name)).scalars())
+
+
+def all_hashes(env) -> set[str]:
+    with env.Session() as session:
+        return set(session.execute(select(Transaction.hash_dedup)).scalars())
+
+
+def seed_accounts(env, *names: str) -> None:
+    with env.Session() as session:
+        for name in names:
+            session.add(Account(name=name))
+        session.commit()
+
+
+def seed_alias(env, alias: str, account_name: str) -> None:
+    with env.Session() as session:
+        account = session.execute(select(Account).where(Account.name == account_name)).scalar_one()
+        session.add(AccountAlias(alias=alias, account_id=account.id))
+        session.commit()
+
+
+def _simulate_merge(session, source_name: str, target_name: str) -> None:
+    """Riproduce i 4 passi DB del merge di ADR-0039 p.6, in una sola transazione:
+    (a) UPDATE transactions SET account = <nome del target> sulle righe della sorgente;
+    (b) gli alias che puntavano alla sorgente passano al target;
+    (c) il nome della sorgente diventa alias del target;
+    (d) la sorgente si cancella.
+    `hash_dedup` non si tocca. T4 sostituisce _simulate_merge con l'endpoint di merge."""
+    source = session.execute(select(Account).where(Account.name == source_name)).scalar_one()
+    target = session.execute(select(Account).where(Account.name == target_name)).scalar_one()
+    source_id, source_label = source.id, source.name
+    session.execute(update(Transaction).where(Transaction.account == source_label).values(account=target.name))
+    session.execute(update(AccountAlias).where(AccountAlias.account_id == source_id).values(account_id=target.id))
+    session.add(AccountAlias(alias=source_label, account_id=target.id))
+    session.flush()
+    session.delete(source)
+    session.commit()
+
+
+def merge(env, source_name: str, target_name: str) -> None:
+    with env.Session() as session:
+        _simulate_merge(session, source_name, target_name)
+
+
+def post_manual(env, account: str, *, amount: float = 12.5, **extra):
+    body = {
+        "date": "2026-01-05T00:00:00",
+        "amount": amount,
+        "currency": "EUR",
+        "type": "expense",
+        "category_id": env.category_id,
+        "account": account,
+        "comment": None,
+        "tag": None,
+        **extra,
+    }
+    return env.client.post("/transactions", json=body)
+
+
+MANUAL_ROW = {
+    "date": datetime(2026, 1, 5),
+    "amount": 12.5,
+    "currency": "EUR",
+    "type": "expense",
+    "category_raw": "Alimentari",
+    "comment": None,
+    "tag": None,
+}
+
+
+def manual_equivalent_row(account: str) -> dict:
+    """Riga di import con gli stessi campi stabili di `post_manual` a parita' di default."""
+    return {**MANUAL_ROW, "account_raw": account}
+
+
+# --------------------------------------------------------------------------------------
+# Unit: resolve_account_name / account_name_family
+# --------------------------------------------------------------------------------------
+
+
+def test_resolve_account_name_without_alias_returns_raw(env):
+    seed_accounts(env, "principale")
+    with env.Session() as session:
+        assert resolve_account_name(session, "principale") == "principale"
+        assert resolve_account_name(session, "mai-visto") == "mai-visto"
+
+
+def test_resolve_account_name_alias_returns_target_name_case_sensitive(env):
+    seed_accounts(env, "principale")
+    seed_alias(env, "Principale", "principale")
+    with env.Session() as session:
+        assert resolve_account_name(session, "Principale") == "principale"
+        assert resolve_account_name(session, "principale") == "principale"
+        # Confronto esatto: un terzo nome che differisce solo per le maiuscole non e' un alias.
+        assert resolve_account_name(session, "PRINCIPALE") == "PRINCIPALE"
+
+
+def test_account_name_family_without_alias_is_only_raw(env):
+    seed_accounts(env, "principale", "Finance")
+    seed_alias(env, "Fin", "Finance")
+    with env.Session() as session:
+        assert account_name_family(session, "principale") == ["principale"]
+        assert account_name_family(session, "mai-visto") == ["mai-visto"]
+
+
+def test_account_name_family_from_alias_is_raw_canonical_then_aliases_without_duplicates(env):
+    seed_accounts(env, "principale")
+    seed_alias(env, "PRINCIPALE", "principale")  # id 1
+    seed_alias(env, "Principale", "principale")  # id 2
+    with env.Session() as session:
+        # `Principale` compare una sola volta (in testa, come raw), non anche tra gli alias.
+        assert account_name_family(session, "Principale") == ["Principale", "principale", "PRINCIPALE"]
+
+
+def test_account_name_family_from_canonical_is_raw_then_its_aliases(env):
+    seed_accounts(env, "principale")
+    seed_alias(env, "PRINCIPALE", "principale")
+    seed_alias(env, "Principale", "principale")
+    with env.Session() as session:
+        assert account_name_family(session, "principale") == ["principale", "PRINCIPALE", "Principale"]
+
+
+def test_account_name_family_orders_aliases_by_id_not_alphabetically(env):
+    seed_accounts(env, "principale")
+    seed_alias(env, "zeta", "principale")
+    seed_alias(env, "alfa", "principale")
+    with env.Session() as session:
+        assert account_name_family(session, "principale") == ["principale", "zeta", "alfa"]
+
+
+def test_account_name_family_does_not_leak_aliases_of_other_accounts(env):
+    seed_accounts(env, "principale", "Finance")
+    seed_alias(env, "Principale", "principale")
+    seed_alias(env, "Fin", "Finance")
+    with env.Session() as session:
+        assert account_name_family(session, "Fin") == ["Fin", "Finance"]
+        assert account_name_family(session, "Finance") == ["Finance", "Fin"]
+        assert account_name_family(session, "Principale") == ["Principale", "principale"]
+
+
+# --------------------------------------------------------------------------------------
+# Obbligatorio 1: idempotenza del re-import dopo un merge
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_reimport_after_merge_imports_nothing(env, importer, source, target):
+    n = 5
+    file_lower = make_rows("principale", n)
+    file_upper = make_rows("Principale", n)
+
+    assert run_import(env, importer, file_lower)["imported"] == n
+    assert run_import(env, importer, file_upper)["imported"] == n
+    assert account_names(env) == {"principale", "Principale"}
+    assert count(env, Transaction) == 2 * n
+    hashes_before = all_hashes(env)
+
+    merge(env, source, target)
+
+    for rows in (file_lower, file_upper):
+        result = run_import(env, importer, rows)
+        assert result["imported"] == 0
+        assert result["skipped_duplicates"] == n
+
+    assert count(env, Transaction) == 2 * n
+    assert all_hashes(env) == hashes_before
+    assert account_names(env) == {target}
+    # T4 sostituisce _simulate_merge con l'endpoint di merge
+
+
+# --------------------------------------------------------------------------------------
+# Obbligatorio 2: un import col nome vecchio non ricrea il conto
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_import_with_old_name_after_merge_does_not_recreate_account(env, importer, source, target):
+    run_import(env, importer, make_rows("principale", 3))
+    run_import(env, importer, make_rows("Principale", 3))
+    merge(env, source, target)
+    assert account_names(env) == {target}
+    accounts_before = count(env, Account)
+
+    new_rows = make_rows(source, 4, first_amount=100.0, month=2)
+    result = run_import(env, importer, new_rows)
+
+    assert result["imported"] == 4
+    assert count(env, Account) == accounts_before
+    assert source not in account_names(env)
+    assert account_names(env) == {target}
+    with env.Session() as session:
+        new = session.execute(
+            select(Transaction).where(Transaction.import_batch_id == result["import_batch_id"])
+        ).scalars().all()
+        assert len(new) == 4
+        # `transactions.account` e' il canonico; l'hash resta quello del nome raw del file
+        # (ADR-0039 p.4): non cambia formula ne' valore.
+        assert {t.account for t in new} == {target}
+        assert {t.hash_dedup for t in new} == {row_hash(r, source) for r in new_rows}
+
+
+# --------------------------------------------------------------------------------------
+# Famiglia di hash: import e inserimento manuale si riconoscono tra loro
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_import_with_alias_name_dedups_against_rows_of_canonical(env, importer, source, target):
+    """Il caso che senza la famiglia fallirebbe: le righe stanno sul conto che sopravvive
+    (hash del suo nome), l'import porta il nome alias: hash diverso, stesso conto."""
+    seed_accounts(env, source)
+    run_import(env, importer, make_rows(target, 4))
+    merge(env, source, target)
+    assert count(env, Transaction) == 4
+
+    result = run_import(env, importer, make_rows(source, 4))
+
+    assert result["imported"] == 0
+    assert result["skipped_duplicates"] == 4
+    assert count(env, Transaction) == 4
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_manual_on_canonical_then_import_with_alias_is_duplicate(env, importer, source, target):
+    seed_accounts(env, source, target)
+    merge(env, source, target)
+
+    assert post_manual(env, target).status_code == 200
+
+    result = run_import(env, importer, [manual_equivalent_row(source)])
+
+    assert result["imported"] == 0
+    assert result["skipped_duplicates"] == 1
+    assert count(env, Transaction) == 1
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_import_with_alias_then_manual_on_canonical_returns_409_with_twin(env, importer, source, target):
+    seed_accounts(env, source, target)
+    merge(env, source, target)
+
+    assert run_import(env, importer, [manual_equivalent_row(source)])["imported"] == 1
+    with env.Session() as session:
+        twin_id = session.execute(select(Transaction.id)).scalar_one()
+
+    for account in (target, source):  # col nome canonico e con lo stesso nome alias
+        resp = post_manual(env, account)
+
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        assert detail["reason"] == "duplicate"
+        assert detail["transaction"]["id"] == twin_id
+        assert detail["transaction"]["account"] == target
+    assert count(env, Transaction) == 1
+
+
+def test_manual_with_alias_name_saves_on_canonical_with_canonical_hash(env):
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+
+    with patch.object(
+        transactions_router, "get_or_create_account", wraps=transactions_router.get_or_create_account
+    ) as spy:
+        resp = post_manual(env, "Principale")
+
+    assert resp.status_code == 200
+    assert resp.json()["account"] == "principale"
+    assert spy.call_args.args[1] == "principale"
+    assert account_names(env) == {"principale"}
+    expected = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", "principale", "expense")
+    assert all_hashes(env) == {expected}
+
+
+# --------------------------------------------------------------------------------------
+# allow_duplicate: #n sull'hash della gemella trovata
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_allow_duplicate_with_twin_found_through_alias_suffixes_twin_hash(env, importer):
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+    # Riga importata col nome alias: hash del nome `Principale`, account = canonico.
+    assert run_import(env, importer, [manual_equivalent_row("Principale")])["imported"] == 1
+    twin_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", "Principale", "expense")
+    assert all_hashes(env) == {twin_hash}
+
+    first = post_manual(env, "principale", allow_duplicate=True)
+    second = post_manual(env, "principale", allow_duplicate=True)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["account"] == "principale"
+    assert all_hashes(env) == {twin_hash, f"{twin_hash}#1", f"{twin_hash}#2"}
+    # Il suffisso non e' mai visto dall'importer: il re-import trova solo l'hash base.
+    again = run_import(env, importer, [manual_equivalent_row("Principale")])
+    assert again["imported"] == 0
+    assert again["skipped_duplicates"] == 1
+
+
+@pytest.mark.parametrize("first_name,second_name", [("Principale", "principale"), ("principale", "Principale")])
+def test_post_with_several_twins_in_family_uses_the_oldest(env, first_name, second_name):
+    """Con piu' gemelle nella famiglia vince la piu' vecchia (ORDER BY id), qualunque sia il
+    suo nome: se vincesse l'hash base o l'ordine dell'indice, una delle due parametrizzazioni
+    sceglierebbe la gemella sbagliata."""
+    run_import(env, "my_finance", [manual_equivalent_row(first_name)])
+    run_import(env, "my_finance", [manual_equivalent_row(second_name)])
+    with env.Session() as session:
+        first_id, second_id = session.execute(select(Transaction.id).order_by(Transaction.id)).scalars().all()
+    merge(env, "Principale", "principale")
+
+    resp = post_manual(env, "principale")
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["transaction"]["id"] == first_id
+
+    resp = post_manual(env, "principale", allow_duplicate=True)
+    assert resp.status_code == 200
+    oldest_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", first_name, "expense")
+    assert f"{oldest_hash}#1" in all_hashes(env)
+    assert second_id != first_id
+
+
+@pytest.mark.parametrize("first", ["riga-alias", "riga-base"])
+def test_post_race_path_resolves_twin_with_family_query_oldest_first(env, first):
+    """Percorso di corsa: dopo l'IntegrityError sull'hash base la gemella si rilegge con la
+    stessa query della famiglia (la piu' vecchia). Qui la richiesta concorrente "vincente" e'
+    simulata (stesso schema di test_transactions_manual) inserendo due righe, una con l'hash
+    del canonico e una con quello di un alias, nei due ordini possibili: deve tornare la prima."""
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+    base_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", "principale", "expense")
+    alias_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", "Principale", "expense")
+    inserted = [("riga-alias", alias_hash), ("riga-base", base_hash)]
+    if first == "riga-base":
+        inserted.reverse()
+    seen_accounts: list[str] = []
+
+    def _concurrent_winner(session, account):
+        seen_accounts.append(account)
+        for comment, hash_dedup in inserted:
+            session.add(
+                Transaction(
+                    date=datetime(2026, 1, 5), amount=12.5, currency="EUR", type="expense",
+                    category_id=env.category_id, category_raw="Alimentari", account="principale",
+                    comment=comment, tag=None, source="manual", import_batch_id=None, hash_dedup=hash_dedup,
+                )
+            )
+        session.commit()
+
+    with patch.object(transactions_router, "get_or_create_account", side_effect=_concurrent_winner):
+        resp = post_manual(env, "Principale")
+
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail["reason"] == "duplicate"
+    assert detail["transaction"]["comment"] == first
+    assert seen_accounts == ["principale"]  # get_or_create_account riceve il canonico
+    assert count(env, Transaction) == 2  # nessuna riga del tentativo perdente
+
+
+# --------------------------------------------------------------------------------------
+# Dedup dentro lo stesso file e senza alias
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_within_file_rows_differing_only_by_names_of_merged_account_count_as_one(env, importer):
+    """Trade-off dichiarato (ADR-0039 p.5 + piano): dentro un file il confronto usa la
+    famiglia e in `existing_hashes` entra l'hash del nome raw, quindi due righe che
+    differiscono solo per due nomi dello stesso conto unito contano come una."""
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+    rows = [manual_equivalent_row("principale"), manual_equivalent_row("Principale")]
+
+    result = run_import(env, importer, rows)
+
+    assert result["imported"] == 1
+    assert result["skipped_duplicates"] == 1
+    assert count(env, Transaction) == 1
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_without_aliases_rows_differing_by_account_name_stay_distinct(env, importer):
+    rows = [manual_equivalent_row("principale"), manual_equivalent_row("Principale")]
+
+    result = run_import(env, importer, rows)
+
+    assert result["imported"] == 2
+    assert result["skipped_duplicates"] == 0
+    assert account_names(env) == {"principale", "Principale"}
+    assert all_hashes(env) == {row_hash(r, r["account_raw"]) for r in rows}
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_without_aliases_identical_rows_in_same_file_count_once(env, importer):
+    """Comportamento di oggi (ADR-0005), invariato senza alias."""
+    rows = [manual_equivalent_row("principale"), manual_equivalent_row("principale")]
+
+    result = run_import(env, importer, rows)
+
+    assert result["imported"] == 1
+    assert result["skipped_duplicates"] == 1
+
+
+# --------------------------------------------------------------------------------------
+# Piu' di 900 hash nella query
+# --------------------------------------------------------------------------------------
+
+
+def _lower_sqlite_variable_limit(engine, limit: int = 999) -> bool:
+    """Riporta il limite di variabili della connessione al default storico di SQLite (999):
+    un `.in_()` non spezzato fallirebbe con "too many SQL variables" invece di passare
+    inosservato sul limite largo delle build recenti. `Connection.setlimit` e' di Python 3.11+."""
+    raw = engine.raw_connection()
+    try:
+        dbapi = raw.dbapi_connection
+        if not hasattr(dbapi, "setlimit"):
+            return False
+        dbapi.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+        return True
+    finally:
+        raw.close()
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_family_hash_lookup_is_chunked_over_900_hashes(env, importer):
+    seed_accounts(env, "principale", "Principale", "PRINCIPALE")
+    merge(env, "Principale", "principale")
+    merge(env, "PRINCIPALE", "principale")
+    with env.Session() as session:
+        assert account_name_family(session, "Principale") == ["Principale", "principale", "PRINCIPALE"]
+
+    n = 400  # 400 righe x famiglia di 3 nomi = 1200 hash nella ricerca
+    rows = [
+        {**make_rows("Principale", 1)[0], "date": datetime(2026, 1, 1 + i % 28), "amount": 1.0 + i}
+        for i in range(n)
+    ]
+    assert len({row_hash(r, "Principale") for r in rows}) == n
+
+    _lower_sqlite_variable_limit(env.engine)
+
+    in_param_counts: list[int] = []
+
+    @event.listens_for(env.engine, "before_cursor_execute")
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        if "hash_dedup IN" in statement:
+            in_param_counts.append(len(parameters))
+
+    # Prima passata: le righe entrano col nome del TERZO conto della famiglia, cosi' la
+    # seconda passata le trova solo attraverso l'hash di quel nome (sparso su piu' blocchi).
+    first_pass = [{**r, "account_raw": "PRINCIPALE"} for r in rows]
+    assert run_import(env, importer, first_pass)["imported"] == n
+    in_param_counts.clear()
+
+    result = run_import(env, importer, rows)
+
+    assert result["imported"] == 0
+    assert result["skipped_duplicates"] == n
+    assert count(env, Transaction) == n
+    assert sum(in_param_counts) == 3 * n
+    assert len(in_param_counts) >= 2
+    assert max(in_param_counts) <= 900
+
+
+# --------------------------------------------------------------------------------------
+# Dry-run storico: invariato, resta sul DB effimero
+# --------------------------------------------------------------------------------------
+
+
+def test_historical_dry_run_stays_on_ephemeral_db_and_ignores_live_aliases(env):
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+    rows = make_rows("principale", 4)
+    assert run_import(env, "master_sheet", rows)["imported"] == 4
+    live_hashes = all_hashes(env)
+    live_aliases = count(env, AccountAlias)
+
+    # Stesse righe, col nome che sul DB vivo e' un alias: il dry-run non lo sa, gira su un
+    # DB effimero vuoto (ADR-0015 p.6) e deve riportare tutto come importabile.
+    env.state.rows = make_rows("Principale", 4)
+    resp = env.client.post("/import/historical/dry-run", files={"file": XLSX_UPLOAD})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["would_import"] == 4
+    assert body["skipped_duplicates"] == 0
+    assert all_hashes(env) == live_hashes
+    assert count(env, AccountAlias) == live_aliases
+    assert count(env, Transaction) == 4
+    assert account_names(env) == {"principale"}

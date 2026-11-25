@@ -15,7 +15,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.ingestion.reconciliation import compute_hash_dedup, get_or_create_account
+from app.ingestion.reconciliation import (
+    account_name_family,
+    compute_hash_dedup,
+    get_or_create_account,
+    resolve_account_name,
+)
 from app.models import Category, Transaction
 from app.services.search import build_match_expression, fts_available
 
@@ -140,11 +145,24 @@ def create_transaction(body: CreateTransactionRequest, session: Session = Depend
         )
 
     category_raw = category.name
-    base_hash = compute_hash_dedup(body.date, body.amount, category_raw, body.account, body.type)
+    # Il conto si risolve al canonico PRIMA di hash, get_or_create_account e `account`
+    # (ADR-0039 p.3): un nome alias di un conto unito non ricrea il conto. L'hash base e'
+    # sul canonico; il twin check cerca invece su tutta la famiglia di nomi del conto
+    # (ADR-0039 p.5), cosi' trova anche una riga importata col nome alias.
+    account = resolve_account_name(session, body.account)
+    base_hash = compute_hash_dedup(body.date, body.amount, category_raw, account, body.type)
+    family_hashes = [
+        compute_hash_dedup(body.date, body.amount, category_raw, name, body.type)
+        for name in account_name_family(session, body.account)
+    ]
 
-    twin = session.execute(
-        select(Transaction).where(Transaction.hash_dedup == base_hash)
-    ).scalar_one_or_none()
+    def _find_twin() -> Transaction | None:
+        # Piu' gemelle nella famiglia: vince la piu' vecchia, in modo deterministico.
+        return session.execute(
+            select(Transaction).where(Transaction.hash_dedup.in_(family_hashes)).order_by(Transaction.id)
+        ).scalars().first()
+
+    twin = _find_twin()
 
     if twin is not None and not body.allow_duplicate:
         raise HTTPException(
@@ -164,7 +182,7 @@ def create_transaction(body: CreateTransactionRequest, session: Session = Depend
             type=body.type,
             category_id=body.category_id,
             category_raw=category_raw,
-            account=body.account,
+            account=account,
             comment=body.comment,
             tag=body.tag,
             source="manual",
@@ -173,13 +191,14 @@ def create_transaction(body: CreateTransactionRequest, session: Session = Depend
         )
 
     if twin is None:
-        # Prima transazione manuale con questi campi stabili: hash BASE, senza
-        # suffisso — l'importer deve poter continuare a trovarla con .in_() (ADR-0005).
+        # Prima transazione manuale con questi campi stabili (nessuna gemella in tutta la
+        # famiglia di nomi del conto): hash BASE sul canonico, senza suffisso — l'importer deve
+        # poter continuare a trovarla con .in_() sulla famiglia (ADR-0005, ADR-0039 p.5).
         # get_or_create_account e' DENTRO questo ramo (non prima, condivisa con il
         # ramo sotto): su un IntegrityError il rollback scarterebbe anche la riga
         # Account rimasta in sospeso (add+flush, mai commit) di questo tentativo.
         txn = _build(base_hash)
-        get_or_create_account(session, body.account)
+        get_or_create_account(session, account)
         session.add(txn)
         try:
             session.commit()
@@ -191,9 +210,8 @@ def create_transaction(body: CreateTransactionRequest, session: Session = Depend
             # richiesta ha gia' committato lo stesso hash base fra la nostra
             # lettura di `twin` e questo commit. Risolvi come duplicato, stessa
             # shape del 409 esplicito qui sopra — non un 500.
-            gemella = session.execute(
-                select(Transaction).where(Transaction.hash_dedup == base_hash)
-            ).scalar_one_or_none()
+            # Stessa query del twin check (famiglia, la piu' vecchia).
+            gemella = _find_twin()
             raise HTTPException(
                 status_code=409,
                 detail={
@@ -205,15 +223,19 @@ def create_transaction(body: CreateTransactionRequest, session: Session = Depend
         session.refresh(txn)
         return _serialize(txn)
 
-    # allow_duplicate=True da qui in poi: serve un ordinale #n libero.
+    # allow_duplicate=True da qui in poi: serve un ordinale #n libero, sull'hash base DELLA
+    # GEMELLA trovata (ADR-0039 p.5), che puo' essere quello di un nome alias e non il base
+    # del canonico. Letto in una stringa PRIMA del loop: dopo un rollback l'oggetto ORM `twin`
+    # e' scaduto e rileggerne l'attributo darebbe un refresh (o un errore) a meta' tentativo.
+    twin_hash = twin.hash_dedup
     for _ in range(MAX_ORDINAL_ATTEMPTS):
-        candidate_hash = f"{base_hash}#{_next_free_ordinal(session, base_hash)}"
+        candidate_hash = f"{twin_hash}#{_next_free_ordinal(session, twin_hash)}"
         txn = _build(candidate_hash)
         # Idem sopra: ripetuta a ogni tentativo, non prima del loop, altrimenti un
         # rollback su IntegrityError scarterebbe la riga Account in sospeso del
         # tentativo fallito. Idempotente per costruzione (get_or_create_account
         # controlla "esiste gia'?" prima di inserire): ripeterla e' innocuo.
-        get_or_create_account(session, body.account)
+        get_or_create_account(session, account)
         session.add(txn)
         try:
             session.commit()

@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Account, CategoryMap, CategoryPending
+from app.models import Account, AccountAlias, CategoryMap, CategoryPending
 
 
 def compute_hash_dedup(date: datetime, amount: float, category_raw: str, account_raw: str, type_: str) -> str:
@@ -46,11 +46,50 @@ def resolve_category(session: Session, source: str, source_name: str) -> int | N
     return None
 
 
+def resolve_account_name(session: Session, raw: str) -> str:
+    """Nome canonico del conto per il nome raw `raw` (ADR-0039 p.3).
+
+    Se `raw` e' un alias in `account_aliases`, ritorna il `name` del conto a cui punta;
+    altrimenti ritorna `raw` invariato (conto non unito, o nome mai visto: lo creera'
+    `get_or_create_account`). Confronto esatto e sensibile alle maiuscole, come
+    l'unicita' di `accounts.name`. Va chiamata PRIMA di `get_or_create_account`, cosi' un
+    import col nome vecchio non ricrea il conto unito.
+    """
+    canonical = session.execute(
+        select(Account.name)
+        .join(AccountAlias, AccountAlias.account_id == Account.id)
+        .where(AccountAlias.alias == raw)
+    ).scalar_one_or_none()
+    return canonical if canonical is not None else raw
+
+
+def account_name_family(session: Session, raw: str) -> list[str]:
+    """Nomi con cui lo stesso conto puo' comparire nell'hash di dedup (ADR-0039 p.5).
+
+    `[raw, canonico, *alias del canonico]`, senza doppioni (vale la prima occorrenza) e
+    con gli alias in ordine di `AccountAlias.id`: l'ordine e' stabile, e `raw` resta in
+    testa anche quando e' lui stesso un alias. Senza alias la famiglia e' `[raw]`.
+    """
+    canonical = resolve_account_name(session, raw)
+    aliases = session.execute(
+        select(AccountAlias.alias)
+        .join(Account, Account.id == AccountAlias.account_id)
+        .where(Account.name == canonical)
+        .order_by(AccountAlias.id)
+    ).scalars().all()
+    family: list[str] = []
+    for name in (raw, canonical, *aliases):
+        if name not in family:
+            family.append(name)
+    return family
+
+
 def get_or_create_account(session: Session, name: str) -> None:
     """Assicura che esista `Account(name=name)` (ADR-0006: conti importati as-is).
 
-    `transactions.account` resta la stringa raw (non è FK verso `accounts`); questa
+    `transactions.account` resta una stringa (non è FK verso `accounts`); questa
     tabella serve solo a tracciare i conti visti per rinomina/accorpamento in dashboard.
+    Da ADR-0039 il chiamante passa il nome CANONICO (`resolve_account_name`), non il raw.
     """
     existing = session.execute(select(Account).where(Account.name == name)).scalar_one_or_none()
     if existing is None:
