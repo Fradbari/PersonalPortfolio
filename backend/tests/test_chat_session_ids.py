@@ -393,12 +393,12 @@ def test_restore_path_upgrade_schema_to_head_on_scratch_db(tmp_path, monkeypatch
     # env.py esegue `from sqlalchemy import engine_from_config` a ogni esecuzione
     monkeypatch.setattr(sqlalchemy, "engine_from_config", _spy)
 
-    assert upgrade_schema_to_head() == 1
+    assert upgrade_schema_to_head() == 2
 
     assert urls == [_url(db_path)]
     conn = sqlite3.connect(db_path)
     try:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0007"
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == _head_revision()
         assert [tuple(r) for r in conn.execute("SELECT id, title FROM chat_sessions ORDER BY id")] == sessions_before
         rows = conn.execute("SELECT id, session_id, role, content FROM chat_messages ORDER BY id").fetchall()
         assert [tuple(r) for r in rows] == messages_before
@@ -427,7 +427,7 @@ def test_upgrade_with_foreign_keys_on_keeps_messages(tmp_path, monkeypatch):
             assert _foreign_keys(conn) == 1  # le FK sono davvero accese sulla connessione passata
             _upgrade_on(conn)
         with engine.connect() as conn:
-            assert _version(conn) == "0007"
+            assert _version(conn) == _head_revision()
             assert "AUTOINCREMENT" in _table_sql(conn).upper()
             assert _sessions(conn) == sessions_before
             assert _messages(conn) == messages_before
@@ -453,7 +453,7 @@ def test_caller_foreign_keys_state_is_restored(tmp_path, monkeypatch, fk_on):
             assert _foreign_keys(conn) == expected
             _upgrade_on(conn)
             assert _foreign_keys(conn) == expected
-            assert _version(conn) == "0007"  # la migration e' girata davvero su questa connessione
+            assert _version(conn) == _head_revision()  # la migration e' girata davvero su questa connessione
     finally:
         engine.dispose()
 

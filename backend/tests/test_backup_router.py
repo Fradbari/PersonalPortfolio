@@ -231,9 +231,9 @@ def test_restore_runs_migrations_and_reports_applied(tmp_path, monkeypatch):
 
     assert resp.status_code == 200
     body = resp.json()
-    # 0002 -> head = 0003, 0004, 0005, 0006, 0007 (catena lineare corrente). Se una migration futura
+    # 0002 -> head = 0003, 0004, 0005, 0006, 0007, 0008 (catena lineare corrente). Se una migration futura
     # venisse aggiunta, questo valore cambia: e' un segnale voluto, non un test fragile.
-    assert body["migrations_applied"] == 5
+    assert body["migrations_applied"] == 6
     assert "schema_note" in body
 
     live_db_path = tmp_path / "live.db"
