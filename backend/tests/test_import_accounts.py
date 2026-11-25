@@ -9,9 +9,9 @@ Infrastruttura (nessun test di router import esisteva prima): i parser sono sost
 conftest patcha solo `app.db.refresh_read_only_replica`, ma `imports.py` importa la funzione per
 nome, quindi quel patch non la copre e un test potrebbe copiare un DB sulla replica reale.
 
-Il merge dei conti (endpoint di T4) non esiste ancora: i test lo riproducono con
-`_simulate_merge`, che esegue gli stessi 4 passi sul DB. T4 sostituisce quell'helper con una
-chiamata a `POST /accounts/{id}/merge`; e' l'unico punto da cambiare.
+Il merge dei conti e' quello vero (T4): l'helper `merge` chiama `POST /accounts/{id}/merge` sul
+router `accounts`, con backup preventivo finto (`fake_backup`, conftest) e replica neutralizzata
+(fixture autouse di conftest, via `maintenance.refresh_replica_best_effort`).
 """
 from __future__ import annotations
 
@@ -23,13 +23,14 @@ from unittest.mock import patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, func, select, update
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_session
 from app.ingestion.reconciliation import account_name_family, compute_hash_dedup, resolve_account_name
 from app.models import Account, AccountAlias, Category, Transaction
+from app.routers import accounts as accounts_router
 from app.routers import imports as imports_router
 from app.routers import transactions as transactions_router
 
@@ -55,7 +56,7 @@ MERGE_DIRECTIONS = [
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, fake_backup):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True
     )
@@ -78,6 +79,7 @@ def env(monkeypatch):
     app = FastAPI()
     app.include_router(imports_router.router)
     app.include_router(transactions_router.router)
+    app.include_router(accounts_router.router)
     app.dependency_overrides[get_session] = override_get_session
 
     state = SimpleNamespace(rows=[])
@@ -174,27 +176,15 @@ def seed_alias(env, alias: str, account_name: str) -> None:
         session.commit()
 
 
-def _simulate_merge(session, source_name: str, target_name: str) -> None:
-    """Riproduce i 4 passi DB del merge di ADR-0039 p.6, in una sola transazione:
-    (a) UPDATE transactions SET account = <nome del target> sulle righe della sorgente;
-    (b) gli alias che puntavano alla sorgente passano al target;
-    (c) il nome della sorgente diventa alias del target;
-    (d) la sorgente si cancella.
-    `hash_dedup` non si tocca. T4 sostituisce _simulate_merge con l'endpoint di merge."""
-    source = session.execute(select(Account).where(Account.name == source_name)).scalar_one()
-    target = session.execute(select(Account).where(Account.name == target_name)).scalar_one()
-    source_id, source_label = source.id, source.name
-    session.execute(update(Transaction).where(Transaction.account == source_label).values(account=target.name))
-    session.execute(update(AccountAlias).where(AccountAlias.account_id == source_id).values(account_id=target.id))
-    session.add(AccountAlias(alias=source_label, account_id=target.id))
-    session.flush()
-    session.delete(source)
-    session.commit()
-
-
-def merge(env, source_name: str, target_name: str) -> None:
+def merge(env, source_name: str, target_name: str) -> dict:
+    """Unisce `source_name` in `target_name` con il merge vero: `POST /accounts/{id}/merge`
+    (ADR-0039 p.6). Il conto che sopravvive e' il target, il nome della sorgente diventa alias."""
     with env.Session() as session:
-        _simulate_merge(session, source_name, target_name)
+        source_id = session.execute(select(Account.id).where(Account.name == source_name)).scalar_one()
+        target_id = session.execute(select(Account.id).where(Account.name == target_name)).scalar_one()
+    resp = env.client.post(f"/accounts/{source_id}/merge", json={"target_id": target_id, "confirm": True})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 def post_manual(env, account: str, *, amount: float = 12.5, **extra):
@@ -302,26 +292,45 @@ def test_account_name_family_does_not_leak_aliases_of_other_accounts(env):
 @pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
 def test_reimport_after_merge_imports_nothing(env, importer, source, target):
     n = 5
+    # Due file con righe DIVERSE (mese 1 e mese 2, importi diversi): ciascuno si ritrova solo
+    # attraverso l'hash del proprio nome o, dopo il merge, attraverso la famiglia di nomi.
     file_lower = make_rows("principale", n)
-    file_upper = make_rows("Principale", n)
+    file_upper = make_rows("Principale", n, first_amount=100.0, month=2)
 
     assert run_import(env, importer, file_lower)["imported"] == n
     assert run_import(env, importer, file_upper)["imported"] == n
     assert account_names(env) == {"principale", "Principale"}
     assert count(env, Transaction) == 2 * n
     hashes_before = all_hashes(env)
+    assert len(hashes_before) == 2 * n
 
     merge(env, source, target)
 
+    # Il merge non tocca l'hash di nessuna riga: insieme identico, letto dal DB.
+    assert all_hashes(env) == hashes_before
+    assert account_names(env) == {target}
+
+    # Re-import con gli stessi nomi del primo giro (ritrovabili anche dall'hash raw da solo).
     for rows in (file_lower, file_upper):
         result = run_import(env, importer, rows)
+        assert result["imported"] == 0
+        assert result["skipped_duplicates"] == n
+
+    # Re-import "incrociato": le righe del file A arrivano col nome dell'altro conto e viceversa.
+    # Dopo il merge uno dei due nomi e' il canonico e l'altro l'alias che punta al sopravvissuto,
+    # quindi nessuno dei due hash coincide con quello registrato: si ritrovano solo attraverso la
+    # famiglia (ADR-0039 p.5). Senza famiglia questo giro importerebbe 2n righe duplicate.
+    swap = {"principale": "Principale", "Principale": "principale"}
+    for rows in (file_lower, file_upper):
+        crossed = [{**row, "account_raw": swap[row["account_raw"]]} for row in rows]
+        assert {row_hash(r, r["account_raw"]) for r in crossed}.isdisjoint(hashes_before)
+        result = run_import(env, importer, crossed)
         assert result["imported"] == 0
         assert result["skipped_duplicates"] == n
 
     assert count(env, Transaction) == 2 * n
     assert all_hashes(env) == hashes_before
     assert account_names(env) == {target}
-    # T4 sostituisce _simulate_merge con l'endpoint di merge
 
 
 # --------------------------------------------------------------------------------------
@@ -477,7 +486,7 @@ def test_post_with_several_twins_in_family_uses_the_oldest(env, first_name, seco
     assert resp.status_code == 200
     oldest_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", first_name, "expense")
     assert f"{oldest_hash}#1" in all_hashes(env)
-    assert second_id != first_id
+    assert second_id > first_id
 
 
 @pytest.mark.parametrize("first", ["riga-alias", "riga-base"])
