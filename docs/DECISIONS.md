@@ -47,6 +47,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   (es. `v0.50.30`), mai `latest`; aggiornare solo con backup preventivo + lettura changelog.
   Alternativa aperta: se Metabase pesa troppo su Raspberry, saltarlo e anticipare la UI React (F5).
 - Conseguenze: zero contesa file durante import; dashboard leggermente ritardate (post-batch), accettabile.
+- Nota proposta 2026-11-25 (ADR-0038/0039/0041, Proposed): la replica si rigenera anche dopo
+  azzeramento, cancellazione di un mese, merge ed eliminazione di conti e cancellazione delle chat
+  (debito 7). Metabase diventa opzionale e spenta di default; la replica resta invariata.
 
 ## ADR-0005 — Dedup hash su campi stabili
 - Status: Accepted — Fase: F0 (uso F1) — Data: 2026-07-12
@@ -54,6 +57,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Decisione: `hash_dedup` = hash di `(date_troncata_al_giorno, amount, category, account, type)`.
   **Contratto immutabile**: mai includere campi editabili post-import (`comment`, `tag`, timestamp con secondi).
 - Conseguenze: idempotenza degli import; modifica di note/tag non duplica la transazione.
+- Nota proposta 2026-11-25 (ADR-0039, Proposed): il conto nell'hash è il nome raw della fonte
+  (manuale: il canonico). Dopo un merge `transactions.account` può differire da quel nome; l'hash
+  non si ricalcola mai e il dedup cerca la famiglia di hash del conto (raw, canonico, alias).
 
 ## ADR-0006 — Categorie con reconciliation queue; Conti importati as-is
 - Status: Accepted — Fase: F0 (uso F1/F2) — Data: 2026-07-12
@@ -62,6 +68,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   record in `category_pending` (F1) con UI di assegnazione e backfill. **Conti** → importati **as-is**
   (il nome sorgente diventa il valore `account`, nessuna coda pending), rinominabili/accorpabili in dashboard.
 - Conseguenze: categorie governate senza perdere storico; conti gestiti con complessità minima (no secondo flusso).
+- Nota proposta 2026-11-25 (ADR-0039, Proposed): "accorpabili" si realizza con merge più tabella
+  `account_aliases`; resta nessuna coda pending per i conti.
 
 ## ADR-0007 — Bonifici/Transfer esclusi
 - Status: Accepted — Fase: F0 — Data: 2026-07-12
@@ -106,6 +114,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Decisione: import (incluso dry-run) limitato a `IMPORT_MIN_YEAR=2026`. Tutte le transazioni storiche
   assegnate al conto `principale` (lo storico wide non ha dettaglio conto).
 - Conseguenze: dataset iniziale coerente e circoscritto; tab pre-2026 non importati.
+- Nota proposta 2026-11-25 (ADR-0039, Proposed): se `principale` viene unito a un altro conto,
+  resta come alias e l'import storico lo risolve sul conto canonico.
 
 ## ADR-0013 — Parsing export My Finance: colonna importo, layout foglio, `category_raw`
 - Status: Accepted — Fase: F1 — Data: 2026-07-13
@@ -284,6 +294,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   con scope `drive.file` e cartella creata dall'app; la Service Account non ha quota e non scrive in
   un My Drive personale. Variabile `GOOGLE_OAUTH_TOKEN_PATH` al posto di `GOOGLE_SA_KEY_PATH`.
   Restore (punto 5) invariato.
+- Nota proposta 2026-11-25 (ADR-0038, Proposed): `POST /backup` restituisce `timestamp` al posto di
+  `db_path`/`xlsx_path`; il 404 del restore ha un messaggio fisso senza path. Le operazioni
+  distruttive fanno prima un backup locale con `create_backup()` (senza Drive né retention) e il
+  `confirm: true` del punto 5 diventa il modello per tutte.
 
 ## ADR-0019 — UI React (F5): scope read+write pieno, single-container, stack Vite+TS+TanStack Query+Tailwind/shadcn+Recharts, Metabase invariata
 
@@ -355,6 +369,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   stesso backend, nessuna duplicazione di logica di scrittura. Debito
   noto aperto: nessun test frontend automatico (rivedibile se emergono
   requisiti di produzione, nuovo ADR).
+- Nota proposta 2026-11-25 (ADR-0038/0039/0040/0041, Proposed): p.1 Metabase non è più attiva di
+  default (ADR-0041); p.3 il merge di conti diventa l'unica scrittura di `transactions.account`
+  dopo l'import (ADR-0039); p.4 dipendenze nuove `react-markdown` e `remark-gfm` (ADR-0040); p.6 la
+  conferma a 2 step si estende ad azzeramento, cancellazione di un mese, merge ed eliminazione di
+  conti, con testo digitato per l'azzeramento (ADR-0038).
 
 ## ADR-0020 — Tiebreaker deterministico su `GET /transactions` (DEBT-01, F-DEBT)
 - Status: Accepted — Fase: F-DEBT — Data: 2026-07-16
@@ -517,6 +536,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   tramite tool invece di calcolare a mano dove possibile. Rischio residuo: le note personali in
   `comment`/`tag` lasciano la rete locale (punto 9), scelta esplicita dell'utente e reversibile
   restringendo il tool `list_transactions` senza toccare il resto dell'architettura.
+- Nota proposta 2026-11-25 (ADR-0040, Proposed): p.5 le funzioni di `services/insights.py`
+  ricevono anche `category` opzionale, esposto da `get_insights`; `GET /insights` resta
+  byte-identico. p.7 al limite delle iterazioni l'adapter fa una chiamata finale senza tool, con
+  testo fisso di riserva: la risposta non è mai vuota. p.11 la traccia dei tool resta sempre
+  disponibile, sotto la risposta e chiusa di default.
 
 ## ADR-0024 — Strategia arm64 (F7): build nativa sul Pi, pre-verifica QEMU fail-fast, compose unico universale
 
@@ -583,6 +607,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   biforcazione di topologia da mantenere; se skip, Metabase resta nel compose (riattivabile
   su hardware futuro più capace) e ADR-0004 resta valido su desktop. Rischio accettato:
   finché la misura non avviene, il comportamento reale su Pi è una stima.
+- Nota proposta 2026-11-25 (ADR-0041, Proposed): il Modello A ("fermare Metabase") diventa il
+  default su ogni host; P1 e P2 si chiudono per scelta, non per misura. Il protocollo di misura
+  resta valido per chi avvia `--profile metabase` sul Pi.
 
 ## ADR-0016 — Versione Metabase pinnata reale: `v0.62.4` (specializza ADR-0004)
 - Status: Accepted — Fase: F3 (scaffolding) — Data: 2026-07-14
@@ -605,6 +632,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   validato senza errori in questa sessione); nessuna ambiguità residua sul placeholder di ADR-0004. Rischio
   aperto per F7: verificare a runtime su hardware reale se `v0.62.4` (o la patch corrente a quel momento)
   è sostenibile su Raspberry Pi; se no, seguire l'alternativa già prevista (skip Metabase, anticipare F5).
+- Nota proposta 2026-11-25 (ADR-0041, Proposed): il servizio passa sotto `profiles: ["metabase"]`,
+  spento di default; il pin `v0.62.4` non cambia.
 
 ## ADR-0026 — Dark mode (F8): token semantici CSS su Tailwind v3 `class`, nessuna migrazione a v4, chartConfig condiviso obbligatorio
 
@@ -789,6 +818,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      **messaggio identico**, altrimenti la differenza permette di enumerare la blacklist.
 - Nota 2026-10-23: la chiave blacklistata `google_sa_key_path` è **sostituita da
   `google_oauth_token_path`** (ADR-0035 p.9); il resto della blacklist è invariato.
+- Nota proposta 2026-11-25 (ADR-0038, Proposed): il perimetro del punto 6 si estende ai path del
+  filesystem (DB, backup, replica, secrets) in ogni risposta HTTP, body di successo e `detail` di
+  errore: `POST /backup` e `GET /health` non li restituiscono più.
 
 ## ADR-0028 — Inserimento manuale (F11): `POST /transactions`, `source='manual'`, duplicato consapevole con ordinale `#n` (specializza ADR-0005/ADR-0013)
 
@@ -881,6 +913,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   (punto 3) guadagnano lo stesso discriminante `"reason"` (`"duplicate"` / `"ordinal_exhausted"`)
   per uniformità del contratto congelato da CP1: un client può gestire tutti i 409 di
   `POST /transactions` con lo stesso pattern "leggi `reason`, mostra il dialog giusto".
+- Nota proposta 2026-11-25 (ADR-0039, Proposed): il conto si risolve sul canonico prima dell'hash
+  base; il twin check cerca con `.in_()` la famiglia di hash (canonico e alias) e il `#n` si
+  calcola sull'hash base della gemella trovata. Il corollario del p.4 resta: l'importer confronta
+  solo hash base.
 
 ## ADR-0029 — Filtri avanzati e ricerca full-text (F12): SQLite FTS5 con trigger, rebuild post-restore, gate arm64 come prerequisito di merge, URL come unico stato dei filtri
 
@@ -1003,6 +1039,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   `2026-07-25-f11-f12-f13-detail-spec.md` §7). `GET /insights` resta **byte-identico**, i 5 test F5
   passano invariati. Il divieto del punto 2 è su un secondo *service layer* — `services/insights.py`
   resta l'unico produttore di aggregati per entrambi gli endpoint — non su un secondo *endpoint*.
+- Nota proposta 2026-11-25 (ADR-0041, Proposed): la condizione del p.8 si realizza per scelta;
+  ADR-0041 è l'ADR successivo richiesto. Le dashboard React diventano la superficie analitica di
+  default.
 
 ## ADR-0031 — Test di connettività Google Drive (F10): probe write→read→delete, credenziali lette solo da config, errori sanitizzati, cleanup best-effort (specializza ADR-0018 e ADR-0027)
 
@@ -1215,6 +1254,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      finanziari); il dump `.db` le contiene e il restore le riporta. Le tabelle chat compaiono anche
      nella replica Metabase, che è una copia integrale del DB. Entrambi i fatti vanno in
      `docs/SECURITY.md`.
+- Nota proposta 2026-11-25 (ADR-0038/0040, Proposed): dopo `DELETE /ai/sessions/{id}` e
+  `DELETE /ai/sessions` la replica si rigenera (chiude il debito 7: le chat cancellate non restano
+  nella replica). `truncated` resta invariato nello schema; cambia solo il testo dell'avviso in UI.
 
 ## ADR-0033 — Routing (Blocco A): nessuna route SPA condivide un path esatto con un endpoint API (supera ADR-0022)
 
@@ -1328,6 +1370,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   deterministicamente (stessa classe di limite di ADR-0028 p.5 sulla concorrenza) — il lock è
   corretto per costruzione, la suite verifica il path sequenziale e il failure path di ciascun
   blocco singolarmente.
+- Nota proposta 2026-11-25 (ADR-0038/0039, Proposed): il lock del p.6 esce da `routers/backup.py` e
+  diventa un lock di manutenzione condiviso da restore, azzeramento, cancellazione di un mese,
+  merge ed eliminazione di conti. Un backup a `0007` restaurato riceve `account_aliases` vuota dalla
+  migration (p.4).
 
 ## ADR-0035 — Backup Drive con OAuth utente: refresh token, scope `drive.file`, cartella creata dall'app, Service Account dismessa (specializza ADR-0018 p.3; rettifica ADR-0008, ADR-0011, ADR-0027 p.6, ADR-0031)
 
@@ -1671,3 +1717,247 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   **nuovo restore** dello stesso backup a `0006` ricopia il file e fallisce ogni volta; (iii)
   `alembic current` non fa più il check, `alembic stamp` e `downgrade` lo fanno scattare perché
   cambiano la revision.
+
+## ADR-0038 — Operazioni distruttive sui dati dall'app: azzeramento (R1) e cancellazione di un mese (R2), backup locale preventivo, lock condiviso, regola 7 estesa ai path interni (specializza ADR-0018, ADR-0019 p.6, ADR-0034 p.6; rettifica ADR-0004, ADR-0027 p.6, ADR-0032)
+
+- Status: Proposed — Fase: `data-ops` (Blocco 1 del piano del 2026-11-25, nessuna fase di
+  roadmap) — Data: 2026-11-25
+- Piano: `docs/superpowers/plans/data-ops-plan.md`
+- Contesto: l'utente carica i dati mese per mese e oggi non ha strumenti per ripartire da zero né
+  per togliere un mese caricato male. Il reset del 2026-10-23 è stato fatto a mano (DB rimosso,
+  container ricostruito): perde impostazioni e chat e azzera `sqlite_sequence`, cioè proprio il
+  riuso di id che ADR-0037 vieta. Il restore (ADR-0018/0034) riporta l'intero DB a un momento
+  passato, non toglie un mese. Due debiti aperti toccano la stessa superficie: il **7** (la replica
+  non viene rigenerata dopo `DELETE /ai/sessions` e `DELETE /ai/sessions/{id}`, quindi le chat
+  cancellate restano leggibili in Metabase fino al prossimo import) e il **15** (`POST /backup`
+  restituisce `db_path` e `xlsx_path`, path interni del container). Verificato sul codice anche che
+  `GET /health` restituisce `db_path` (`main.py:107`) e che il 404 di `POST /backup/restore` usa come
+  `detail` il testo dell'eccezione, che contiene il path completo del file cercato
+  (`backup.py:130`, `routers/backup.py:246`).
+- Decisione:
+  1. **Endpoint** sotto il prefisso nuovo `/data` (inglese, ADR-0033; nessuna route SPA inizia per
+     `/data`, verificato da test): `POST /data/reset` con body `{confirm, confirm_text}`;
+     `GET /data/months/{ym}` (anteprima, sola lettura); `DELETE /data/months/{ym}` con body
+     `{confirm, expected_count}`. `ym` nel formato `YYYY-MM`, altrimenti 422.
+  2. **Perimetro di R1 (azzeramento)**: cancella `transactions`, `import_batches`, `category_map`,
+     `category_pending`, `categories`, con i figli prima dei padri. **Conserva** `accounts` (nome e
+     `display_name`), `account_aliases` (ADR-0039), `settings`, `chat_sessions`/`chat_messages`.
+     Mai toccati: DDL, `alembic_version`, `sqlite_sequence`. Gli id di `transactions` ripartono da 1
+     (tabella senza `AUTOINCREMENT`): effetto cosmetico, dichiarato.
+  3. **Perimetro di R2 (mese)**: tutte le transazioni del mese di calendario, uscite ed entrate, di
+     ogni origine (`my_finance`, `master_sheet`, `manual`), con lo **stesso filtro** di
+     `GET /transactions?year_month=` (`strftime('%Y-%m', date)`): ciò che l'utente vede filtrando è
+     ciò che si cancella. `import_batches`, categorie e conti restano (il `row_count` di un batch
+     resta come audit storico). L'anteprima restituisce i conteggi per tipo, per origine e il
+     totale; il `DELETE` procede solo se `expected_count` è uguale al totale corrente, altrimenti
+     **409** con i conteggi aggiornati e nessuna riga cancellata.
+  4. **Conferme**: senza `confirm: true` → 400, come `POST /backup/restore` (ADR-0018 p.5). R1 chiede
+     anche `confirm_text` uguale a `AZZERA` (confronto esatto), altrimenti 400. In UI R1 è un dialog
+     in cui si digita `AZZERA`, e il pulsante si abilita solo sul testo esatto; R2 è a due click
+     (anteprima con i conteggi, poi conferma). Specializza ADR-0019 p.6.
+  5. **Backup locale preventivo**: prima di ogni operazione di questo ADR, e di merge ed
+     eliminazione conti (ADR-0039), il backend chiama `create_backup()`: dump `.db` più export
+     `.xlsx` in `/backups`, **senza** Drive, **senza** retention, senza aggiornare
+     `GET /backup/last`. Se il backup fallisce: 500 con messaggio fisso e **nessuna modifica**. Il
+     backup compare nella lista di `/backup-restore` ed è la via di annullamento, con le regole di
+     ADR-0034 (il restore riporta indietro anche tutto ciò che è cambiato dopo). Le coppie
+     preventive ruotano con la retention normale al backup manuale successivo.
+  6. **Lock condiviso**: il `threading.Lock` di ADR-0034 p.6 esce da `routers/backup.py` e diventa
+     un lock di manutenzione in un modulo comune. Lo prendono restore, R1, R2, merge ed eliminazione
+     conti, per tutta la durata (backup preventivo compreso), in modo bloccante come oggi il
+     restore. Import e `POST /transactions` restano fuori: single-user, SQLite serializza gli
+     scrittori, e l'`expected_count` di R2 copre la finestra fra anteprima e conferma.
+  7. **Atomicità e indice testuale**: ogni operazione è **una** transazione DB, tutto o niente. I
+     `DELETE` e gli `UPDATE` su `transactions` fanno scattare i tre trigger FTS di `0005`: l'indice
+     resta allineato senza rebuild e `test_fts_triggers.py` non cambia. Dopo il commit la replica
+     si rigenera best-effort (ADR-0004); un fallimento finisce solo nel log.
+  8. **Risposte**: solo conteggi e `backup_timestamp` (lo stesso identificativo che restituisce
+     `GET /backup`). Mai path, nomi di file con directory o testo di eccezioni.
+  9. **Regola 7 estesa ai path interni (decisione esplicita, chiude il debito 15)**: la regola 7
+     (ADR-0027 p.6, CLAUDE.md) vieta che valori di secret e identificatori di risorse private
+     attraversino un endpoint. Da questo ADR copre anche i **path del filesystem** del container e
+     dell'host (DB, backup, replica, secrets), nel body di successo come nel `detail` di errore.
+     Applicazioni in questo blocco: `POST /backup` perde `db_path`/`xlsx_path` e guadagna
+     `timestamp`; `GET /health` restituisce solo `status` e `phase`; il 404 del restore ha un
+     messaggio fisso e il path resta nel log. I log restano nel perimetro di ADR-0036. Eccezioni
+     dichiarate ai test preesistenti: `test_backup_router.py` righe 70-71, 87, 97, 287, 303, 325
+     (da `db_path` a `timestamp`), `test_backup_last.py:150` (idem) e righe 190, 218 (il finto
+     `BackupResult` riceve anche `timestamp`), `test_settings_router.py:301` (da presenza ad
+     assenza di `db_path`). `local_deleted` e `drive_deleted` restano: contengono solo nomi di
+     file senza directory.
+  10. **Debito 7**: `DELETE /ai/sessions/{id}` e `DELETE /ai/sessions` rigenerano la replica dopo il
+      commit, best-effort come dopo import e restore.
+  11. **UI**: sezione "Zona pericolosa" nella pagina `/backup-restore`, nessuna route SPA nuova. I
+      dialog distruttivi funzionano a 375px: l'errore entra nella vista ed è annunciato
+      (`role="alert"`), lo stesso fix del debito 12 su `TransactionForm`.
+- Conseguenze: nessuna modifica di schema in questo ADR. Le operazioni distruttive hanno tutte la
+  stessa forma (conferma esplicita, backup preventivo, lock, una transazione, replica rigenerata,
+  risposta senza path) e la regola 7 acquista un perimetro più largo, verificato da test. Costi
+  accettati: ogni operazione scrive una coppia di backup in più (spazio, poi ruotata dalla
+  retention); un `DELETE` massivo fa girare i trigger FTS riga per riga, trascurabile sulle
+  centinaia di righe del dataset; un client che leggeva `db_path` da `POST /backup` o da `/health`
+  deve passare a `timestamp` (il frontend non li usa: `Backup.tsx` non tipizza quei campi).
+
+## ADR-0039 — Conti: tabella alias, merge ed eliminazione del conto vuoto, dedup per famiglia di hash (specializza ADR-0005, ADR-0006, ADR-0012, ADR-0028; rettifica ADR-0019 p.3)
+
+- Status: Proposed — Fase: `data-ops` (Blocco 1) — Data: 2026-11-25
+- Piano: `docs/superpowers/plans/data-ops-plan.md`
+- Contesto: ADR-0006 importa i conti as-is e li promette "rinominabili/accorpabili in dashboard";
+  oggi esiste solo la rinomina di `display_name`. Sul DB vivo (query di sola lettura autorizzata
+  dall'utente) ci sono tre conti: `principale` (331 transazioni, storico, nome fissato da
+  ADR-0012), `Principale` (233, My Finance) e `Finance` (11, My Finance). I primi due sono lo stesso
+  conto reale con due nomi raw diversi, e il `display_name` del primo coincide con il `name` del
+  secondo. Il nome del conto entra nell'hash di dedup (ADR-0005/0013): riscrivere l'hash è vietato
+  (regola 4), e senza memoria del nome vecchio il prossimo import ricreerebbe il conto unito.
+- Decisione:
+  1. **Tabella `account_aliases`**: `id`, `alias` (`String`, `UNIQUE`, `NOT NULL`), `account_id`
+     (FK `accounts.id`, `NOT NULL`, `ON DELETE CASCADE` come cintura), `created_at`. Una revision
+     Alembic dopo `0007`, numero e `down_revision` fissati al merge (`alembic heads` = una riga);
+     solo `create_table`, **nessun `batch_alter_table`**, quindi la deroga di ADR-0037 p.2 non serve
+     e nessuna guardia nuova. Modello `AccountAlias` in `app/models.py`.
+  2. **Invariante**: un alias non coincide mai con un `accounts.name`. Confronto esatto e sensibile
+     alle maiuscole, come l'unicità di `accounts.name`: `principale` e `Principale` sono due nomi
+     diversi, che è proprio il caso reale.
+  3. **Risoluzione raw → canonico**: una funzione unica in `app/ingestion/reconciliation.py`
+     restituisce il nome del conto a cui l'alias punta, oppure il nome ricevuto se non è un alias.
+     La chiamano entrambi gli importer e `POST /transactions` **prima** di
+     `get_or_create_account`, e `transactions.account` riceve il canonico. Un import futuro con il
+     nome vecchio non ricrea il conto.
+  4. **L'hash non cambia formula né valore**: l'importer lo calcola sul nome raw del file, come
+     oggi; `POST /transactions` calcola l'hash base sul canonico. Conseguenza dichiarata: dopo un
+     merge `transactions.account` può differire dal nome contenuto nell'hash. Chi legge il DB
+     direttamente trova il nome raw in `account_aliases`.
+  5. **Dedup per famiglia di hash (decisione dell'utente, 2026-11-25)**: importer e twin check di
+     `POST /transactions` cercano con `.in_()` gli hash calcolati, a parità degli altri campi, sul
+     nome raw, sul canonico e su tutti gli alias del conto risolto. Senza alias la famiglia è il
+     solo nome raw: comportamento identico a oggi. Motivo: senza la famiglia, una transazione
+     manuale salvata sul canonico non verrebbe riconosciuta da un import che porta il nome alias, e
+     l'invariante scritto in `transactions.py:177` ("l'importer deve poter continuare a trovarla con
+     `.in_()`") si romperebbe. Effetto: dopo un merge i conti uniti contano come un conto solo anche
+     per il dedup. Il dedup interno al singolo file resta sull'hash raw. Gemella trovata più
+     `allow_duplicate` → `#n` sull'hash base **della gemella trovata**; il corollario di ADR-0028
+     p.4 resta: l'importer confronta sempre hash base, mai il suffisso.
+  6. **Merge** `POST /accounts/{id}/merge` con body `{target_id, confirm}`: 400 senza `confirm` o con
+     `target_id` uguale all'id; 404 se uno dei due conti manca. Con lock e backup preventivo di
+     ADR-0038, in una sola transazione: (a) `UPDATE transactions SET account = <nome del target>`
+     sulle righe della sorgente; (b) gli alias che puntavano alla sorgente passano al target (catena
+     A→B→C: nessun alias resta orfano); (c) il nome della sorgente diventa alias del target; (d) la
+     sorgente si cancella. Il `display_name` del target resta; quello della sorgente si perde, e il
+     dialog lo dice prima della conferma. Una guardia difensiva rifiuta con 409 un alias che
+     coinciderebbe con un conto esistente. `hash_dedup` non si tocca: l'insieme degli hash è
+     identico prima e dopo (test). I trigger FTS aggiornano l'indice, quindi la ricerca trova il
+     nome nuovo. Replica rigenerata. Risposta: conteggi e `backup_timestamp`.
+  7. **Unica scrittura di `transactions.account` dopo l'import**: rettifica ADR-0019 p.3, che limita
+     le modifiche post-import a `comment`/`tag`/`category_id`. `PUT /transactions/{id}` resta
+     identico; il merge è un'operazione separata, massiva, confermata e preceduta da backup.
+  8. **Eliminazione** `DELETE /accounts/{id}` con body `{confirm}`: solo se nessuna transazione porta
+     quel nome, altrimenti **409** con il numero di transazioni, e la UI propone il merge. Gli alias
+     del conto si cancellano con lui nella stessa transazione (cancellazione esplicita nel router,
+     `CASCADE` come cintura) e il dialog li elenca: un import successivo con uno di quei nomi creerà
+     un conto nuovo. Backup preventivo e lock come sopra.
+  9. **Rinomina**: quella visibile è `display_name` (`PATCH /accounts/{id}`, invariato). Il nome
+     canonico non si modifica mai direttamente: si cambia unendo il conto in uno che ha già il nome
+     voluto. Nessun endpoint dedicato.
+  10. **Lettura per la UI**: `GET /accounts` resta byte-identico (`test_accounts.py:53` asserisce il
+      body intero con `==`, stesso criterio di ADR-0030 p.3). Numero di transazioni e alias di ogni
+      conto arrivano da un endpoint nuovo, `GET /accounts/overview`.
+  11. **Nessun tool AI nuovo**: il registry resta read-only (ADR-0023 p.4) e `get_accounts` non
+      cambia.
+- Conseguenze: una revision Alembic (tabella nuova, rischio nullo); un backup a `0007` restaurato
+  la riceve vuota (ADR-0034 p.4). I doppioni reali si sistemano dalla UI senza toccare l'hash, e
+  l'idempotenza degli import regge anche dopo un merge: due test obbligatori lo fissano (dopo un
+  merge il re-import dello stesso mese importa 0 righe; un import futuro con il nome vecchio non
+  ricrea il conto). Costi accettati: `transactions.account` e il nome nell'hash possono divergere
+  (punto 4); la famiglia di hash allarga il dedup ai conti uniti, che è il significato del merge;
+  il merge si annulla solo con il restore del backup preventivo.
+
+## ADR-0040 — Chat AI, livello minimo: risposta mai vuota, avviso parziale corretto, attesa visibile, markdown come dato non fidato (specializza ADR-0023 p.5, p.7, p.11 e ADR-0032; rettifica ADR-0019 p.4)
+
+- Status: Proposed — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25
+- Piano: `docs/superpowers/plans/ai-chat-ux-plan.md`
+- Contesto: segnalato dall'utente: la chat sembra bloccata mentre lavora e a volte risponde vuoto.
+  Causa verificata sul codice: l'adapter Gemini (`app/ai/providers/gemini.py`,
+  `MAX_ITERATIONS = 5`) esce dal loop all'ultima iterazione anche se il modello ha chiesto solo
+  tool, quindi con `text` vuoto e `truncated` vero; la pagina `/assistente-ai` mostra una bolla vuota
+  e un avviso che parla di dati troncati, che non è la causa. Il modello consuma le iterazioni anche
+  perché `get_insights` non filtra per categoria, e una domanda per categoria passa da più chiamate
+  a `list_transactions`. In interfaccia la domanda resta nella textarea fino alla risposta e l'unico
+  segnale è "Sto pensando...", per un'attesa che arriva a circa 3 minuti nel caso peggiore (6
+  chiamate con timeout di 30 s). Il testo del modello è mostrato grezzo: tabelle e liste markdown
+  restano simboli.
+- Decisione:
+  1. **Risposta finale forzata**: se all'ultima iterazione il modello chiede ancora tool, l'adapter
+     esegue quelle chiamate, rimanda i risultati e fa **una** chiamata finale **senza tool**, con
+     l'istruzione di rispondere con i dati raccolti e dire cosa manca. Se anche quel testo è vuoto,
+     la risposta è un testo fisso che suggerisce di restringere la domanda (un mese, una categoria,
+     un conto). `truncated` resta vero in entrambi i casi. Le chiamate al provider per domanda
+     passano da al più 5 ad al più 6.
+  2. **Avviso corretto**: `truncated` mantiene significato e colonna (`chat_messages.truncated`,
+     `0006`): nessuno schema nuovo. Cambia il testo in UI ("risposta parziale: raggiunto il limite di
+     passaggi di analisi"), mai "dati troncati".
+  3. **`category` su `get_insights`**: parametro opzionale, con lo stesso filtro a doppio dominio di
+     `list_transactions` (categoria canonica per nome oppure `category_raw`). Le funzioni di
+     `services/insights.py` ricevono `category=None` come argomento opzionale in coda; `GET /insights`
+     resta byte-identico e i 5 test F5 passano senza modifiche (ADR-0030 p.3). Non è un tool nuovo:
+     il registry resta read-only (ADR-0023 p.4). Il prompt di sistema indica di preferire gli
+     aggregati filtrati alle liste.
+  4. **Attesa visibile e onesta**: la domanda compare subito come messaggio e la textarea si svuota;
+     in caso di errore il testo torna nella textarea. Una bolla di attesa mostra il tempo trascorso
+     (`aria-live="polite"`) e frasi legate **solo al tempo** ("può richiedere fino a circa 3
+     minuti"), mai a un passo che il frontend non conosce. Le animazioni rispettano
+     `prefers-reduced-motion`. **Nessun pulsante Annulla**: il backend non interrompe una chiamata
+     al provider già partita, e un annulla finto mentirebbe su costo e persistenza.
+  5. **Markdown come dato non fidato**: rendering con `react-markdown` + `remark-gfm`, dipendenze
+     nuove e motivate: il modello produce tabelle e liste, il formato naturale dei suoi riepiloghi;
+     l'alternativa senza dipendenze (un renderer interno di un sottoinsieme) porta più codice da
+     testare. Vincoli: niente `rehype-raw` né altri plugin che rendano HTML, quindi l'HTML grezzo nel
+     testo non diventa mai DOM; **niente immagini remote**: il componente `img` mostra solo il testo
+     alternativo, perché caricare un URL scelto dal modello può portare fuori dati nella query
+     string; **link solo su click**, con `rel="noopener noreferrer"` e `target="_blank"`, nessun
+     prefetch né anteprima; `urlTransform` di default, che scarta `javascript:` e simili. Stili solo
+     dai token del tema (ADR-0026).
+  6. **Traccia dei tool**: resta sempre disponibile, ma sotto la risposta e dentro un `<details>`
+     chiuso di default. Rettifica ADR-0023 p.11 ("accanto alla risposta"): la traccia serve a
+     ricontrollare i numeri, e chiusa non toglie questa possibilità.
+  7. **Evoluzione citata, non pianificata**: uno streaming SSE (`POST /ai/query/stream`, eventi di
+     passo, risposta ed errore; persistenza sempre e solo dal router a fine stream, ADR-0032)
+     darebbe i passi in tempo reale. Richiede un piano proprio.
+- Conseguenze: nessuna modifica di schema. Una domanda non produce più una bolla vuota e l'avviso
+  dice la causa vera. Costi accettati: una chiamata al provider in più sulle domande che arrivano al
+  limite; due dipendenze frontend nuove; l'attesa massima resta di circa 3 minuti, ma è visibile e
+  dichiarata.
+
+## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
+
+- Status: Proposed — Fase: `metabase-optional` (Blocco 3) — Data: 2026-11-25
+- Piano: `docs/superpowers/plans/metabase-optional-plan.md`
+- Contesto: le quattro card native di F3 (entrate/uscite per mese, spesa per categoria, saldo
+  cumulato, saldo per conto) sono coperte dalla dashboard React di F13. Restano solo a Metabase il
+  query builder e l'SQL ad hoc, le domande salvate, il drill-down e l'export di query arbitrarie (in
+  parte coperti dalla chat AI). Metabase è una JVM con `-Xmx1g` e `mem_limit: 2g`, il servizio più
+  pesante del compose e il rischio principale su Raspberry Pi 4 (ADR-0025, punti aperti P1/P2).
+  Oggi `docker compose up -d` la avvia sempre.
+- Decisione:
+  1. **Profilo Compose**: il servizio `metabase` riceve `profiles: ["metabase"]`.
+     `docker compose up -d` avvia solo il backend; `docker compose --profile metabase up -d` avvia
+     anche Metabase. Il resto del servizio non cambia: immagine pinnata `v0.62.4` (ADR-0016), limiti
+     di memoria, healthcheck, bind mount `./metabase-data` (dashboard salvate) e `./replica:ro`.
+  2. **Replica invariata** (ADR-0004/0017): il backend continua a rigenerarla dopo import, restore,
+     operazioni distruttive, merge di conti e cancellazione delle chat. Costa poco e permette di
+     riaccendere Metabase senza toccare il codice.
+  3. **`metabase_url` invariata**: resta un'impostazione di `/settings`. Verificato: nessuna pagina
+     oggi mostra un collegamento a Metabase, quindi la UI non cambia.
+  4. **ADR-0025, Modello A**: la raccomandazione operativa "fermare Metabase" diventa il default su
+     ogni host. P1 e P2 si chiudono **per scelta**, non per misura. Il protocollo di misura resta
+     valido per chi accende il profilo sul Pi.
+  5. **ADR-0030 p.8**: la condizione prevista si realizza. Le dashboard React sono la superficie
+     analitica di default e Metabase le affianca quando è accesa. Questo è l'ADR successivo che quel
+     punto chiedeva.
+  6. **Transizione del container in produzione**: `docker compose --profile metabase stop metabase`
+     e `docker compose --profile metabase rm -f metabase` (profilo esplicito: un servizio con
+     profilo inattivo può non essere visibile al comando), solo con l'ok dell'utente. Il bind mount `./metabase-data`
+     resta sull'host: riaccendendo il profilo, le dashboard ci sono ancora.
+- Conseguenze: l'avvio one-click pesa meno, soprattutto sul Pi, e Metabase si riaccende con un
+  flag ritrovandosi com'era. Vanno aggiornati CLAUDE.md, ARCHITECTURE.md e RASPBERRY-PI.md (la
+  misura di P1/P2 richiede `--profile metabase`). Rischio accettato: chi usa Metabase deve
+  ricordarsi il flag; dimenticarlo non perde dati.

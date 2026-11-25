@@ -1,0 +1,676 @@
+# Piano `data-ops` — Blocco 1: azzeramento, cancellazione di un mese, merge ed eliminazione conti
+
+- Branch: `data-ops`, da `master` (`103d239` + il commit docs della sessione di piano del 2026-11-25)
+- Data: 2026-11-25
+- ADR: **ADR-0038** (operazioni distruttive, regola 7 estesa ai path interni) e **ADR-0039** (conti:
+  alias, merge, eliminazione, dedup per famiglia di hash). Nascono `Proposed` nella sessione di piano
+  e passano ad `Accepted` in T14, dopo la review finale
+- Metodo: `superpowers:subagent-driven-development`, review dopo ogni task
+- Revision Alembic: **una**, `account_aliases` (attesa `0008`; numero e `down_revision` si fissano
+  **al merge**, `alembic heads` = una sola riga)
+- `phase` resta `"14"`, `app.version` → `"0.1.0-phase14.2"`
+- Debiti assorbiti: **7**, **12**, **15**. Esclusi: 13, 14 (UI non correlata), 17 (la revision nuova non
+  usa `batch_alter_table`, quindi nessuna guardia nuova)
+
+## 1. Contesto
+
+L'utente carica i dati mese per mese. Mancano tre strumenti, tutti dall'app:
+
+- **R1 — azzeramento**: ripartire da zero senza ricostruire il container. Il reset del 2026-10-23 fatto
+  a mano ha perso impostazioni e chat e ha azzerato `sqlite_sequence`, cioè il riuso di id che
+  ADR-0037 vieta;
+- **R2 — cancellazione di un mese**: togliere un mese caricato male e ricaricarlo;
+- **R3 — conti**: unire due conti che sono lo stesso conto reale ed eliminare un conto vuoto. Caso
+  reale sul DB vivo: `principale` (storico) e `Principale` (My Finance).
+
+Tre debiti aperti toccano la stessa superficie e si chiudono qui: **7** (replica non rigenerata dopo
+la cancellazione di chat), **15** (path interni nelle risposte HTTP), **12** (dialog a 375 px).
+
+## 2. Stato verificato (letto il 2026-11-25)
+
+| Cosa | Valore letto |
+|---|---|
+| `master` | `103d239` + commit docs del piano, 2 commit avanti a `origin/master`, non pushati |
+| `alembic heads` | `0007` |
+| Suite | 447 test + 2 skip |
+| `/health` | `phase: "14"`, `app.version = "0.1.0-phase14.1"` |
+| DB vivo (query di sola lettura autorizzata dall'utente) | 3 conti: `principale` 331 transazioni (master sheet, gen-giu 2026, `display_name` "Principale"), `Principale` 233 (My Finance, lug-ott 2026), `Finance` 11 (My Finance, lug-ott 2026); nessuna transazione orfana |
+
+Il prompt di avvio EXEC (§11) chiede di riconfermare le prime quattro righe prima di T1. Se non
+corrispondono: STOP.
+
+Fatti accertati leggendo il codice, non dedotti:
+
+- **Hash**: `compute_hash_dedup(date, amount, category_raw, account_raw, type_)` in
+  `backend/app/ingestion/reconciliation.py:15`; `get_or_create_account` in `reconciliation.py:49`.
+  `compute_hash_dedup` è chiamata solo in `imports.py:50`, `imports.py:146` e `transactions.py:143`:
+  nessun codice ricalcola l'hash di una riga esistente.
+- **Import My Finance** (`backend/app/routers/imports.py`): hash sul nome raw l.49-52; una sola query
+  `.in_()` l.55-59; controllo duplicato l.78; `get_or_create_account(account_raw)` l.92-95;
+  `account=account_raw` l.105; dedup interno al file con `existing_hashes.add(row_hash)` l.116;
+  refresh replica l.122-125 con guardia `(OSError, sqlite3.Error)`.
+- **Import storico**: `_ingest_master_sheet_rows` (l.136) ripete lo schema a l.146, 153, 171, 187,
+  198, 206; refresh l.308. Il dry-run (l.249-281) gira su un DB effimero vuoto: non cambia.
+- **Nessun test del router di import** esiste oggi. T3 crea l'infrastruttura: monkeypatch di
+  `app.routers.imports.parse_my_finance_xlsx` (ritorna `(rows, skipped)`, chiavi di riga `date`,
+  `amount`, `currency`, `type`, `category_raw`, `account_raw`, `comment`, `tag`),
+  `app.routers.imports.parse_master_sheet_xlsx` (ritorna `{"rows", "skipped", "monthly_reference"}`)
+  e `app.routers.imports.refresh_read_only_replica` (importata per nome, l.23).
+- **`POST /transactions`** (`backend/app/routers/transactions.py`): hash base l.143 su
+  `body.account`; gemella l.145-147 con `scalar_one_or_none()` su un hash solo; invariante l.176-177
+  ("l'importer deve poter continuare a trovarla con `.in_()`"); `get_or_create_account(body.account)`
+  l.182 e l.216; percorso di corsa l.194-196; `#n` l.210 via `_next_free_ordinal` (l.92). Filtro del
+  mese di `GET /transactions` l.256-257: `func.strftime("%Y-%m", Transaction.date) == year_month`.
+- **Conti** (`backend/app/routers/accounts.py`): `GET /accounts` l.17-20 (body asserito per intero da
+  `test_accounts.py:53`), `PATCH /accounts/{id}` l.27-40. Nessun merge, nessuna eliminazione.
+  `transactions.account` è una `String` senza FK (`models.py:105`).
+- **Backup** (`backend/app/backup.py`): `TIMESTAMP_FMT` al secondo (l.25); `_timestamped_paths`
+  (l.83-87) non controlla se la coppia esiste già, quindi due backup nello stesso secondo scrivono
+  sugli stessi file e il secondo sovrascrive il primo. `create_backup(engine, source_db_path,
+  dest_dir)` l.90-95 ritorna `BackupResult(db_path, xlsx_path, row_count, timestamp)`. Il restore
+  solleva `FileNotFoundError(f"Backup non trovato: {backup_db_path}")` (l.130).
+- **Router backup** (`backend/app/routers/backup.py`): `_restore_lock` l.45, usato a l.242;
+  `run_backup` l.91; `_drive_and_retention` restituisce `db_path`/`xlsx_path` (l.177-185); 404 del
+  restore con `detail=str(exc)` (l.246), cioè con il path completo; refresh l.273.
+- **Replica**: `refresh_read_only_replica` in `backend/app/db.py:40`. Nessun test la chiama
+  direttamente; `test_backup_router.py:46` la neutralizza solo nel router backup.
+- **Chat** (`backend/app/routers/ai.py`): `DELETE /ai/sessions/{id}` l.209-216 e `DELETE /ai/sessions`
+  l.223-236 committano senza refresh (debito 7). Il secondo usa `body: X | None = Body(default=None)`
+  e `confirm is not True` → 400: è il pattern di conferma da riusare.
+- **`/health`** (`backend/app/main.py:104-107`) restituisce `db_path`; `settings` (import a l.13) è
+  usato solo lì. `version` a l.92; `SPA_ROUTES` l.117-128 (contiene `/conti` e `/backup-restore`,
+  nessuna route inizia per `/data`).
+- **Frontend**: `frontend/vite.config.ts` ha `PROXY_TARGET` (l.10) e le chiavi del proxy a l.19-50;
+  `/data` manca. `frontend/src/components/ui/alert-dialog.tsx` (Radix condiviso): il Content non ha
+  altezza massima né scroll, quindi a 375 px un dialog lungo esce dallo schermo.
+- **Test che dipendono dalla head** (cambiano con la revision nuova, solo nel valore):
+  `test_chat_session_ids.py:396` (`upgrade_schema_to_head() == 1`), l.401, 430, 456 (`== "0007"`);
+  `test_backup_router.py:236` (`migrations_applied == 5`). `test_chat_schema.py` scende a `0005` e
+  risale a head: passa senza modifiche.
+- **FTS5**: il tokenizer non distingue le maiuscole, quindi `principale` e `Principale` sono lo
+  stesso token. I test FTS del merge usano nomi che differiscono **oltre** le maiuscole.
+- **Engine dei test**: gli engine in-memory con `create_all` non hanno i trigger FTS né
+  `PRAGMA foreign_keys`. I test di FTS, `sqlite_sequence` e `alembic_version` usano `fts_engine`
+  (`conftest.py:157`, file su `tmp_path` migrato a head); quelli sull'ordine delle FK usano un engine
+  con `PRAGMA foreign_keys=ON` acceso da listener.
+
+## 3. Decisioni finali (STOP 1 e Fase B, 2026-11-25)
+
+1. **R1 — azzeramento**: cancella `transactions`, `import_batches`, `category_map`,
+   `category_pending`, `categories`. **Conserva** `accounts` (nome e `display_name`),
+   `account_aliases`, `settings`, `chat_sessions`/`chat_messages`. Conferma: dialog in cui si digita
+   `AZZERA`. Mai toccati: DDL, `alembic_version`, `sqlite_sequence`.
+2. **R2 — mese**: tutte le transazioni del mese di calendario (ogni tipo, ogni origine), stesso filtro
+   `strftime('%Y-%m')` di `GET /transactions`. Anteprima con i conteggi per tipo e per origine, poi
+   due click. `expected_count` diverso dal totale corrente → 409.
+3. **R3 — conti**: tabella `account_aliases` (una revision, solo `create_table`). Merge =
+   `UPDATE transactions.account` al nome del target + registrazione dell'alias; `hash_dedup` intatto.
+   Nome raw → canonico prima di `get_or_create_account`. **Dedup per famiglia di hash** (scelta
+   dell'utente). Si elimina solo un conto vuoto (409 altrimenti). Rinomina = `display_name`.
+   Endpoint `POST /accounts/{id}/merge {target_id, confirm}`, `DELETE /accounts/{id} {confirm}`,
+   `GET /accounts/overview`; UI in `/conti`.
+4. **Comune** (ADR-0038): `confirm: true` obbligatorio; backup locale preventivo (fallito = 500 e
+   nessuna modifica); lock di manutenzione condiviso con il restore; una transazione; replica
+   rigenerata best-effort; risposte con soli conteggi e `backup_timestamp`.
+5. **Debiti**: 7 (refresh replica dopo le due `DELETE` delle chat); 15 (regola 7 estesa ai path:
+   `POST /backup` restituisce `timestamp` al posto dei path, `/health` solo `status` e `phase`, 404
+   del restore con messaggio fisso); 12 (`TransactionForm` a 375 px, e i dialog distruttivi nuovi
+   funzionano a 375 px).
+6. **Proxy Vite**: chiave `/data` aggiunta, con un test di non-collisione rispetto a `SPA_ROUTES`
+   (ADR-0033).
+
+## 4. Regola di sicurezza operativa (vale per tutto il branch)
+
+> **Lo stack di produzione non si ricostruisce mai da questo branch.** `data/portfolio.db` è il DB
+> vivo, in caricamento mese per mese: un `docker compose up -d --build` dal branch applicherebbe la
+> revision nuova al DB vivo all'avvio del container, senza che nessuno l'abbia chiesto.
+
+Ogni verifica che richiede un container gira sullo **stack separato `pp-dataops`**: stesso modello
+di `pp-debt` (piano `debt-sweep` §4), cambia solo il nome.
+
+**Directory `<scratch>`**: temporanea, **fuori dal repo e fuori da qualunque cartella sincronizzata da
+OneDrive** (debito 18: la copia del DB vivo non deve finire sul tenant aziendale), per esempio sotto
+la directory temporanea dell'utente. Path assoluto annotato nel ledger; si cancella a fine blocco
+(T14), insieme al `down -v` dello stack.
+
+**DB vivo**: l'unico accesso prima del merge è la **copia in sola lettura del passo 2**, eseguita
+**solo dopo l'ok esplicito dell'utente, chiesto prima del passo 2**. Senza ok: STOP.
+
+**Contenuto obbligatorio dell'override** (`<scratch>/docker-compose.dataops.yml`, path dei volumi
+**assoluti**):
+
+- `image: personal-portfolio-backend:dataops`: tag distinto, mai `personalportfolio-backend:*`;
+- `container_name: pp-dataops-backend`;
+- `ports: !override ["8001:8000"]`, **con** `!override` (senza, le liste `ports` si sommano e lo stack
+  di prova pubblicherebbe anche `8000`). Compose ≥ 2.24 richiesta: se è più vecchia, STOP;
+- **controllo obbligatorio prima di `up`**: le porte del backend estratte da `config` devono essere
+  **solo** `8001`; se compare `8000`, STOP. Si estraggono solo le porte (passo 3): il `config`
+  completo stamperebbe anche le variabili d'ambiente risolte da `env_file`;
+- volumi su directory di scratch: DB, replica e **backups** (mai `./backups` reale: i backup
+  preventivi di R1/R2/R3 provati sullo stack finiscono nella scratch);
+- **Drive disattivato**: la variabile d'ambiente del token OAuth a stringa vuota (il nome sta in
+  `config.py`, nessun path nel file);
+- **`AI_PROVIDER` vuoto**;
+- **`backup_on_startup=false` scritto nella copia del DB** (ADR-0027 p.3: DB > env), prima di avviare.
+
+```bash
+# 1. id dell'immagine di produzione PRIMA di qualunque build (si riasserisce come ultimo gate)
+docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
+# 2. SOLO DOPO L'OK ESPLICITO DELL'UTENTE (chiesto prima di questo passo):
+#    copia in sola lettura del DB vivo, DENTRO il container di produzione, mai dall'host
+docker exec pp-backend python -c "import sqlite3; s=sqlite3.connect('/data/portfolio.db'); d=sqlite3.connect('/tmp/pp-dataops-copy.db'); s.backup(d); d.close(); s.close()"
+docker cp pp-backend:/tmp/pp-dataops-copy.db <scratch>/data/portfolio.db
+docker exec pp-backend rm /tmp/pp-dataops-copy.db
+# 3. controllo obbligatorio: solo 8001 pubblicata (solo il campo ports, mai il config completo)
+docker compose -p pp-dataops -f docker-compose.yml -f <scratch>/docker-compose.dataops.yml config --format json | python -c "import json,sys; print(json.load(sys.stdin)['services']['backend']['ports'])"
+# 4. stack separato, solo il backend
+docker compose -p pp-dataops -f docker-compose.yml -f <scratch>/docker-compose.dataops.yml up -d --build backend
+# 5. a fine verifica
+docker compose -p pp-dataops -f docker-compose.yml -f <scratch>/docker-compose.dataops.yml down
+```
+
+La copia si fa dentro il container perché `data/` è un bind mount e il DB è in WAL: lock e `-shm` non
+sono coerenti fra l'host Windows e la VM di Docker Desktop (motivazione completa nel piano
+`debt-sweep` §4). Sulla copia, prima di usarla: `PRAGMA integrity_check` = `ok`. Metabase non si
+avvia (`up -d backend` basta).
+
+Il DB vivo passa alla revision nuova **solo dopo il merge**, nel passo post-merge del §9.
+
+## 5. Task — backend
+
+Per ogni task: il subagent scrive codice e test, il main esegue il comando di verifica e registra
+l'output nel ledger. I test preesistenti non si toccano, salvo le eccezioni dichiarate qui sotto e
+riepilogate nel gate 1 (§9).
+
+### T0 — Branch e verifiche di partenza [main]
+
+`git switch -c data-ops`. Registrare nel ledger l'id dell'immagine di produzione (§4, passo 1).
+
+Verifica: `git status --short` vuoto; `cd backend && python -m pytest -q` → `447 passed, 2 skipped`;
+`cd backend && alembic heads` → una riga, `0007 (head)`.
+
+### T1 — Infrastruttura comune: `app/maintenance.py` [backup-agent]
+
+ADR-0038 p.5-8. File: nuovo `backend/app/maintenance.py`; `backend/app/routers/backup.py`;
+`backend/app/backup.py`; `backend/tests/conftest.py` (solo aggiunte); nuovo
+`backend/tests/test_maintenance.py`.
+
+- `lock = threading.Lock()`: unico lock di manutenzione. `routers/backup.py` elimina `_restore_lock`
+  (l.45) e a l.242 usa `with maintenance.lock:`. Tutti i chiamanti accedono a `maintenance.lock` come
+  attributo del modulo, così un test può sostituirlo con uno spy.
+- `pre_operation_backup(session) -> str`: chiama
+  `create_backup(session.get_bind(), settings.db_path, settings.backup_dir)` e ritorna il `timestamp`.
+  **Niente** Drive, retention o `_record_last_backup`. Qualunque eccezione → log con
+  `logger.exception` (il path resta nel log, perimetro ADR-0036) e
+  `HTTPException(500, "Backup preventivo non riuscito: operazione annullata.")`.
+- **Guardia sullo stesso secondo**, in `backup._timestamped_paths`: se la coppia `.db`/`.xlsx` con il
+  timestamp corrente esiste già, attende il secondo successivo (al più 3 tentativi, poi errore).
+  Sta lì e non nell'helper perché è il solo punto in cui si sceglie il timestamp: protegge anche il
+  backup preventivo di un'operazione dalla sovrascrittura da parte di quella successiva.
+- `refresh_replica_best_effort()`: chiama `db.refresh_read_only_replica()` **come attributo del
+  modulo** `app.db`; cattura `(OSError, sqlite3.Error)` e logga un warning, stesso testo di
+  `imports.py:125`.
+- `conftest.py`: fixture **autouse** che sostituisce `app.db.refresh_read_only_replica` con un
+  no-op, così nessun test copia il DB reale sulla replica reale (verificato: nessun test chiama oggi
+  la funzione vera). Fixture **non** autouse `fake_backup`, che sostituisce
+  `app.maintenance.create_backup` con un finto che ritorna un `BackupResult` con timestamp fisso.
+
+Test (`test_maintenance.py`):
+
+- backup reale su un DB file in `tmp_path` (`settings.db_path`/`backup_dir` via monkeypatch
+  sull'istanza): ritorna il timestamp e la coppia esiste;
+- `create_backup` che solleva → 500 con il messaggio fisso, nessun path nel `detail`;
+- guardia sullo stesso secondo: `datetime` di `app.backup` sostituito da un finto che restituisce
+  T, T, T+1 s; coppia T già presente; `sleep` a no-op → timestamp T+1 e coppia T intatta (stessa
+  dimensione e `mtime`);
+- refresh: un `OSError` dalla funzione di `app.db` produce un warning e nessuna eccezione;
+- restore: `maintenance.lock` sostituito da uno spy → `POST /backup/restore` lo prende.
+
+Verifica: `cd backend && python -m pytest tests/test_maintenance.py tests/test_backup_router.py tests/test_backup_core.py -q`.
+
+### T2 — Revision `account_aliases` [schema-agent]
+
+ADR-0039 p.1-2. File: nuova `backend/alembic/versions/0008_account_aliases.py` (numero e
+`down_revision` **al merge**); `backend/app/models.py` (modello `AccountAlias`); nuovo
+`backend/tests/test_account_aliases_schema.py`.
+
+- `upgrade()`: **solo** `op.create_table("account_aliases", ...)`. Colonne: `id` PK; `alias`
+  `String` `UNIQUE` `NOT NULL`; `account_id` FK `accounts.id` `ondelete="CASCADE"` `NOT NULL`;
+  `created_at` `DateTime` `NOT NULL` con default come `chat_sessions` in `0006`. Nessun
+  `batch_alter_table`. `downgrade()`: `op.drop_table`.
+
+Test: round-trip `upgrade head` → `downgrade 0007` → `upgrade head` su `fts_engine` con i 3 trigger
+FTS presenti in ogni stato; `alias` duplicato → `IntegrityError`; con FK accese, cancellare il conto
+cancella i suoi alias (cintura `CASCADE`).
+
+**Eccezioni dichiarate** (solo il valore atteso, nessuna asserzione indebolita):
+`test_chat_session_ids.py:396` (`== 1` → `== 2`), l.401, 430, 456 (`"0007"` → `_head_revision()`,
+già definita nel file a l.652); `test_backup_router.py:236` (`5` → `6`) e il commento relativo.
+
+Verifica: `cd backend && alembic heads` (una riga) e
+`cd backend && python -m pytest tests/test_account_aliases_schema.py tests/test_chat_session_ids.py tests/test_chat_schema.py tests/test_backup_router.py tests/test_fts_triggers.py -q`.
+
+### T3 — Risoluzione dei nomi e dedup per famiglia [ingestion-agent]
+
+ADR-0039 p.3-5. File: `backend/app/ingestion/reconciliation.py`; `backend/app/routers/imports.py`;
+`backend/app/routers/transactions.py`; nuovo `backend/tests/test_import_accounts.py`.
+
+- `resolve_account_name(session, raw) -> str`: il `name` del conto a cui l'alias `raw` punta, oppure
+  `raw` se non è un alias.
+- `account_name_family(session, raw) -> list[str]`: `[raw, canonico, *alias del canonico]`, senza
+  doppioni e in ordine stabile. Senza alias: `[raw]`.
+- **Importer** (entrambi): per ogni nome raw, famiglia e canonico in una cache locale al batch. Per
+  ogni riga si calcolano gli hash di tutta la famiglia (`compute_hash_dedup` invariata: cambia solo
+  il nome passato). Una sola query `.in_()` su tutti gli hash, a blocchi da 900 se sono di più. Una
+  riga è duplicata se **un** hash della famiglia è già presente. Se si importa:
+  `get_or_create_account(session, canonico)`, `account=canonico`, `hash_dedup` = hash del **nome
+  raw**, e l'hash raw entra in `existing_hashes`. Conseguenza dichiarata: anche dentro lo stesso file
+  due righe che differiscono solo per due nomi dello stesso conto unito contano come una (stesso
+  trade-off di ADR-0005).
+- **`POST /transactions`**: canonico = `resolve_account_name(body.account)`; hash base sul canonico;
+  gemella = `select(Transaction).where(Transaction.hash_dedup.in_(<hash della famiglia>))
+  .order_by(Transaction.id)`, poi `.scalars().first()` (con più gemelle vince la più vecchia,
+  deterministico). Stessa query nel percorso di corsa (l.194-196). `#n` sull'hash della gemella
+  trovata, salvato in una stringa **prima** del loop (dopo un rollback l'oggetto ORM è scaduto).
+  `get_or_create_account` e `account` ricevono il canonico (l.182, l.216). Il commento di l.176-177
+  cita la famiglia.
+
+Test:
+
+- **obbligatorio 1**: due import (stesse righe, una volta col nome `principale` e una col nome
+  `Principale`), merge, re-import dello stesso file → `imported == 0`, `skipped_duplicates == N`.
+  Parametrizzato nei due versi del merge e sui due importer;
+- **obbligatorio 2**: dopo il merge, un import di righe nuove con il nome vecchio → nessun conto con
+  il nome vecchio, `COUNT(accounts)` invariato, `transactions.account` = canonico;
+- transazione manuale salvata sul canonico, poi import con il nome alias e stessi campi → duplicato;
+  il verso opposto (riga importata col nome alias, poi `POST` sul canonico) → 409 `duplicate` con la
+  gemella;
+- `allow_duplicate` con gemella trovata tramite alias → hash `<hash della gemella>#1`;
+- più di 900 hash nella query (es. 400 righe con famiglia di 3) → nessun errore, dedup corretto;
+- senza alias il comportamento è identico a oggi: `test_transactions_manual.py` resta intatto e
+  verde.
+
+Il merge in questi test passa dall'endpoint di T4: T3 e T4 si consegnano insieme alla review, oppure
+T3 inserisce l'alias con una fixture e il test obbligatorio 1 si completa in T4. Il ledger dichiara
+quale via si è usata.
+
+Verifica: `cd backend && python -m pytest tests/test_import_accounts.py tests/test_transactions_manual.py -q`.
+
+### T4 — Conti: overview, merge, eliminazione [react-ui-agent, lato backend]
+
+ADR-0039 p.6-10, ADR-0038 p.5-8. File: `backend/app/routers/accounts.py`; nuovo
+`backend/tests/test_account_merge.py`.
+
+- `GET /accounts/overview`: `[{id, name, display_name, transaction_count, aliases}]` ordinato per
+  `id`. `GET /accounts` **byte-identico** (`test_accounts.py` intatto).
+- `POST /accounts/{id}/merge`, body `{target_id, confirm}` con il pattern di `ai.py:223-232`: 400
+  senza `confirm` o con `target_id == id`. Sotto `maintenance.lock`: 404 se un conto manca;
+  guardia 409 se il nome della sorgente è già un alias o se un alias della sorgente coincide con il
+  nome del target; poi `pre_operation_backup`; in **una** transazione (a) `UPDATE transactions SET
+  account = <target.name> WHERE account = <source.name>`, (b) alias della sorgente → target,
+  (c) nuovo alias `<source.name>` → target, (d) `DELETE` della sorgente; commit;
+  `refresh_replica_best_effort()`. Risposta `{target_id, transactions_moved, aliases_moved,
+  alias_added, backup_timestamp}`.
+- `DELETE /accounts/{id}`, body `{confirm}`: 400 senza conferma; sotto lock: 404; 409
+  `{message, transaction_count}` se una transazione porta quel nome; poi backup, cancellazione
+  **esplicita** degli alias e del conto in una transazione, refresh. Risposta `{deleted_aliases,
+  backup_timestamp}`.
+
+Test:
+
+- insieme degli `hash_dedup` identico prima e dopo il merge;
+- `display_name` del target conservato, sorgente sparita, alias registrato;
+- FTS su `fts_engine`: conti `Conto Vecchio` → `Banca Nuova`; `MATCH 'Nuova'` trova le righe,
+  `MATCH 'Vecchio'` no;
+- catena A→B→C: alla fine C ha gli alias `A` e `B`, nessun alias orfano;
+- guardia 409 (alias inserito a mano che viola l'invariante) → nulla cambia; self-merge → 400; conto
+  inesistente → 404;
+- eliminazione con transazioni → 409 con il conteggio; eliminazione del conto vuoto → alias
+  cancellati;
+- backup che fallisce → 500, nessuna riga cambiata; spy su `maintenance.lock` e su
+  `refresh_replica_best_effort` (chiamato una volta dopo il successo, mai dopo un errore).
+
+Verifica: `cd backend && python -m pytest tests/test_account_merge.py tests/test_accounts.py tests/test_import_accounts.py -q`.
+
+### T5 — R2: cancellazione di un mese [backup-agent]
+
+ADR-0038 p.1, 3-8. File: nuovo `backend/app/routers/data.py` (registrato in `main.py`); nuovo
+`backend/tests/test_data_months.py`.
+
+- `ym` con pattern `^\d{4}-(0[1-9]|1[0-2])$`, altrimenti 422. Filtro `func.strftime("%Y-%m",
+  Transaction.date) == ym`, lo stesso di `transactions.py:256-257`.
+- `GET /data/months/{ym}`: `{year_month, total, by_type, by_source}`, in sola lettura, senza lock.
+- `DELETE /data/months/{ym}`, body `{confirm, expected_count}`: 400 senza conferma; sotto lock:
+  mese vuoto → 404 (nessun backup inutile); `expected_count` ≠ totale → 409 con l'anteprima
+  aggiornata, **senza** backup; poi backup, `DELETE`, commit, refresh. Risposta `{deleted,
+  backup_timestamp}`. `import_batches`, categorie e conti non si toccano.
+
+Test: conteggi per tipo e per origine con righe `my_finance`, `master_sheet` e `manual`, comprese le
+righe di confine (ultimo giorno del mese alle 23:59, primo giorno del mese dopo); 409 con conteggio
+superato; 422 su `2026-13`, `2026-1`, `abcd-ef`; dopo la cancellazione il re-import delle stesse righe
+→ `imported == N`; FTS su `fts_engine` (le righe del mese non si trovano più, quelle degli altri mesi
+sì); backup fallito → nulla cancellato; spy su lock e refresh.
+
+Verifica: `cd backend && python -m pytest tests/test_data_months.py -q`.
+
+### T6 — R1: azzeramento [backup-agent]
+
+ADR-0038 p.2, 4-8. File: `backend/app/routers/data.py`; nuovo `backend/tests/test_data_reset.py`.
+
+- `POST /data/reset`, body `{confirm, confirm_text}`: 400 se `confirm` non è `true` o se
+  `confirm_text` non è esattamente `AZZERA` (`azzera` e ` AZZERA` → 400). Sotto lock: backup, poi in
+  **una** transazione, figli prima dei padri: `transactions` → `import_batches` → `category_map` →
+  `category_pending` → `categories`; commit; refresh. Risposta `{deleted: {<tabella>: n},
+  backup_timestamp}`.
+
+Test:
+
+- le cinque tabelle vuote;
+- **conservati**: `accounts` (nomi e `display_name`), `account_aliases` (stesse righe prima e dopo),
+  `settings`, `chat_sessions`, `chat_messages`;
+- su `fts_engine`: `sqlite_sequence` e `alembic_version` identici prima e dopo; `MATCH` → 0 righe e
+  `INSERT INTO transactions_fts(transactions_fts) VALUES ('integrity-check')` senza errori;
+- engine con `PRAGMA foreign_keys=ON`: nessun errore di FK e `PRAGMA foreign_key_check` vuoto;
+- dopo l'azzeramento, un import con il nome alias finisce sul canonico (gli alias servono ancora);
+- 400 nei casi sopra; backup fallito → nulla cancellato; spy su lock e refresh.
+
+Verifica: `cd backend && python -m pytest tests/test_data_reset.py tests/test_fts_triggers.py -q`.
+
+### T7 — Debito 7: replica dopo la cancellazione di chat [ai-agent]
+
+ADR-0038 p.10. File: `backend/app/routers/ai.py`; nuovo `backend/tests/test_ai_sessions_replica.py`.
+
+Dopo il `commit` di `DELETE /ai/sessions/{id}` (l.215) e di `DELETE /ai/sessions` (l.235):
+`maintenance.refresh_replica_best_effort()`. Nessun lock, nessun backup (non è nel perimetro di
+ADR-0038).
+
+Test: spy su `app.maintenance.refresh_replica_best_effort` → una chiamata dopo ciascuna delle due
+cancellazioni riuscite, nessuna su 404 e su 400; un `OSError` dal refresh non cambia l'esito (204 e
+200). `test_ai_sessions.py` resta intatto.
+
+Verifica: `cd backend && python -m pytest tests/test_ai_sessions_replica.py tests/test_ai_sessions.py -q`.
+
+### T8 — Debito 15: regola 7 sui path interni [backup-agent + main]
+
+ADR-0038 p.9. File: `backend/app/routers/backup.py`; `backend/app/main.py`; nuovo
+`backend/tests/test_rule7_paths.py`.
+
+- `_drive_and_retention` (l.177-185): via `db_path` e `xlsx_path`, dentro `timestamp`.
+- `/health` → `{"status": "ok", "phase": "14"}`; via l'import di `settings` (l.13), che resta
+  inutilizzato.
+- 404 del restore (l.246) → `detail="Backup non trovato."`; il log riporta il timestamp richiesto.
+
+**Eccezioni dichiarate** (da `db_path` a `timestamp`, o da presenza ad assenza):
+`test_backup_router.py` righe 70-71, 87, 97, 287, 303, 325; `test_backup_last.py:150`, e righe 190 e
+218 (il finto `BackupResult` riceve anche `timestamp`); `test_settings_router.py:301`.
+
+`test_rule7_paths.py`: `settings.db_path`, `backup_dir` e `replica_path` puntano a directory di
+`tmp_path` che contengono un marcatore riconoscibile. Il marcatore non deve comparire nel JSON
+serializzato di: `POST /backup`, `GET /health`, 404 del restore, `POST /data/reset`,
+`GET`/`DELETE /data/months/{ym}`, merge ed eliminazione conto, 500 del backup preventivo; nessuna
+chiave che finisce in `_path`. Il marcatore è più robusto di un controllo su `/` e `\`, che darebbe
+falsi positivi sui nomi dei conti.
+
+Verifica: `cd backend && python -m pytest tests/test_rule7_paths.py tests/test_backup_router.py tests/test_backup_last.py tests/test_settings_router.py tests/test_health_version.py -q`.
+
+### T9 — Restore di un backup a `0007` [backup-agent]
+
+ADR-0034 p.4, ADR-0039 conseguenze. File: `backend/tests/test_backup_router.py` (solo un test in
+coda).
+
+Test: `_make_backup_at_revision(backup_dir, "0007", ts)` (l.202) con transazioni e chat, poi restore
+→ `migrations_applied == 1`, `alembic_version` = `_head_revision()`, `account_aliases` presente e
+vuota, 3 trigger FTS presenti, conteggi delle transazioni invariati.
+
+Verifica: `cd backend && python -m pytest tests/test_backup_router.py -q`.
+
+### T10 — Proxy Vite `/data` [react-ui-agent + main]
+
+ADR-0033, ADR-0038 p.1. File: `frontend/vite.config.ts`; nuovo `backend/tests/test_vite_proxy_spa.py`.
+
+- `'/data': PROXY_TARGET`, con un commento: nessuna route SPA inizia per `/data`.
+- Test: legge `../frontend/vite.config.ts` rispetto a `backend/` (skip se il file manca, es. dentro
+  l'immagine); estrae le chiavi del proxy; per ogni route di `SPA_ROUTES` nessuna chiave è uguale e
+  nessuna è un prefisso, **tranne** `/backup` → `/backup-restore`, ammessa solo se il file contiene il
+  `bypass` di quella chiave; `/data` presente fra le chiavi.
+
+Verifica: `cd backend && python -m pytest tests/test_vite_proxy_spa.py tests/test_spa_routing.py -q`
+(`test_spa_routing.py` è il test di ADR-0033, intatto: nessuna route SPA nuova) e
+`cd frontend && npm run build`.
+
+## 6. CP1 — checkpoint umano dopo il backend
+
+Il main presenta, con output reale:
+
+- suite completa verde; `alembic heads` = una riga; `upgrade head` → `downgrade 0002` → `upgrade head`
+  su DB scratch con i 3 trigger FTS ricreati;
+- **prova generale della revision sullo stack `pp-dataops`** (§4: copia in sola lettura del DB vivo
+  fatta dentro `pp-backend` solo dopo l'ok esplicito dell'utente chiesto prima del passo 2, migrata **all'avvio** del container di prova), con letture eseguite **dal container
+  `pp-dataops-backend`**:
+  - `alembic current` = revision nuova; `PRAGMA integrity_check` = `ok`; `PRAGMA foreign_key_check`
+    vuoto;
+  - `COUNT(*)` di `transactions`, `accounts`, `categories`, `chat_sessions`, `chat_messages` uguali a
+    quelli letti sulla copia **prima** dell'avvio (registrati nel ledger, prima e dopo);
+  - `account_aliases` presente e vuota;
+- **prova delle operazioni sulla copia**, via API su 8001: merge `principale` → `Principale` (sulla
+  copia il verso è indifferente; quello reale lo sceglie l'utente dopo il merge del branch) con
+  `COUNT(accounts)` 3 → 2, una riga in `account_aliases`, transazioni invariate, hash invariati
+  (confronto di un digest dell'insieme ordinato); anteprima e cancellazione di un mese con
+  `expected_count`; azzeramento con conti e alias conservati. Ogni operazione lascia la sua coppia
+  di backup nella directory **di scratch**. Se l'utente fornisce l'export di un mese già caricato:
+  re-import dopo il merge → `imported == 0`.
+
+Si prosegue solo con l'ok dell'utente.
+
+## 7. Task — frontend
+
+### T11 — Pagina `/conti`: unisci ed elimina [react-ui-agent]
+
+ADR-0039 p.6-10, ADR-0027 (nessun pannello di impostazioni), ADR-0026 (solo token del tema). File:
+`frontend/src/pages/Accounts.tsx`, `frontend/src/lib/api.ts`.
+
+- Tabella da `GET /accounts/overview`: nome, `display_name` (la rinomina esistente resta),
+  numero di transazioni, alias.
+- **Unisci in…**: scelta del target fra gli altri conti, poi dialog (`ui/alert-dialog.tsx`) che
+  elenca le conseguenze **prima** della conferma: N transazioni passano al target; il nome della
+  sorgente diventa alias; il `display_name` della sorgente si perde; gli alias della sorgente passano
+  al target; viene fatto un backup locale e per annullare si usa il restore da `/backup-restore`.
+- **Elimina**: abilitato solo con 0 transazioni; il dialog elenca gli alias che spariscono e dice che
+  un import futuro con quei nomi creerà un conto nuovo. Il 409 propone il merge.
+- Dopo il successo: messaggio con `backup_timestamp`; invalidazione delle query di conti,
+  transazioni, insights e lista backup. Errori con `role="alert"`.
+
+Verifica: `cd frontend && npm run build`; controllo visivo a CP2.
+
+### T12 — "Zona pericolosa" in `/backup-restore` e dialog a 375 px [react-ui-agent]
+
+ADR-0038 p.4, p.11. File: `frontend/src/pages/Backup.tsx`, `frontend/src/components/ui/alert-dialog.tsx`,
+`frontend/src/lib/api.ts`.
+
+- Sezione "Zona pericolosa", separata dal resto con i token `destructive`; nessuna route nuova.
+- **R2**: selettore del mese → "Anteprima" (`GET /data/months/{ym}`: totale, per tipo, per origine) →
+  "Elimina N transazioni di <mese>" → dialog di conferma (secondo click) → `DELETE` con
+  `expected_count`. Il 409 mostra i conteggi aggiornati e richiede una nuova conferma. Mese vuoto:
+  pulsante disabilitato.
+- **R1**: "Azzera i dati…" → dialog con l'elenco di cosa si cancella e di cosa resta (conti, alias,
+  impostazioni, chat); campo "digita AZZERA"; conferma abilitata solo sul testo esatto.
+- Dopo il successo: `backup_timestamp` visibile ("backup preventivo disponibile nella lista
+  restore"), invalidazione di tutte le query di dati e della lista backup.
+- **Fix condiviso a 375 px** in `ui/alert-dialog.tsx`: altezza massima pari al viewport meno un
+  margine, `overflow-y-auto`, larghezza con margine laterale. Errori nel dialog con `role="alert"` e
+  `scrollIntoView({ block: 'nearest' })`.
+
+Verifica: `cd frontend && npm run build`; controllo visivo a CP2.
+
+### T13 — Debito 12: `TransactionForm` a 375 px [react-ui-agent]
+
+File: `frontend/src/components/TransactionForm.tsx`. Il riquadro del conflitto 409 ("Inserisci
+comunque") e l'errore di mutazione ricevono un `ref`, `scrollIntoView({ block: 'nearest' })` quando
+compaiono e `role="alert"`. Le semantiche del dialog (backdrop, Escape, focus trap di debt-sweep T6)
+non cambiano.
+
+Verifica: `cd frontend && npm run build`; controllo visivo a CP2.
+
+## 8. CP2 — checkpoint umano dopo il frontend
+
+Sullo stack `pp-dataops` (8001, DB = copia scratch del vivo), mai sullo stack di produzione. Dev
+server: `PP_PROXY_TARGET=http://localhost:8001 npm run dev` (meccanismo già committato in debt-sweep
+T9).
+
+Verifica visiva in **light e dark**, e a **375 px** (modalità dispositivo del browser):
+
+1. `/conti`: unisci con il dialog delle conseguenze, elimina abilitato solo sul conto vuoto, 409
+   leggibile;
+2. `/backup-restore`: R2 con anteprima e due click, 409 su conteggio superato; R1 con `AZZERA` (il
+   pulsante resta spento su `azzera`);
+3. ogni dialog a 375 px: contenuto scrollabile, errore che entra nella vista;
+4. "Nuova transazione" a 375 px: riquadro 409 ed errore in vista;
+5. solo tastiera nei dialog nuovi: focus iniziale, `Tab` che resta dentro, `Escape`;
+6. reload diretto di `/conti` e `/backup-restore` dal dev server → SPA, non il backend;
+7. console pulita.
+
+## 9. T14 — Chiusura, review finale, gate
+
+### T14 — Chiusura [main]
+
+`app.version` → `"0.1.0-phase14.2"` (`phase` invariata a `"14"`); `test_health_version.py` aggiornato
+**sulla sola `version`**. `docs/ARCHITECTURE.md` (debiti 7, 12, 15 chiusi; tabella fasi; prompt di
+ripresa) e `CLAUDE.md` (fase corrente) allineati. **ADR-0038 e ADR-0039 passano ad `Accepted`** dopo
+la review finale, non prima. Sezione §12 "Esito" in questo piano.
+
+Pulizia: immagini `personal-portfolio-backend:dataops` e `:dataops-arm64` rimosse, stack
+`pp-dataops` giù con `down -v`, directory di scratch cancellate. `docker images` finale senza tag
+`:dataops*`. `personalportfolio-backend:pre-0007` **non si tocca**.
+
+### Review finale
+
+Whole-branch su `git diff master...HEAD`, con il tool `Agent` e **`model: "opus"`**, dichiarato nel
+report. Prescrizioni al reviewer, oltre al giro normale:
+
+- **hash mai ricalcolati né modificati**: nessuna scrittura di `hash_dedup` fuori dall'insert;
+  insieme degli hash invariato dopo il merge; l'importer confronta solo hash base;
+- **perimetro di R1**: conti, `display_name`, alias, settings e chat conservati; `alembic_version` e
+  `sqlite_sequence` mai toccati;
+- **forma comune delle operazioni distruttive**: conferma, lock, backup preventivo **prima** di ogni
+  scrittura, una transazione, refresh best-effort, nessuna modifica se il backup fallisce;
+- **regola 7**: nessun path, nome di file con directory o testo di eccezione in una risposta;
+  blacklist di ADR-0027/0035 invariata;
+- **registry AI**: nessun tool nuovo, `get_accounts` invariato;
+- **revision**: solo `create_table`, nessun `batch_alter_table`; trigger FTS e
+  `test_fts_triggers.py` intatti;
+- **proxy e route**: `/data` non collide con `SPA_ROUTES`; endpoint in inglese, pagine in italiano;
+- **immagine di produzione invariata** e override senza Drive, AI e backups reali.
+
+### Gate finali
+
+1. Suite pytest completa verde (447 + nuovi). Test preesistenti **invariati**, con queste sole
+   eccezioni, limitate al valore atteso: `test_health_version.py` (solo `version`);
+   `test_chat_session_ids.py:396, 401, 430, 456` e `test_backup_router.py:236` (T2);
+   `test_backup_router.py` righe 70-71, 87, 97, 287, 303, 325, `test_backup_last.py:150, 190, 218`,
+   `test_settings_router.py:301` (T8); `conftest.py` solo con aggiunte (T1).
+2. `alembic heads` = **una** riga; `upgrade head` + `downgrade` fino a `0002` + `upgrade head` su DB
+   scratch; 3 trigger FTS presenti.
+3. `cd frontend && npm run build` (include `tsc -b`) pulito.
+4. `git add -A`, poi `git grep -i patrimon -- '*.py' '*.ts' '*.tsx'` → nessun match.
+5. `git grep -E "GOOGLE_API_KEY|GEMINI_API_KEY"` → solo occorrenze dentro un divieto (CLAUDE.md, ADR).
+6. `test_rule7_paths.py` e `test_vite_proxy_spa.py` verdi (già nella suite, citati perché sono i
+   gate di ADR-0038 p.9 e ADR-0033).
+7. **Gate arm64** (lo schema cambia): build `linux/arm64` sul tag `personal-portfolio-backend:dataops-arm64`,
+   esecuzione fuori da compose su DB vuoto di scratch, porta 8002:
+
+   ```bash
+   MSYS_NO_PATHCONV=1 docker run --rm --platform linux/arm64 --name pp-dataops-arm64 -p 8002:8000 \
+     -v <scratch-arm64>/data:/data personal-portfolio-backend:dataops-arm64
+   ```
+
+   Nessun `--env-file`, nessun mount di `secrets/`, nessun `data/` o `backups/` reale. Verifiche:
+   alembic `0001→0008`, `/health` = `{"status":"ok","phase":"14"}`, `0.1.0-phase14.2` in
+   `/openapi.json`, `PRAGMA compile_options` con `ENABLE_FTS5` + virtual table fts5 di prova (**mai**
+   `SELECT fts5_version()`).
+8. `docker compose config --quiet` senza errori (mai il `config` completo, vedi §4).
+9. **Ultimo gate**: `docker image inspect personalportfolio-backend:latest --format '{{.Id}}'` uguale
+   all'id registrato in T0. Va per ultimo perché la build arm64 è il candidato più probabile a
+   sporcare l'immagine di produzione.
+
+**STOP**: merge, push, rebuild e DB vivo solo con l'ok esplicito dell'utente.
+
+### Merge e passo post-merge sul DB vivo
+
+Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richiesta esplicita.
+
+Il DB vivo passa alla revision nuova **solo dopo il merge**, in questa sequenza e **solo su ok
+dell'utente** (stesso modello di `debt-sweep` §9):
+
+0. **controllo preventivo, dentro il container** (`docker exec pp-backend python -c "..."`):
+   `PRAGMA foreign_key_check` vuoto e `PRAGMA integrity_check` = `ok`. Esito non vuoto → STOP;
+1. backup preventivo dallo stack di produzione ancora a `0007`, **via `POST /backup`**; verificare
+   `drive_uploaded` e la coppia in `backups/`; copiarla in `data/archive/portfolio-pre-0008-<data>.db`
+   (+ `.xlsx`);
+2. `docker tag personalportfolio-backend:latest personalportfolio-backend:pre-0008`, annotando l'id.
+   `:pre-0007` resta dov'è;
+3. `docker compose down`;
+4. `docker compose up -d --build` → il `CMD` applica la revision nuova;
+5. verifica in sola lettura: `/health` = `{"status":"ok","phase":"14"}`, `0.1.0-phase14.2` in
+   `/openapi.json`, `alembic current` = revision nuova, `PRAGMA integrity_check` = `ok`,
+   `PRAGMA foreign_key_check` vuoto, `RestartCount` = `0`, nessuna riga `foreign_key_check non vuoto`
+   in `docker compose logs backend`, conteggi di transazioni, conti, categorie e chat invariati,
+   `account_aliases` vuota. Esito negativo → STOP e rollback.
+
+**Rollback** (mai via `POST /backup/restore`, che riapplicherebbe la revision): container fermo; il
+DB a `0008` e i suoi `-wal`/`-shm` si **spostano** in `data/archive/portfolio-0008-failed-<ts>.db`
+(non si cancellano); ripristino **su un file nuovo** con la sqlite backup API dal backup del passo 1;
+ritag `:pre-0008` → `:latest`; `docker compose up -d` **senza `--build`**; `docker compose images`
+mostra l'id annotato; `alembic current` = `0007`, `version` `0.1.0-phase14.1`. Dopo un rollback non
+si ricostruisce da `master`: la produzione resta su `:pre-0008` fino a un branch di fix.
+
+**Dopo la verifica**: l'utente unisce i conti reali dalla pagina `/conti`, scegliendo il verso
+(`principale` → `Principale` o il contrario). Claude non lo fa. Su richiesta, una verifica in sola
+lettura: 2 conti, 1 alias, totale delle transazioni invariato.
+
+`:pre-0008` resta come rete di sicurezza finché l'utente non decide altrimenti, come `:pre-0007`.
+
+## 10. Vincoli
+
+`.env`, `.env.example` e `secrets/`: mai letti, scritti o nominati dagli agenti. `docker compose
+config` mai in forma completa (solo `--quiet`, `--services` o estrazione di campi). CLI docker
+(niente MCP). I subagent non hanno shell: test, build e gate li esegue il main. Test e migration
+**solo** su DB scratch; sul DB vivo nessun accesso fino al passo post-merge. Unica eccezione: la
+copia in sola lettura del §4 passo 2 (usata da CP1 e CP2), solo dopo l'ok esplicito dell'utente,
+chiesto prima del passo 2. `<scratch>` fuori dal repo e fuori da OneDrive (debito 18), cancellata a
+fine blocco. Nessun tool AI nuovo (ADR-0023 p.4).
+Nessun folder id, token o path dei secret in codice, test, log di verifica o documenti. Niente
+heredoc: `Write`/`Edit`. Dubbi → STOP e chiedi.
+
+## 11. Prompt di avvio EXEC
+
+```
+Personal Portfolio, Blocco 1 `data-ops`. Fonte di verità: CLAUDE.md. Piano:
+docs/superpowers/plans/data-ops-plan.md; ADR-0038 e ADR-0039 in docs/DECISIONS.md (Proposed).
+
+PRIMA DI TUTTO verifica lo stato (§2 del piano): master = 103d239 + commit docs del piano,
+2 commit avanti a origin/master, non pushati; working tree pulito; `alembic heads` = 0007,
+447 test + 2 skip, /health phase "14", version 0.1.0-phase14.1. Se non corrisponde → STOP.
+
+ESEGUI con superpowers:subagent-driven-development, review dopo ogni task:
+- T0 branch `data-ops`, id dell'immagine di produzione nel ledger
+- T1-T10 backend + proxy, nell'ordine del piano (infra comune → revision account_aliases →
+  dedup per famiglia → conti → R2 → R1 → debiti 7, 15 → restore 0007 → proxy /data)
+- CP1: suite, alembic su scratch, prova generale sullo stack pp-dataops (8001) → STOP, aspetta ok
+- T11-T13 frontend → CP2 su pp-dataops, light/dark e 375 px → STOP, aspetta ok
+- T14 chiusura, review finale con Agent model "opus", gate 1-9 (l'ultimo: id immagine invariato)
+
+REGOLE
+- hash_dedup mai ricalcolato né modificato; R1 conserva conti, display_name, alias, settings, chat
+- una sola revision (solo create_table), numero al merge, heads = 1; test_fts_triggers.py intatto
+- test preesistenti invariati salvo le eccezioni elencate nel gate 1
+- produzione mai ricostruita dal branch: ogni container di prova sullo stack pp-dataops (§4);
+  docker compose config mai in forma completa (stampa le variabili risolte)
+- I subagent non hanno shell: test, build e gate li esegui tu
+- nessun tool AI nuovo; regola 7 anche sui path (ADR-0038 p.9)
+- .env, .env.example, secrets/: mai letti né nominati; niente heredoc (Write/Edit)
+- DB vivo: nessun accesso fino al passo post-merge del §9, e solo su ok. Unica eccezione: la
+  copia in sola lettura del §4 passo 2, solo dopo ok esplicito chiesto prima del passo 2
+- <scratch> fuori dal repo e fuori da OneDrive (debito 18), cancellata a fine blocco
+
+STOP finale: niente merge, push, rebuild o DB vivo senza ok esplicito. Dubbi → STOP e chiedi.
+```

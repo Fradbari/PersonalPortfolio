@@ -573,6 +573,14 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     `chat_sessions` (ogni futura `batch_alter_table` ha lo stesso rischio: aggiungere la stessa
     guardia, la deroga di ADR-0037 p.2 non si estende) · `aria-hidden` su sentinelle focusabili
     del dialog (axe `aria-hidden-focus`).
+18. **Repository dentro una cartella OneDrive aziendale sincronizzata** (osservazione della sessione
+    di piano del 2026-11-25): `data/` (DB vivo in WAL), `replica/`, `backups/` e `data/archive/`
+    vengono sincronizzati sul cloud del tenant aziendale. Due problemi: dati finanziari personali e
+    copie dei backup fuori dal perimetro previsto da SECURITY.md, e un client di sincronizzazione che
+    legge file SQLite scritti di continuo (`-wal`, `-shm`) con rischio di lock, conflitti e copie
+    incoerenti. Nessuna azione nei Blocchi 1-3. Rimedio da decidere con l'utente: spostare il repo,
+    o le sole directory dei volumi, fuori dalla cartella sincronizzata (oppure escluderle dalla
+    sincronizzazione), con nota in SECURITY.md.
 
 Non è debito: `/impostazioni` con `-1` su `ai_history_max_turns` è bloccato dal fumetto di validazione
 nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato dall'utente.
@@ -587,6 +595,10 @@ Personal Portfolio (finanza personale, Docker). Fonte di verità: CLAUDE.md. Leg
 sotto → STOP e chiedi.
 
 STATO
+- PIANIFICATI il 2026-11-25 (ADR-0038..0041 Proposed, esecuzione non iniziata): Blocco 1 `data-ops`
+  (docs/superpowers/plans/data-ops-plan.md, si parte dal suo §11), poi Blocco 2 `ai-chat-ux` e
+  Blocco 3 `metabase-optional` (piani nella stessa cartella). master = 103d239 + commit docs del
+  piano, non pushati.
 - master c3e9283 = Blocco C + rimedio Drive ADR-0035 + `debt-sweep` (ADR-0036/0037), mergiato --no-ff
   e PUSHATO su origin/master (2026-10-24). phase "14" / 0.1.0-phase14.1, 447 test + 2 skip,
   alembic heads = 0007. Il branch locale debt-sweep è eliminato. Push solo su richiesta esplicita.
@@ -605,12 +617,13 @@ STATO
 - Drive: OAuth (scope drive.file, cartella creata dall'app), SA rimossa dal codice, probe ok dal vivo.
   Non provati dal vivo: cartella creata a mano → 404, rotazione del token. Resta la revoca della
   vecchia chiave SA (utente).
-- DB vivo data/portfolio.db a 0007, in caricamento mese per mese da parte dell'utente (oggi 514
-  transazioni). Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo. I backup
+- DB vivo data/portfolio.db a 0007, in caricamento mese per mese da parte dell'utente (575
+  transazioni alla lettura RO del 2026-11-25: conti `principale` 331, `Principale` 233, `Finance` 11;
+  il doppione si unisce dalla UI dopo il Blocco 1). Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo. I backup
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
-- Debito ancora aperto ("Debito tecnico aperto"): 7 (replica Metabase non rigenerata dopo la
-  cancellazione di chat, scelta di prodotto) e 12-15, 17 (UI e minor residui); il 16 è chiuso.
+- Debito ancora aperto ("Debito tecnico aperto"): 7, 12 e 15 assegnati al Blocco 1; 13, 14 e 17
+  restano; 18 (cartella OneDrive aziendale) da decidere con l'utente; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)
