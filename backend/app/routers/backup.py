@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import maintenance
 from app.backup import (
     BACKUP_PREFIX,
     apply_local_retention,
@@ -38,11 +39,6 @@ from app.services.settings import get_effective
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/backup", tags=["backup"])
-
-# Serializza i restore (ADR-0034 p.6): due restore paralleli sono gia' distruttivi oggi
-# (`engine.dispose()` + `shutil.copy2` senza protezione). Il lock avvolge tutti e quattro
-# i blocchi nella loro interezza, non i singoli step.
-_restore_lock = threading.Lock()
 
 # Un solo probe Drive alla volta (ADR-0031): scrive davvero sul Drive dell'utente.
 _probe_lock = threading.Lock()
@@ -238,8 +234,11 @@ def restore(payload: RestoreRequest):
 
     # Ordine obbligato ADR-0034 p.1: copia -> upgrade -> rebuild FTS -> refresh replica.
     # Quattro blocchi try/except distinti (p.5): un except condiviso darebbe lo stesso
-    # messaggio a guasti con rimedio diverso. Tutti dentro un solo _restore_lock (p.6).
-    with _restore_lock:
+    # messaggio a guasti con rimedio diverso. Tutti dentro il lock di manutenzione (ADR-0034
+    # p.6, spostato in `app.maintenance` da ADR-0038 p.6): due restore paralleli sono gia'
+    # distruttivi (`engine.dispose()` + `shutil.copy2`), e il lock avvolge i quattro blocchi
+    # nella loro interezza, non i singoli step. Attributo del modulo: un test lo sostituisce.
+    with maintenance.lock:
         try:
             restore_from_backup(engine, backup_db_path, settings.db_path)
         except FileNotFoundError as exc:

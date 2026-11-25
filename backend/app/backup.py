@@ -5,6 +5,7 @@ import glob
 import os
 import shutil
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -23,6 +24,12 @@ from app.models import Transaction
 
 BACKUP_PREFIX = "portfolio_backup_"
 TIMESTAMP_FMT = "%Y%m%d_%H%M%S"
+
+# Guardia sullo stesso secondo (ADR-0038 p.5): il timestamp ha risoluzione di un secondo, quindi
+# due backup nello stesso secondo (il preventivo di un'operazione e quello della successiva)
+# scriverebbero sugli stessi due file. Al piu' questi tentativi, poi errore.
+_TIMESTAMP_MAX_ATTEMPTS = 3
+_TIMESTAMP_RETRY_SECONDS = 1
 
 # backend/ (contiene alembic.ini e la cartella alembic/): due livelli sopra questo file
 # (backend/app/backup.py). Assoluto perche' `upgrade_schema_to_head()` gira dentro un
@@ -81,10 +88,20 @@ class BackupResult:
 
 
 def _timestamped_paths(dest_dir: str) -> tuple[str, str, str]:
-    ts = datetime.utcnow().strftime(TIMESTAMP_FMT)
-    db_path = os.path.join(dest_dir, f"{BACKUP_PREFIX}{ts}.db")
-    xlsx_path = os.path.join(dest_dir, f"{BACKUP_PREFIX}{ts}.xlsx")
-    return db_path, xlsx_path, ts
+    """Sceglie il timestamp del backup e i due path (`.db`, `.xlsx`). Unico punto in cui il
+    timestamp si decide, quindi anche unico punto in cui impedire la sovrascrittura di una
+    coppia esistente (ADR-0038 p.5): se uno dei due file con il timestamp corrente esiste
+    gia', attende il secondo successivo e ritenta (al piu' `_TIMESTAMP_MAX_ATTEMPTS`)."""
+    for attempt in range(_TIMESTAMP_MAX_ATTEMPTS):
+        ts = datetime.utcnow().strftime(TIMESTAMP_FMT)
+        db_path = os.path.join(dest_dir, f"{BACKUP_PREFIX}{ts}.db")
+        xlsx_path = os.path.join(dest_dir, f"{BACKUP_PREFIX}{ts}.xlsx")
+        if not (os.path.exists(db_path) or os.path.exists(xlsx_path)):
+            return db_path, xlsx_path, ts
+        if attempt < _TIMESTAMP_MAX_ATTEMPTS - 1:
+            time.sleep(_TIMESTAMP_RETRY_SECONDS)
+    # Il messaggio non porta path: puo' arrivare a una risposta HTTP (ADR-0038 p.9).
+    raise RuntimeError("Timestamp di backup gia' in uso: impossibile scegliere un nome libero.")
 
 
 def create_backup(engine: Engine, source_db_path: str, dest_dir: str) -> BackupResult:

@@ -174,3 +174,59 @@ def fts_engine(tmp_path: Path):
         yield engine
     finally:
         engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _no_replica_refresh(monkeypatch):
+    """Sostituisce `app.db.refresh_read_only_replica` con un no-op attorno a OGNI test (data-ops T1).
+
+    La funzione vera copia `settings.db_path` su `settings.replica_path`: un test che la facesse
+    girare per errore scriverebbe sulla replica reale. `autouse` perche' i test di
+    manutenzione (azzeramento, mese, merge) passano da `maintenance.refresh_replica_best_effort()`,
+    che la chiama come attributo di `app.db`, e nessuno di quei test deve ricordarsi di
+    neutralizzarla.
+
+    LIMITE NOTO: copre solo chi la risolve come attributo di `app.db`. `app/routers/imports.py` e
+    `app/routers/backup.py` la importano PER NOME (`from app.db import ..., refresh_read_only_replica`):
+    il loro riferimento non cambia con questo patch, e i test di quei router la neutralizzano da soli
+    (`app.routers.imports.refresh_read_only_replica`, `backup_router.refresh_read_only_replica`).
+    Un test che ripatcha lo stesso simbolo da se' resta valido: `monkeypatch` annulla in ordine inverso."""
+    import app.db as app_db
+
+    monkeypatch.setattr(app_db, "refresh_read_only_replica", lambda: None)
+
+
+FAKE_BACKUP_TIMESTAMP = "20261125_120000"
+
+
+@pytest.fixture
+def fake_backup(monkeypatch):
+    """Sostituisce `app.maintenance.create_backup` con un finto, NON autouse (data-ops T1).
+
+    Il finto non scrive nulla su disco e ritorna un `BackupResult` con `timestamp` fisso
+    (`FAKE_BACKUP_TIMESTAMP`) e `row_count=0`. Restituisce un oggetto con `timestamp` e `calls`
+    (lista degli argomenti `(engine, source_db_path, dest_dir)` di ogni chiamata), cosi' i test
+    delle operazioni distruttive verificano che il backup preventivo sia partito, e con quale
+    timestamp compare nella risposta, senza produrre `.db`/`.xlsx` veri.
+
+    Per far fallire il backup preventivo un test sostituisce `app.maintenance.create_backup`
+    a sua volta (dopo questa fixture, o senza di essa)."""
+    from types import SimpleNamespace
+
+    from app import maintenance
+    from app.backup import BackupResult
+
+    state = SimpleNamespace(timestamp=FAKE_BACKUP_TIMESTAMP, calls=[])
+
+    def _fake_create_backup(engine, source_db_path, dest_dir):
+        state.calls.append((engine, source_db_path, dest_dir))
+        stem = f"portfolio_backup_{state.timestamp}"
+        return BackupResult(
+            db_path=f"{dest_dir}/{stem}.db",
+            xlsx_path=f"{dest_dir}/{stem}.xlsx",
+            row_count=0,
+            timestamp=state.timestamp,
+        )
+
+    monkeypatch.setattr(maintenance, "create_backup", _fake_create_backup)
+    return state
