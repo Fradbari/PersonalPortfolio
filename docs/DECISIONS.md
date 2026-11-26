@@ -1772,7 +1772,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      resta allineato senza rebuild e `test_fts_triggers.py` non cambia. Dopo il commit la replica
      si rigenera best-effort (ADR-0004); un fallimento finisce solo nel log.
   8. **Risposte**: solo conteggi e `backup_timestamp` (lo stesso identificativo che restituisce
-     `GET /backup`). Mai path, nomi di file con directory o testo di eccezioni.
+     `GET /backup`). Mai path, nomi di file con directory o testo di eccezioni. Unica eccezione:
+     il merge dei conti restituisce anche `target_id` e `alias_added`, il nome della sorgente
+     diventato alias (ADR-0039 p.6).
   9. **Regola 7 estesa ai path interni (decisione esplicita, chiude il debito 15)**: la regola 7
      (ADR-0027 p.6, CLAUDE.md) vieta che valori di secret e identificatori di risorse private
      attraversino un endpoint. Da questo ADR copre anche i **path del filesystem** del container e
@@ -1846,7 +1848,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      dialog lo dice prima della conferma. Una guardia difensiva rifiuta con 409 un alias che
      coinciderebbe con un conto esistente. `hash_dedup` non si tocca: l'insieme degli hash è
      identico prima e dopo (test). I trigger FTS aggiornano l'indice, quindi la ricerca trova il
-     nome nuovo. Replica rigenerata. Risposta: conteggi e `backup_timestamp`.
+     nome nuovo. Replica rigenerata. Risposta: `{target_id, transactions_moved, aliases_moved,
+     alias_added, backup_timestamp}`, dove `alias_added` è il **nome** della sorgente diventato
+     alias (stringa): a merge riuscito l'alias si aggiunge sempre, quindi un bool o un conteggio
+     sarebbero costanti. È un nome di conto, già visibile in `GET /accounts`, mai un path
+     (ADR-0038 p.8-9); unica eccezione dichiarata a "solo conteggi" di ADR-0038 p.8. Il tipo lo
+     fissa un test sul body intero con `==` (nessun endpoint usa `response_model`).
   7. **Unica scrittura di `transactions.account` dopo l'import**: rettifica ADR-0019 p.3, che limita
      le modifiche post-import a `comment`/`tag`/`category_id`. `PUT /transactions/{id}` resta
      identico; il merge è un'operazione separata, massiva, confermata e preceduta da backup.

@@ -382,8 +382,15 @@ def test_merge_moves_aliases_of_the_source_to_the_target(env):
     resp = merge(env, source_id, target_id)
 
     assert resp.status_code == 200
-    assert resp.json()["aliases_moved"] == 2
-    assert resp.json()["alias_added"] == "A"
+    # Body intero con `==`: fissa anche il tipo di `alias_added` (il nome della sorgente, una
+    # stringa: ADR-0039 p.6). Nessun endpoint usa `response_model`, quindi è il test a fissarlo.
+    assert resp.json() == {
+        "target_id": target_id,
+        "transactions_moved": 0,
+        "aliases_moved": 2,
+        "alias_added": "A",
+        "backup_timestamp": FAKE_BACKUP_TIMESTAMP,
+    }
     assert sorted(aliases_of(env, target_id)) == ["A", "a1", "a2", "b1"]
     assert orphan_alias_count(env) == 0
 
@@ -400,11 +407,21 @@ def test_merge_chain_a_into_b_into_c_leaves_aliases_a_and_b_on_c(env):
     first = merge(env, a_id, b_id)
     second = merge(env, b_id, c_id)
 
-    assert first.json()["transactions_moved"] == 2
+    assert first.json() == {
+        "target_id": b_id,
+        "transactions_moved": 2,
+        "aliases_moved": 0,
+        "alias_added": "A",
+        "backup_timestamp": FAKE_BACKUP_TIMESTAMP,
+    }
     # Al secondo merge la sorgente B porta con se' l'alias A.
-    assert second.json()["transactions_moved"] == 4
-    assert second.json()["aliases_moved"] == 1
-    assert second.json()["alias_added"] == "B"
+    assert second.json() == {
+        "target_id": c_id,
+        "transactions_moved": 4,
+        "aliases_moved": 1,
+        "alias_added": "B",
+        "backup_timestamp": FAKE_BACKUP_TIMESTAMP,
+    }
     after = snapshot(env)
     assert [a[1] for a in after["accounts"]] == ["C"]
     assert sorted(aliases_of(env, c_id)) == ["A", "B"]

@@ -180,6 +180,9 @@ def merge_account(account_id: int, body: MergeAccountRequest, session: Session =
 
         maintenance.refresh_replica_best_effort()
 
+    # `alias_added` è il nome della sorgente diventato alias (stringa, ADR-0039 p.6): a merge
+    # riuscito l'alias si aggiunge sempre, quindi un bool o un conteggio sarebbero costanti. È un
+    # nome di conto, mai un path (ADR-0038 p.8-9). Il tipo lo fissa il test sul body intero.
     return {
         "target_id": target_id,
         "transactions_moved": transactions_moved,

@@ -310,7 +310,9 @@ ADR-0039 p.6-10, ADR-0038 p.5-8. File: `backend/app/routers/accounts.py`; nuovo
   account = <target.name> WHERE account = <source.name>`, (b) alias della sorgente → target,
   (c) nuovo alias `<source.name>` → target, (d) `DELETE` della sorgente; commit;
   `refresh_replica_best_effort()`. Risposta `{target_id, transactions_moved, aliases_moved,
-  alias_added, backup_timestamp}`.
+  alias_added, backup_timestamp}`; `alias_added` è il nome della sorgente diventato alias
+  (stringa, ADR-0039 p.6: un bool o un conteggio sarebbero costanti), fissato da un test sul body
+  intero con `==`.
 - `DELETE /accounts/{id}`, body `{confirm}`: 400 senza conferma; sotto lock: 404; 409
   `{message, transaction_count}` se una transazione porta quel nome; poi backup, cancellazione
   **esplicita** degli alias e del conto in una transazione, refresh. Risposta `{deleted_aliases,
