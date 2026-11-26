@@ -1836,7 +1836,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      manuale salvata sul canonico non verrebbe riconosciuta da un import che porta il nome alias, e
      l'invariante scritto in `transactions.py:177` ("l'importer deve poter continuare a trovarla con
      `.in_()`") si romperebbe. Effetto: dopo un merge i conti uniti contano come un conto solo anche
-     per il dedup. Il dedup interno al singolo file resta sull'hash raw. Gemella trovata più
+     per il dedup. Anche dentro il singolo file il confronto usa la famiglia: una riga importata
+     aggiunge all'insieme degli hash già visti il solo hash del suo **nome raw**, e una riga
+     successiva è duplicata se **un** hash della sua famiglia è nell'insieme. Due righe dello
+     stesso file che differiscono solo per due nomi dello stesso conto unito contano quindi come
+     una (stesso trade-off di ADR-0005; registro dei rinvii del piano `data-ops`, R-18). Gemella trovata più
      `allow_duplicate` → `#n` sull'hash base **della gemella trovata**; il corollario di ADR-0028
      p.4 resta: l'importer confronta sempre hash base, mai il suffisso.
   6. **Merge** `POST /accounts/{id}/merge` con body `{target_id, confirm}`: 400 senza `confirm` o con

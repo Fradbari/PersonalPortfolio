@@ -203,13 +203,17 @@ ADR-0038 p.5-8. File: nuovo `backend/app/maintenance.py`; `backend/app/routers/b
   **Niente** Drive, retention o `_record_last_backup`. Qualunque eccezione → log con
   `logger.exception` (il path resta nel log, perimetro ADR-0036) e
   `HTTPException(500, "Backup preventivo non riuscito: operazione annullata.")`.
-- **Guardia sullo stesso secondo**, in `backup._timestamped_paths`: se la coppia `.db`/`.xlsx` con il
-  timestamp corrente esiste già, attende il secondo successivo (al più 3 tentativi, poi errore).
+- **Guardia sullo stesso secondo**, in `backup._timestamped_paths`: se **almeno uno** dei due file
+  `.db`/`.xlsx` con il timestamp corrente esiste già (OR, non AND: un file orfano di un backup
+  interrotto dopo il dump conta come occupato e non si sovrascrive; R-02), attende il secondo
+  successivo (al più 3 tentativi, poi errore). Non va "corretto" in AND.
   Sta lì e non nell'helper perché è il solo punto in cui si sceglie il timestamp: protegge anche il
   backup preventivo di un'operazione dalla sovrascrittura da parte di quella successiva.
 - `refresh_replica_best_effort()`: chiama `db.refresh_read_only_replica()` **come attributo del
-  modulo** `app.db`; cattura `(OSError, sqlite3.Error)` e logga un warning, stesso testo di
-  `imports.py:125`.
+  modulo** `app.db`; cattura `(OSError, sqlite3.Error, SQLAlchemyError)` e logga un warning, stesso
+  testo di `imports.py:181`. `SQLAlchemyError` è il ruling di T1 (ADR-0038 p.7: il fallimento
+  finisce solo nel log; `engine.connect()` solleva `sqlalchemy.exc.OperationalError`, non
+  `sqlite3.Error`). Gli stessi due `except` stretti in `imports.py` sono R-23 (T10b).
 - `conftest.py`: fixture **autouse** che sostituisce `app.db.refresh_read_only_replica` con un
   no-op, così nessun test copia il DB reale sulla replica reale (verificato: nessun test chiama oggi
   la funzione vera). Fixture **non** autouse `fake_backup`, che sostituisce
@@ -440,6 +444,42 @@ Verifica: `cd backend && python -m pytest tests/test_vite_proxy_spa.py tests/tes
 (`test_spa_routing.py` è il test di ADR-0033, intatto: nessuna route SPA nuova) e
 `cd frontend && npm run build`.
 
+### T10b — Rinvii delle review di T1-T4 [ingestion-agent + main]
+
+Registro dei rinvii (in coda al piano): **R-01, R-04, R-06, R-07, R-08, R-14, R-15, R-16, R-17,
+R-19, R-20, R-23**. File: `backend/app/routers/imports.py`; `backend/app/ingestion/reconciliation.py`;
+`backend/app/routers/transactions.py`; `backend/app/routers/accounts.py`; i test nuovi del branch
+`test_maintenance.py`, `test_account_aliases_schema.py`, `test_import_accounts.py`,
+`test_account_merge.py`. Nessun test preesistente al branch cambia. Il commit di ogni voce la cita
+(`R-nn`) e il registro passa la voce a `chiusa <hash>`.
+
+- **R-23** `imports.py:180` e `:360`: `except (OSError, sqlite3.Error, SQLAlchemyError)`, stesso
+  testo di warning; il riferimento resta importato per nome (R-05). Test: un `OperationalError` di
+  SQLAlchemy dal refresh, su entrambi gli importer, dà 200 e un warning, con le righe già committate.
+- **R-16** `imports.py:151` e `:239`: l'hash raw si calcola esplicitamente sul nome raw, non come
+  `row_family_hashes[0]`.
+- **R-15** `account_name_family` non richiama `resolve_account_name` una seconda volta per lo stesso
+  nome (importer e `POST`): 2 query per nome raw distinto invece di 3. Test che conta gli statement
+  (`before_cursor_execute`) per un batch con 2 nomi raw distinti e 10 righe.
+- **R-19** merge: terza guardia 409, se un alias della sorgente coincide con il `name` di un conto
+  qualsiasi (non solo del target). Test sul caso del terzo conto: nulla cambia.
+- **R-01** il test sull'autouse discrimina: asserisce che `app.db.refresh_read_only_replica` non è la
+  funzione originale. **R-04** test della guardia: `sleeps == [<durata>, ...]`, e sostituzione del
+  solo `sleep` invece di tutto `backup.time`.
+- **R-06** round-trip: il target del downgrade è `down_revision` della head, letto dallo script, mai
+  `"0007"` scritto a mano. **R-07** `pytest.raises(IntegrityError, match=...)` col vincolo atteso
+  (`UNIQUE`, `NOT NULL`, `FOREIGN KEY`). **R-08** `created_at` è un `datetime` compreso fra due
+  istanti presi prima e dopo il commit.
+- **R-14** `test_import_accounts.py:489`: al posto di `second_id > first_id` (vero per costruzione)
+  l'hash `#1` costruito sul nome della gemella **più nuova** è assente.
+- **R-17** copertura: dedup interno al file nei due ordini; `POST` col nome alias e gemella sul
+  canonico con `allow_duplicate`; re-import col nome di un alias spostato da una catena A→B→C;
+  `post_manual` con `confirm_future_date: true`, così nessun test dipende dall'orologio.
+- **R-20** test FTS del merge: `transactions_moved == 3`.
+
+Verifica: `cd backend && python -m pytest tests/test_maintenance.py tests/test_account_aliases_schema.py tests/test_import_accounts.py tests/test_account_merge.py tests/test_transactions_manual.py -q`
+e i comandi della colonna "Verifica" del registro per ciascuna voce.
+
 ## 6. CP1 — checkpoint umano dopo il backend
 
 Il main presenta, con output reale:
@@ -590,7 +630,11 @@ report. Prescrizioni al reviewer, oltre al giro normale:
    `/openapi.json`, `PRAGMA compile_options` con `ENABLE_FTS5` + virtual table fts5 di prova (**mai**
    `SELECT fts5_version()`).
 8. `docker compose config --quiet` senza errori (mai il `config` completo, vedi §4).
-9. **Ultimo gate**: `docker image inspect personalportfolio-backend:latest --format '{{.Id}}'` uguale
+9. **Registro dei rinvii senza voci aperte**: `grep -E '^\| R-[0-9]+ .*\| aperta \|$'
+   docs/superpowers/plans/data-ops-plan.md` → solo R-11 e R-12, assegnate al passo di merge e
+   chiuse lì; ogni voce `chiusa` cita il commit e il suo comando di verifica è stato rieseguito.
+   Voci nate dalla review finale: nel registro, con esito, prima di questo gate.
+10. **Ultimo gate**: `docker image inspect personalportfolio-backend:latest --format '{{.Id}}'` uguale
    all'id registrato in T0. Va per ultimo perché la build arm64 è il candidato più probabile a
    sporcare l'immagine di produzione.
 
@@ -599,6 +643,17 @@ report. Prescrizioni al reviewer, oltre al giro normale:
 ### Merge e passo post-merge sul DB vivo
 
 Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richiesta esplicita.
+
+Prima del merge, sul branch, numero e `down_revision` della revision si fissano rispetto a
+`master` (regola 2 di CLAUDE.md) e si chiudono le voci del registro assegnate a questo passo:
+
+- **R-12** (RENUMBER): se la revision non è più la `0008`, riallineare nome del file, `revision`,
+  `down_revision`, `test_backup_router.py:236` (`6`) e `test_chat_session_ids.py:396` (`2`) al
+  numero di migration effettivamente applicate; poi `alembic heads` = una riga e suite verde.
+- **R-11**: docstring di `test_chat_session_ids.py:653` (`"oggi 0007"`) col numero della head
+  fissato qui. Eccezione dichiarata come quelle di T2: solo la docstring, nessuna asserzione.
+
+Un commit `chore(data-ops): numero della revision al merge (R-11, R-12)`; il gate 1 si riesegue.
 
 Il DB vivo passa alla revision nuova **solo dopo il merge**, in questa sequenza e **solo su ok
 dell'utente** (stesso modello di `debt-sweep` §9):
@@ -655,11 +710,15 @@ PRIMA DI TUTTO verifica lo stato (§2 del piano): master = 103d239 + commit docs
 
 ESEGUI con superpowers:subagent-driven-development, review dopo ogni task:
 - T0 branch `data-ops`, id dell'immagine di produzione nel ledger
-- T1-T10 backend + proxy, nell'ordine del piano (infra comune → revision account_aliases →
-  dedup per famiglia → conti → R2 → R1 → debiti 7, 15 → restore 0007 → proxy /data)
+- T1-T10b backend + proxy, nell'ordine del piano (infra comune → revision account_aliases →
+  dedup per famiglia → conti → R2 → R1 → debiti 7, 15 → restore 0007 → proxy /data → rinvii
+  delle review di T1-T4)
+- ogni rinvio di una review entra nel "Registro dei rinvii" in coda al piano (R-nn, task, comando
+  di verifica, stato), mai solo nel ledger; il commit che lo chiude cita l'R-nn
 - CP1: suite, alembic su scratch, prova generale sullo stack pp-dataops (8001) → STOP, aspetta ok
 - T11-T13 frontend → CP2 su pp-dataops, light/dark e 375 px → STOP, aspetta ok
-- T14 chiusura, review finale con Agent model "opus", gate 1-9 (l'ultimo: id immagine invariato)
+- T14 chiusura, review finale con Agent model "opus", gate 1-10 (il 9: registro senza voci
+  aperte; l'ultimo: id immagine invariato)
 
 REGOLE
 - hash_dedup mai ricalcolato né modificato; R1 conserva conti, display_name, alias, settings, chat
@@ -676,3 +735,41 @@ REGOLE
 
 STOP finale: niente merge, push, rebuild o DB vivo senza ok esplicito. Dubbi → STOP e chiedi.
 ```
+
+## Registro dei rinvii
+
+Unica sede dei rinvii delle review (il ledger SDD è gitignored e non fa fede). Ogni voce ha un solo
+esito: **chiusa** (con il commit), **aperta** assegnata a un task, o **scartata** con il motivo.
+"Da valutare" non è un esito. Il commit che chiude una voce cita il suo `R-nn`; il gate 9 del §9
+lo verifica. Comandi di verifica da `backend/` salvo dove indicato; righe al commit `0e52bc9`.
+
+Origini: 26 minor deferiti nel ledger (T1 5, T2 6, T3 6, T4 3, review congiunta T3+T4 6), più la
+nota RENUMBER di T2 e una voce nuova (R-23). Cinque coppie dicono la stessa cosa e stanno in una
+sola riga, con entrambe le origini: 23 righe. Il minor M1 della review congiunta (finestra
+merge↔import) non è qui: è riclassificato Important ed è in decisione a parte.
+
+| Id | Origine | Cosa | File:riga | Task di chiusura | Verifica | Stato |
+|---|---|---|---|---|---|---|
+| R-01 | T1 review | `test_conftest_autouse_makes_replica_refresh_a_noop` non discrimina: senza l'autouse la funzione ritornerebbe comunque `None` | `tests/test_maintenance.py:280-283` | T10b: asserire che `app.db.refresh_read_only_replica` non è la funzione originale | `python -m pytest tests/test_maintenance.py -q -k autouse` | aperta |
+| R-02 | T1 review | Guardia sullo stesso secondo: basta un solo file `.db` o `.xlsx` a rendere occupato il timestamp (OR); il piano diceva "coppia" | `app/backup.py:90`; piano T1 | Chiusa ora: T1 riscritto in OR, con il divieto di "correggerlo" in AND | dalla radice: `grep -n "almeno uno" docs/superpowers/plans/data-ops-plan.md` | chiusa (`docs(data-ops): registro dei rinvii`) |
+| R-03 | T1 review | Lo `sleep` della guardia (al più 2 s) avviene sotto `maintenance.lock`; `POST /backup` manuale non prende il lock: TOCTOU residuo sul nome del file | `app/backup.py:90`; `app/routers/backup.py` | Scartata: si chiude solo con `O_EXCL` sui file, ADR-0038 p.6 non lo chiede, utente singolo; 2 s sono sotto qualunque timeout HTTP | `python -m pytest tests/test_maintenance.py -q -k same_second` | scartata |
+| R-04 | T1 review | I test della guardia contano gli `sleep` ma non ne asseriscono la durata; `backup.time` sostituito per intero con `SimpleNamespace` (fragile) | `tests/test_maintenance.py:174, 191, 206, 224` | T10b: `sleeps == [<durata>, ...]` e sostituzione del solo `sleep` | `python -m pytest tests/test_maintenance.py -q -k same_second` | aperta |
+| R-05 | T1 review | `imports.py` importa `refresh_read_only_replica` per nome: l'autouse di `conftest.py` non lo copre | `app/routers/imports.py:24, 179, 359` | Scartata: i test di import lo neutralizzano da soli (`conftest.py:192` lo documenta, `test_import_accounts.py:98`); R-23 lascia l'import per nome | `grep -n "refresh_read_only_replica" tests/conftest.py tests/test_import_accounts.py` | scartata |
+| R-06 | T2 review | Round-trip della revision con target del downgrade `"0007"` scritto a mano | `tests/test_account_aliases_schema.py:90, 93` | T10b: target = `down_revision` della head letto dallo script | `grep -c '"0007"' tests/test_account_aliases_schema.py` → `0`; `python -m pytest tests/test_account_aliases_schema.py -q -k round_trip` | aperta |
+| R-07 | T2 review | `pytest.raises(IntegrityError)` generico: passa anche se fallisce un vincolo diverso da quello del test | `tests/test_account_aliases_schema.py:121, 137, 143, 147, 194` | T10b: `match=` col vincolo atteso (`UNIQUE`, `NOT NULL`, `FOREIGN KEY`) | `python -m pytest tests/test_account_aliases_schema.py -q` | aperta |
+| R-08 | T2 review | `test_model_fills_created_at` asserisce solo `is not None` | `tests/test_account_aliases_schema.py:165` | T10b: `datetime` compreso fra due istanti presi prima e dopo il commit | `python -m pytest tests/test_account_aliases_schema.py -q -k created_at` | aperta |
+| R-09 | T2 review | 6 test su 9 oltre il brief | `tests/test_account_aliases_schema.py` | Scartata: copertura in più sui vincoli dello schema (case-sensitive, NOT NULL, FK) a costo nullo; toglierla non riduce alcun rischio | `python -m pytest tests/test_account_aliases_schema.py -q` | scartata |
+| R-10 | T2 review | Nessun indice su `account_aliases.account_id` | `alembic/versions/0008_account_aliases.py` | Scartata: tabella di pochi alias (caso reale: 1); la ricerca per `alias` usa già l'indice di `UNIQUE`; un indice in più è schema da mantenere senza beneficio misurabile | `grep -c "create_index" alembic/versions/0008_account_aliases.py` → `0` | scartata |
+| R-11 | T2 review | Docstring `"Head della catena (oggi 0007)"` stantia: la head è `0008` | `tests/test_chat_session_ids.py:653` | §9 "Merge", col numero fissato lì (eccezione dichiarata: solo docstring) | `grep -c "oggi 0007" tests/test_chat_session_ids.py` → `0` | aperta |
+| R-12 | T2 ledger (RENUMBER) | Se al merge la revision cambia numero: nome del file, `revision`, `down_revision`, `test_backup_router.py:236` (`6`), `test_chat_session_ids.py:396` (`2`) | `alembic/versions/0008_account_aliases.py`; `tests/test_backup_router.py:236`; `tests/test_chat_session_ids.py:396` | §9 "Merge" | `alembic heads` → una riga; `python -m pytest tests/test_backup_router.py tests/test_chat_session_ids.py tests/test_account_aliases_schema.py -q` | aperta |
+| R-13 | T3 review M1 | Test "obbligatorio 1" degenere: i due file differivano solo per il nome e l'hash raw bastava | `tests/test_import_accounts.py:293` | Chiusa in T4: rifatto con righe diverse per file e merge via endpoint | `python -m pytest tests/test_import_accounts.py -q -k reimport_after_merge` | chiusa (`a148a93`) |
+| R-14 | T3 review M2 + T4 review M5 | `assert second_id > first_id` è vero per costruzione (`ORDER BY id`) | `tests/test_import_accounts.py:489` | T10b: asserire l'assenza dell'hash `#1` costruito sul nome della gemella più nuova | `python -m pytest tests/test_import_accounts.py -q -k several_twins` | aperta |
+| R-15 | T3 review M3 + congiunta M4 | `resolve_account_name` gira due volte per nome raw (di nuovo dentro `account_name_family`): 3 query invece di 2; nessun test pinna la cache per batch | `app/routers/imports.py:84-85`; `app/ingestion/reconciliation.py:73`; `app/routers/transactions.py:152, 156` | T10b: una sola risoluzione per nome; test che conta gli statement per batch | `python -m pytest tests/test_import_accounts.py -q -k statement` | aperta |
+| R-16 | T3 review M4 | `row_hash = row_family_hashes[0]` dipende dal contratto "raw per primo" della famiglia | `app/routers/imports.py:151, 239` | T10b: hash raw calcolato esplicitamente | `grep -c "row_family_hashes\[0\]" app/routers/imports.py` → `0` | aperta |
+| R-17 | T3 review M5 + congiunta M3 | Copertura: dedup interno al file in un solo ordine; `POST` col nome alias e gemella sul canonico con `allow_duplicate`; re-import sotto un alias spostato da una catena A→B→C; `post_manual` con data fissa senza `confirm_future_date` (dipende dall'orologio) | `tests/test_import_accounts.py:190-198, 536` | T10b: i tre test mancanti e `confirm_future_date: true` in `post_manual` | `python -m pytest tests/test_import_accounts.py -q` | aperta |
+| R-18 | T3 review M6 + congiunta M2 + pre-flight 5 | ADR-0039 p.5 diceva "Il dedup interno al singolo file resta sull'hash raw", in contrasto con T3 (il confronto usa la famiglia; nell'insieme entra l'hash raw) | `docs/DECISIONS.md` (ADR-0039 p.5) | Chiusa ora: p.5 riformulato | dalla radice: `grep -c "resta sull'hash raw" docs/DECISIONS.md` → `0` | chiusa (`docs(data-ops): registro dei rinvii`) |
+| R-19 | T4 review M3 + congiunta O3 | Il merge non rifiuta un alias della sorgente uguale al `name` di un terzo conto (stato che viola ADR-0039 p.2 e che il merge trasporta sul target) | `app/routers/accounts.py:128-147` | T10b: terza guardia 409 sul nome di qualunque conto, con test | `python -m pytest tests/test_account_merge.py -q -k guard` | aperta |
+| R-20 | T4 review M4 | Il test FTS del merge non asserisce `transactions_moved` | `tests/test_account_merge.py:463` | T10b: `transactions_moved == 3` | `python -m pytest tests/test_account_merge.py -q -k fts` | aperta |
+| R-21 | Congiunta O1 | `POST /transactions` non fa `strip` del nome del conto (preesistente) | `app/routers/transactions.py:152` | Scartata: preesistente su `master`, fuori dal perimetro del blocco; normalizzare l'input cambierebbe l'hash delle righe manuali future rispetto a quelle salvate (ADR-0005) e richiede un ADR suo | `python -m pytest tests/test_transactions_manual.py -q` | scartata |
+| R-22 | Congiunta O2 | Il 400 dell'import ripete il testo dell'eccezione del parser | `app/routers/imports.py:107, 313, 349` | Scartata: è il messaggio di validazione del file, utile all'utente; il file arriva da `io.BytesIO`, nessun path possibile (regola 7 rispettata); preesistente | `grep -n "BytesIO" app/routers/imports.py` | scartata |
+| R-23 | Main, dopo T1 | `imports.py` cattura solo `(OSError, sqlite3.Error)` dal refresh della replica: un `SQLAlchemyError` dà 500 **dopo** il commit dell'import (lo stesso difetto corretto in T1) | `app/routers/imports.py:180, 360` | T10b: `SQLAlchemyError` nella tupla, test su entrambi gli importer | `grep -c "except (OSError, sqlite3.Error) as" app/routers/imports.py` → `0`; `python -m pytest tests/test_import_accounts.py -q -k replica` | aperta |
