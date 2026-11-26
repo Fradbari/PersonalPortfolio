@@ -80,6 +80,21 @@ class QueryRequest(BaseModel):
         return value
 
 
+def _next_turn_instant(session: Session) -> datetime:
+    """Istante del prossimo turno: `max(utcnow(), ultimo created_at + 1 µs)`.
+
+    L'ordine di messaggi e sessioni si legge da `created_at`/`updated_at`: con un
+    orologio a risoluzione grossa (Windows), o che torna indietro, due turni
+    avrebbero lo stesso istante o uno precedente. Il massimo e' sui messaggi di
+    TUTTE le sessioni, perche' l'elenco ordina per `updated_at` fra sessioni
+    diverse. Nessuna sleep, nessun `>=` sui test (ADR-0032, nota 2026-11-26)."""
+    now = datetime.utcnow()
+    last = session.scalar(select(func.max(ChatMessage.created_at)))
+    if last is not None and now <= last:
+        now = last + timedelta(microseconds=1)
+    return now
+
+
 @router.post("/ai/query")
 def query(
     body: QueryRequest,
@@ -107,7 +122,7 @@ def query(
         for tc in answer.tool_calls
     ]
 
-    now = datetime.utcnow()
+    now = _next_turn_instant(session)
     # Rilettura che bypassa davvero l'identity map (`populate_existing` + SELECT,
     # non `session.get`): se la sessione e' stata cancellata da un'altra richiesta
     # mentre il provider rispondeva, un oggetto ORM ancora vivo nella identity map
