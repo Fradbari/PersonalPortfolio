@@ -234,6 +234,8 @@ def delete_chat_session(session_id: int, session: Session = Depends(get_session)
     session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
     session.execute(delete(ChatSession).where(ChatSession.id == session_id))
     session.commit()
+    # Debito 7 (ADR-0038 p.10): la replica Metabase non deve conservare chat cancellate.
+    maintenance.refresh_replica_best_effort()
     return Response(status_code=204)
 
 
@@ -254,4 +256,6 @@ def delete_all_sessions(
     deleted_messages = session.execute(delete(ChatMessage)).rowcount
     deleted_sessions = session.execute(delete(ChatSession)).rowcount
     session.commit()
+    # Debito 7 (ADR-0038 p.10): vedi `delete_chat_session`.
+    maintenance.refresh_replica_best_effort()
     return {"deleted_sessions": deleted_sessions, "deleted_messages": deleted_messages}
