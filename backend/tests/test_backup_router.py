@@ -508,3 +508,83 @@ def test_gdrive_test_releases_lock_when_probe_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(backup_router, "run_gdrive_probe", drive_module.run_gdrive_probe)
     resp = client.post("/backup/gdrive-test")
     assert resp.status_code == 200 and resp.json()["ok"] is True
+
+
+# ---- data-ops T9: restore di un backup a 0007 (ADR-0034 p.4, ADR-0039) ----
+
+
+def test_restore_from_0007_backup_applies_account_aliases_migration(tmp_path, monkeypatch):
+    """Un backup a 0007 (pre-data-ops) restaurato viene portato a head con UNA migration
+    (0008): `account_aliases` esiste e e' vuota, i 3 trigger FTS e i 4 trigger di
+    `account_aliases` sono presenti sul file live, i conteggi di transazioni e chat sono
+    invariati. Il restore gira dentro `maintenance.exclusive()` (T4b)."""
+    client, _engine = _build_test_app(tmp_path, monkeypatch)
+    backup_dir = tmp_path / "backups"
+    filename = _make_backup_at_revision(backup_dir, "0007", "20200103_000000")
+
+    # Premessa del fixture: a 0007 la tabella di 0008 NON c'e' (altrimenti il test e' vacuo).
+    bconn = sqlite3.connect(backup_dir / filename)
+    try:
+        assert bconn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'account_aliases'"
+        ).fetchone()[0] == 0
+        assert bconn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0007"
+        for i in range(3):
+            bconn.execute(
+                "INSERT INTO transactions (date, amount, currency, type, category_raw, account, source, hash_dedup) "
+                "VALUES (?, ?, 'EUR', 'expense', 'Bkp', 'principale', 'my_finance', ?)",
+                (f"2026-03-0{i + 1}", 5.0 + i, f"h0007_{i}"),
+            )
+        bconn.execute(
+            "INSERT INTO chat_sessions (title, created_at, updated_at) "
+            "VALUES ('Sessione 0007', '2026-03-01 10:00:00', '2026-03-01 10:00:00')"
+        )
+        session_id = bconn.execute("SELECT id FROM chat_sessions").fetchone()[0]
+        for role, content in (("user", "domanda"), ("assistant", "risposta")):
+            bconn.execute(
+                "INSERT INTO chat_messages (session_id, role, content, created_at) "
+                "VALUES (?, ?, ?, '2026-03-01 10:00:01')",
+                (session_id, role, content),
+            )
+        bconn.commit()
+    finally:
+        bconn.close()
+
+    resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["migrations_applied"] == 1
+    assert "schema_note" in body
+
+    conn = sqlite3.connect(tmp_path / "live.db")
+    try:
+        head = _head_revision()
+        assert head != "0007"  # il test ha senso solo se esiste una migration oltre 0007
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == head
+        assert conn.execute("SELECT COUNT(*) FROM account_aliases").fetchone()[0] == 0
+
+        triggers = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+        }
+        assert {
+            "trg_transactions_fts_insert",
+            "trg_transactions_fts_delete",
+            "trg_transactions_fts_update",
+        } <= triggers
+        assert {
+            "trg_account_aliases_insert_name_clash",
+            "trg_account_aliases_update_name_clash",
+            "trg_accounts_insert_alias_clash",
+            "trg_accounts_update_alias_clash",
+        } <= triggers
+
+        # Dati del backup intatti (il live originale, con la riga "h1", e' stato sostituito).
+        assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT COUNT(*) FROM transactions WHERE hash_dedup LIKE 'h0007_%'"
+        ).fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 2
+    finally:
+        conn.close()
