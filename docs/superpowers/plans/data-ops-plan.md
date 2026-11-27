@@ -629,7 +629,11 @@ Il main presenta, con output reale:
   (confronto di un digest dell'insieme ordinato); anteprima e cancellazione di un mese con
   `expected_count`; azzeramento con conti e alias conservati. Ogni operazione lascia la sua coppia
   di backup nella directory **di scratch**. Se l'utente fornisce l'export di un mese già caricato:
-  re-import dopo il merge → `imported == 0`.
+  re-import dopo il merge → `imported == 0`;
+- **annullamento** (la via d'uscita promessa da ADR-0038 p.5): restore del backup preventivo del
+  merge → `COUNT(accounts)` di nuovo 3, conteggi delle transazioni uguali a quelli iniziali,
+  `account_aliases` vuota, i 4 trigger di `account_aliases` presenti in `sqlite_master`. Si fa
+  per ultimo, così lo stack resta sullo stato iniziale.
 
 Si prosegue solo con l'ok dell'utente.
 
@@ -711,7 +715,10 @@ ripresa) e `CLAUDE.md` (fase corrente) allineati. **Il "Prompt di ripresa" di
 su `account_aliases` e `accounts`; un futuro `batch_alter_table` su una di queste due tabelle li
 cancella senza ricrearli (`render_as_batch=True` ricrea la tabella), come per i trigger FTS di
 `0005`; chi tocca quelle tabelle ricrea i trigger nella stessa revision e aggiorna il test
-canarino. **ADR-0038 e ADR-0039 passano ad `Accepted`** dopo
+canarino. **`docs/USER_GUIDE.md` (R-30)**: una sezione con i passi d'uso di unione ed eliminazione
+dei conti (`/conti`), cancellazione di un mese e azzeramento (`/backup-restore`, "Zona pericolosa"),
+e **come si annulla** (restore del backup preventivo dalla lista di `/backup-restore`, con le
+regole di ADR-0034: riporta indietro anche tutto ciò che è cambiato dopo). **ADR-0038 e ADR-0039 passano ad `Accepted`** dopo
 la review finale, non prima. Sezione §12 "Esito" in questo piano.
 
 Pulizia: immagini `personal-portfolio-backend:dataops` e `:dataops-arm64` rimosse, stack
@@ -927,3 +934,4 @@ residui dichiarati; R-26 è la trappola dei trigger da documentare in T14): 26 r
 | R-27 | Review opus P3 su `9459f83..HEAD` (Important) | Una lettura della sessione prima di `writer()` tiene una connessione già estratta dal pool; un restore (`exclusive`) che sostituisce il file e fa `engine.dispose()` non la chiude, quindi la scrittura della sezione poteva finire sul file vecchio | `app/maintenance.py` (`writer`, `_release_read_connection`) | Chiusa ora: ottenuto il lock, rollback della transazione di sola lettura (non se ci sono modifiche pendenti o DML già fatto) e connessione nuova in `begin_write` | `python -m pytest tests/test_writer_section.py -q -k "read_before or already_flushed"` | chiusa (`feb4155`) |
 | R-28 | Review opus P3 (Minor) | `pre_operation_backup` (dump `.db` + `.xlsx`) e il checkpoint WAL della replica girano **dentro** la sezione, col lock di processo preso: un'operazione lunga tiene fuori le altre scritture fino a `WRITER_LOCK_TIMEOUT_S` (30 s) e poi 503. Ragionevole per un utente singolo, da ricontrollare con DB grandi | `app/maintenance.py` (`pre_operation_backup`, `refresh_replica_best_effort`) | T5/T6 (prima operazione distruttiva reale): misurare la durata su un DB popolato; se vicina a 30 s alzare la costante o spostare l'export fuori dal lock senza rompere "il backup vede lo stato precedente" | `python -m pytest tests/test_writer_section.py -q -k pre_backup` | aperta |
 | R-29 | Review opus P3 (Minor) | `0008` è stata modificata dopo la sua creazione (trigger aggiunti in T4b): un DB eventualmente già a `0008` col solo `account_aliases` non avrebbe i trigger. Nessun DB persistente è a `0008` (produzione a `0007`, nessun container avviato), ma non è stato letto il DB vivo per confermarlo | `alembic/versions/0008_account_aliases.py` | Prima del merge (T14): verificare che nessun DB (vivo, replica, archivi) sia a `0008`; la revision resta una sola | `alembic heads` → una riga; sul DB vivo `SELECT version_num FROM alembic_version` → `0007` | aperta |
+| R-30 | Utente, 2026-11-27 (EXEC 2) | Nessun testo dice all'utente **come si usano e come si annullano** unione ed eliminazione dei conti, cancellazione di un mese e azzeramento: il backup preventivo è la via d'uscita (ADR-0038 p.5) ma è documentata solo nel codice | `docs/USER_GUIDE.md` | T14: sezione con i passi d'uso delle quattro operazioni e l'annullamento (restore del backup preventivo, con le regole di ADR-0034) | dalla radice: `grep -c "Zona pericolosa" docs/USER_GUIDE.md` ≥ 1 e `grep -c "backup preventivo" docs/USER_GUIDE.md` ≥ 1 | aperta |
