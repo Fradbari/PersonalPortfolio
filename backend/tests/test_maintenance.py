@@ -290,13 +290,14 @@ class _SpyLock:
     def __init__(self):
         self.events = []
 
-    def __enter__(self):
+    # `maintenance.exclusive()` prende il lock con `acquire(timeout=...)` e lo rilascia con
+    # `release()` (adattato in T4b, ADR-0038 p.6): gli eventi restano "enter"/"exit".
+    def acquire(self, blocking=True, timeout=-1):
         self.events.append("enter")
-        return self
+        return True
 
-    def __exit__(self, *_exc):
+    def release(self):
         self.events.append("exit")
-        return False
 
 
 def test_restore_takes_the_maintenance_lock(tmp_path, monkeypatch):

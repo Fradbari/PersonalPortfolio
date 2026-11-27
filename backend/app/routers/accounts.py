@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import maintenance
 from app.db import get_session
+from app.ingestion.reconciliation import ACCOUNT_ALIAS_CONFLICT_DETAIL, is_account_alias_conflict
 from app.models import Account, AccountAlias, Transaction
 
 logger = logging.getLogger(__name__)
@@ -110,9 +111,9 @@ def merge_account(account_id: int, body: MergeAccountRequest, session: Session =
     if body.target_id == account_id:
         raise HTTPException(status_code=400, detail="Un conto non può essere unito a se stesso.")
 
-    # Lock di manutenzione per tutta l'operazione, backup preventivo e refresh compresi
-    # (ADR-0038 p.6). Attributo del modulo: un test lo sostituisce con uno spy.
-    with maintenance.lock:
+    # Sezione di scrittura per tutta l'operazione: letture decisionali, backup preventivo, scrittura
+    # e refresh della replica sotto lo stesso lock (ADR-0038 p.6).
+    with maintenance.writer(session):
         source = session.get(Account, account_id)
         if source is None:
             raise HTTPException(status_code=404, detail="Conto sorgente non trovato.")
@@ -145,6 +146,23 @@ def merge_account(account_id: int, body: MergeAccountRequest, session: Session =
                     "unione rifiutata."
                 },
             )
+        # Terza guardia (R-19): un alias della sorgente uguale al nome di un conto QUALUNQUE (un terzo
+        # conto) violerebbe ADR-0039 p.2, e il merge lo trasporterebbe sul target.
+        if (
+            session.execute(
+                select(AccountAlias.id)
+                .join(Account, Account.name == AccountAlias.alias)
+                .where(AccountAlias.account_id == source_id)
+            ).first()
+            is not None
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Un alias del conto sorgente coincide con il nome di un altro conto: "
+                    "unione rifiutata."
+                },
+            )
 
         backup_timestamp = maintenance.pre_operation_backup(session)
 
@@ -166,15 +184,24 @@ def merge_account(account_id: int, body: MergeAccountRequest, session: Session =
                 .values(account_id=target_id)
                 .execution_options(synchronize_session=False)
             ).rowcount
-            # (c) il nome della sorgente diventa alias del target
-            session.execute(insert(AccountAlias).values(alias=source_name, account_id=target_id))
-            # (d) la sorgente si cancella: ormai non ha piu' alias a cui il CASCADE possa arrivare
+            # (d) la sorgente si cancella: ormai non ha piu' alias a cui il CASCADE possa arrivare.
+            # Prima di (c): il trigger di ADR-0039 p.2 rifiuta un alias uguale al nome di un conto,
+            # e fino a questo passo il nome della sorgente e' ancora il nome di un conto.
             session.execute(
                 delete(Account).where(Account.id == source_id).execution_options(synchronize_session=False)
             )
+            # (c) il nome della sorgente diventa alias del target
+            session.execute(insert(AccountAlias).values(alias=source_name, account_id=target_id))
             session.commit()
         except SQLAlchemyError as exc:
             session.rollback()
+            if is_account_alias_conflict(exc):
+                # Cintura: le guardie qui sopra hanno gia' escluso i casi noti (ADR-0039 p.2).
+                logger.warning("Merge conti %s -> %s: conflitto nome/alias, nessuna modifica", source_id, target_id)
+                raise HTTPException(
+                    status_code=409,
+                    detail={"message": ACCOUNT_ALIAS_CONFLICT_DETAIL, "reason": "account_alias_conflict"},
+                ) from exc
             logger.exception("Merge conti %s -> %s fallito: nessuna modifica applicata", source_id, target_id)
             raise HTTPException(status_code=500, detail=_MERGE_FAILURE_DETAIL) from exc
 
@@ -211,7 +238,7 @@ def delete_account(
             detail="Eliminazione conto richiede 'confirm: true' (operazione distruttiva, ADR-0039).",
         )
 
-    with maintenance.lock:
+    with maintenance.writer(session):
         account = session.get(Account, account_id)
         if account is None:
             raise HTTPException(status_code=404, detail="Conto non trovato.")

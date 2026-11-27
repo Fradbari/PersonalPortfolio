@@ -31,7 +31,7 @@ from sqlalchemy.pool import StaticPool
 from app import maintenance
 from app.config import settings
 from app.db import Base, get_session
-from app.ingestion.reconciliation import compute_hash_dedup
+from app.ingestion.reconciliation import ACCOUNT_ALIAS_CONFLICT_DETAIL, compute_hash_dedup
 from app.models import Account, AccountAlias, Transaction
 from app.routers import accounts as accounts_router
 from conftest import FAKE_BACKUP_TIMESTAMP
@@ -49,13 +49,23 @@ class SpyLock:
         self._lock = threading.Lock()
         self.entered = 0
 
+    # La sezione di scrittura (`maintenance.writer`) usa `acquire(timeout=...)`/`release()`, non il
+    # context manager del lock: lo spy espone entrambe le interfacce (adattato in T4b, ADR-0038 p.6).
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        acquired = self._lock.acquire(blocking, timeout)
+        if acquired:
+            self.entered += 1
+        return acquired
+
+    def release(self) -> None:
+        self._lock.release()
+
     def __enter__(self):
-        self._lock.acquire()
-        self.entered += 1
+        self.acquire()
         return self
 
     def __exit__(self, *exc_info) -> None:
-        self._lock.release()
+        self.release()
 
     def locked(self) -> bool:
         return self._lock.locked()
@@ -532,6 +542,32 @@ def test_merge_refreshes_replica_only_after_the_commit(fts_env, monkeypatch):
     assert seen == [(0, 1)]
 
 
+def test_merge_trigger_conflict_returns_the_fixed_409_and_changes_nothing(env):
+    """Cintura (ADR-0039 p.2): se un trigger di esclusione nome/alias scatta nonostante le guardie,
+    il merge risponde 409 a messaggio fisso con `reason`, e annulla tutto (passi a, b, d inclusi)."""
+    source_id = seed_account(env, "A")
+    target_id = seed_account(env, "B")
+    seed_alias(env, "a1", source_id)
+    seed_transactions(env, "A", 2)
+    before = snapshot(env)
+    with env.engine.begin() as conn:
+        # Scatta al passo (c), l'ultimo: dopo che (a), (b) e (d) hanno gia' scritto.
+        conn.exec_driver_sql(
+            "CREATE TRIGGER clash_on_alias_insert BEFORE INSERT ON account_aliases "
+            "BEGIN SELECT RAISE(ABORT, 'testo-interno del trigger (ADR-0039 p.2)'); END"
+        )
+
+    resp = merge(env, source_id, target_id)
+
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail == {"message": ACCOUNT_ALIAS_CONFLICT_DETAIL, "reason": "account_alias_conflict"}
+    assert "testo-interno" not in resp.text  # testo dell'eccezione mai nella risposta
+    assert snapshot(env) == before
+    assert env.spies.refresh_calls == []
+    assert not env.spies.lock.locked()
+
+
 def test_merge_is_atomic_when_the_last_step_fails(env):
     """Una sola transazione, tutto o niente: se la cancellazione della sorgente (ultimo passo)
     fallisce, lo spostamento delle transazioni e degli alias e il nuovo alias si annullano."""
@@ -629,6 +665,8 @@ def test_merge_with_missing_account_returns_404(env, missing):
         pytest.param("source-name-is-alias-of-another-account", id="nome-sorgente-gia-alias"),
         pytest.param("source-name-is-alias-of-the-source", id="nome-sorgente-alias-di-se-stessa"),
         pytest.param("source-alias-equals-target-name", id="alias-della-sorgente-uguale-al-nome-del-target"),
+        # R-19 (T4b): terza guardia, un alias della sorgente uguale al nome di un TERZO conto.
+        pytest.param("source-alias-equals-third-account-name", id="alias-della-sorgente-uguale-al-nome-di-un-terzo-conto"),
     ],
 )
 def test_merge_guard_409_when_an_alias_would_break_the_invariant(env, guard):
@@ -643,6 +681,8 @@ def test_merge_guard_409_when_an_alias_would_break_the_invariant(env, guard):
         seed_alias(env, "A", other_id)
     elif guard == "source-name-is-alias-of-the-source":
         seed_alias(env, "A", source_id)
+    elif guard == "source-alias-equals-third-account-name":
+        seed_alias(env, "C", source_id)  # "C" e' il nome del terzo conto
     else:
         seed_alias(env, "B", source_id)
     before = snapshot(env)

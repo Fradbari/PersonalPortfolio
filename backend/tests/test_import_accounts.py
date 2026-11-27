@@ -5,9 +5,8 @@ dello storico master sheet) e il twin check di `POST /transactions`.
 
 Infrastruttura (nessun test di router import esisteva prima): i parser sono sostituiti con
 `monkeypatch` (restituiscono le righe che il test imposta in `env.state.rows`), e
-`app.routers.imports.refresh_read_only_replica` e' neutralizzata qui: la fixture autouse di
-conftest patcha solo `app.db.refresh_read_only_replica`, ma `imports.py` importa la funzione per
-nome, quindi quel patch non la copre e un test potrebbe copiare un DB sulla replica reale.
+la replica non si tocca: `imports.py` passa da `maintenance.refresh_replica_best_effort` (R-23, T4b)
+e la fixture autouse di conftest neutralizza `app.db.refresh_read_only_replica`.
 
 Il merge dei conti e' quello vero (T4): l'helper `merge` chiama `POST /accounts/{id}/merge` sul
 router `accounts`, con backup preventivo finto (`fake_backup`, conftest) e replica neutralizzata
@@ -15,8 +14,10 @@ router `accounts`, con backup preventivo finto (`fake_backup`, conftest) e repli
 """
 from __future__ import annotations
 
+import importlib.util
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,12 +25,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import db as app_db
 from app.db import Base, get_session
-from app.ingestion.reconciliation import account_name_family, compute_hash_dedup, resolve_account_name
-from app.models import Account, AccountAlias, Category, Transaction
+from app.ingestion.reconciliation import (
+    ACCOUNT_ALIAS_CONFLICT_DETAIL,
+    account_name_family,
+    compute_hash_dedup,
+    resolve_account_name,
+)
+from app.models import Account, AccountAlias, Category, ImportBatch, Transaction
 from app.routers import accounts as accounts_router
 from app.routers import imports as imports_router
 from app.routers import transactions as transactions_router
@@ -94,8 +102,9 @@ def env(monkeypatch, fake_backup):
 
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", _fake_my_finance)
     monkeypatch.setattr(imports_router, "parse_master_sheet_xlsx", _fake_master_sheet)
-    # Per nome, non via `app.db`: vedi docstring del modulo.
-    monkeypatch.setattr(imports_router, "refresh_read_only_replica", lambda: None)
+    # Nessun patch per nome: dopo R-23 (T4b) `imports.py` rigenera la replica via
+    # `maintenance.refresh_replica_best_effort`, che chiama `app.db.refresh_read_only_replica` come
+    # attributo del modulo: lo copre la fixture autouse di conftest.
     # Il dry-run chiama `get_effective("import_min_year")` senza sessione: aprirebbe il DB reale.
     monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))
 
@@ -657,3 +666,151 @@ def test_historical_dry_run_stays_on_ephemeral_db_and_ignores_live_aliases(env):
     assert count(env, AccountAlias) == live_aliases
     assert count(env, Transaction) == 4
     assert account_names(env) == {"principale"}
+
+
+# --------------------------------------------------------------------------------------
+# T4b: trigger di esclusione nome/alias -> 409 fisso, mai il ramo "duplicato" (ADR-0039 p.2)
+# --------------------------------------------------------------------------------------
+
+
+def install_alias_triggers(env) -> None:
+    """Installa sull'engine in-memory (`create_all`, senza revision) i 4 trigger di `0008`, presi
+    dalla revision stessa: una sola fonte, nessuna copia del DDL nei test."""
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0008_account_aliases.py"
+    spec = importlib.util.spec_from_file_location("revision_0008_for_tests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with env.engine.begin() as conn:
+        for statement in module._CREATE_TRIGGERS:
+            conn.exec_driver_sql(statement)
+
+
+def stale_alias_setup(env, monkeypatch, *resolvers) -> None:
+    """Conto "principale" con alias "Vecchio" e trigger installati; i `resolvers` (funzioni di
+    risoluzione dei router) sono forzati all'identita': simulano la lettura che non ha visto
+    l'alias (merge concorrente fra lettura e scrittura), cioe' il caso che i trigger coprono."""
+    seed_accounts(env, "principale")
+    seed_alias(env, "Vecchio", "principale")
+    install_alias_triggers(env)
+    for router in resolvers:
+        monkeypatch.setattr(router, "resolve_account_name", lambda session, raw: raw)
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_importer_returns_fixed_409_when_the_alias_trigger_fires(env, monkeypatch, importer):
+    stale_alias_setup(env, monkeypatch, imports_router)
+    batches_before = count(env, ImportBatch)
+    env.state.rows = make_rows("Vecchio", 3)
+    url = "/import/my-finance" if importer == "my_finance" else "/import/historical/commit"
+
+    resp = env.client.post(url, files={"file": XLSX_UPLOAD})
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == ACCOUNT_ALIAS_CONFLICT_DETAIL
+    assert count(env, Transaction) == 0
+    assert count(env, ImportBatch) == batches_before
+    assert account_names(env) == {"principale"}
+
+
+def test_post_manual_returns_alias_conflict_409_not_duplicate_on_the_base_branch(env, monkeypatch):
+    stale_alias_setup(env, monkeypatch, transactions_router)
+
+    resp = post_manual(env, "Vecchio")
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == {
+        "message": ACCOUNT_ALIAS_CONFLICT_DETAIL,
+        "reason": "account_alias_conflict",
+        "transaction": None,
+    }
+    assert count(env, Transaction) == 0
+    assert account_names(env) == {"principale"}
+
+
+def test_post_manual_returns_alias_conflict_409_on_the_allow_duplicate_branch(env, monkeypatch):
+    stale_alias_setup(env, monkeypatch, transactions_router)
+    # Gemella gia' presente (hash base del nome "Vecchio"): con allow_duplicate si entra nel loop
+    # degli ordinali, e il trigger deve fermarlo al primo tentativo, senza `continue`.
+    twin = manual_equivalent_row("Vecchio")
+    with env.Session() as session:
+        session.add(
+            Transaction(
+                date=twin["date"], amount=twin["amount"], currency="EUR", type="expense",
+                category_id=env.category_id, category_raw="Alimentari", account="principale",
+                comment=None, tag=None, source="manual", import_batch_id=None,
+                hash_dedup=row_hash(twin, "Vecchio"),
+            )
+        )
+        session.commit()
+    inserts: list[str] = []
+
+    @event.listens_for(env.engine, "before_cursor_execute")
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("INSERT INTO TRANSACTIONS"):
+            inserts.append(statement)
+
+    resp = post_manual(env, "Vecchio", allow_duplicate=True)
+
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail["reason"] == "account_alias_conflict"
+    assert detail["message"] == ACCOUNT_ALIAS_CONFLICT_DETAIL
+    assert inserts == []  # il conto si crea (e il trigger scatta) prima dell'INSERT della riga
+    assert count(env, Transaction) == 1
+
+
+# --------------------------------------------------------------------------------------
+# T4b: R-15 (una risoluzione per nome raw), R-23 (replica best-effort anche su OperationalError)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_prepare_dedup_runs_two_alias_queries_per_distinct_raw_name(env, importer):
+    seed_accounts(env, "principale", "secondario")
+    rows = make_rows("principale", 5) + make_rows("secondario", 5, first_amount=100.0)  # 10 righe, 2 nomi
+    alias_statements: list[str] = []
+
+    @event.listens_for(env.engine, "before_cursor_execute")
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        if "account_aliases" in statement:
+            alias_statements.append(statement)
+
+    assert run_import(env, importer, rows)["imported"] == 10
+
+    # Per nome raw: 1 risoluzione al canonico + 1 lettura degli alias della famiglia (R-15).
+    assert len(alias_statements) == 2 * 2
+
+
+def test_account_name_family_with_known_canonical_does_not_resolve_again(env):
+    seed_accounts(env, "principale", "Principale")
+    merge(env, "Principale", "principale")
+    alias_statements: list[str] = []
+
+    @event.listens_for(env.engine, "before_cursor_execute")
+    def _record(conn, cursor, statement, parameters, context, executemany):
+        if "account_aliases" in statement:
+            alias_statements.append(statement)
+
+    with env.Session() as session:
+        assert account_name_family(session, "Principale", "principale") == ["Principale", "principale"]
+        assert len(alias_statements) == 1  # solo gli alias, niente risoluzione
+        alias_statements.clear()
+        assert account_name_family(session, "Principale") == ["Principale", "principale"]
+        assert len(alias_statements) == 2  # senza canonico: risoluzione + alias
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_replica_failure_with_operational_error_does_not_fail_the_import(env, monkeypatch, importer, caplog):
+    """R-23: la replica e' best-effort anche quando SQLAlchemy solleva `OperationalError`
+    (che non e' un `sqlite3.Error`): l'import e' gia' committato, la risposta e' 200."""
+
+    def _boom():
+        raise OperationalError("PRAGMA wal_checkpoint", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(app_db, "refresh_read_only_replica", _boom)
+
+    result = run_import(env, importer, make_rows("principale", 3))
+
+    assert result["imported"] == 3
+    assert count(env, Transaction) == 3
+    assert "Replica read-only non aggiornata" in caplog.text

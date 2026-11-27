@@ -7,6 +7,7 @@ import hashlib
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import Account, AccountAlias, CategoryMap, CategoryPending
@@ -46,6 +47,22 @@ def resolve_category(session: Session, source: str, source_name: str) -> int | N
     return None
 
 
+#: Testo contenuto nel messaggio dei 4 trigger di `0008` (ADR-0039 p.2): e' l'unico segno con cui
+#: si distingue un loro `IntegrityError` da quello della UNIQUE di `hash_dedup`.
+ACCOUNT_ALIAS_CONFLICT_MARKER = "ADR-0039 p.2"
+
+#: Messaggio fisso della risposta 409 quando un trigger scatta (nessun testo di eccezione).
+ACCOUNT_ALIAS_CONFLICT_DETAIL = (
+    "Un nome di conto coincide con un alias di un conto unito: operazione annullata, riprova."
+)
+
+
+def is_account_alias_conflict(exc: BaseException) -> bool:
+    """True se `exc` e' un `IntegrityError` di uno dei 4 trigger di esclusione reciproca
+    nome-conto / alias (ADR-0039 p.2); False per ogni altro vincolo (UNIQUE, FK, NOT NULL)."""
+    return isinstance(exc, IntegrityError) and ACCOUNT_ALIAS_CONFLICT_MARKER in str(exc.orig)
+
+
 def resolve_account_name(session: Session, raw: str) -> str:
     """Nome canonico del conto per il nome raw `raw` (ADR-0039 p.3).
 
@@ -63,14 +80,19 @@ def resolve_account_name(session: Session, raw: str) -> str:
     return canonical if canonical is not None else raw
 
 
-def account_name_family(session: Session, raw: str) -> list[str]:
+def account_name_family(session: Session, raw: str, canonical: str | None = None) -> list[str]:
     """Nomi con cui lo stesso conto puo' comparire nell'hash di dedup (ADR-0039 p.5).
 
     `[raw, canonico, *alias del canonico]`, senza doppioni (vale la prima occorrenza) e
     con gli alias in ordine di `AccountAlias.id`: l'ordine e' stabile, e `raw` resta in
     testa anche quando e' lui stesso un alias. Senza alias la famiglia e' `[raw]`.
+
+    `canonical` e' il risultato gia' noto di `resolve_account_name(session, raw)`: chi l'ha
+    appena risolto lo passa, cosi' la risoluzione gira una volta sola per nome (R-15).
+    Omesso, si risolve qui.
     """
-    canonical = resolve_account_name(session, raw)
+    if canonical is None:
+        canonical = resolve_account_name(session, raw)
     aliases = session.execute(
         select(AccountAlias.alias)
         .join(Account, Account.id == AccountAlias.account_id)

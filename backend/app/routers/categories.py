@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app import maintenance
 from app.db import get_session
 from app.models import Category, CategoryMap, CategoryPending, Transaction
 
@@ -38,44 +39,47 @@ def list_categories(session: Session = Depends(get_session)):
 
 @router.post("/categories/pending/{pending_id}/resolve")
 def resolve_pending(pending_id: int, body: ResolvePendingRequest, session: Session = Depends(get_session)):
-    pending = session.get(CategoryPending, pending_id)
-    if pending is None:
-        raise HTTPException(status_code=404, detail="Categoria pending non trovata.")
+    # Legge pending e mappa per decidere, poi scrive categoria, mappa e backfill: tutto sotto lo
+    # stesso lock (ADR-0038 p.6), cosi' un azzeramento o un import non si infila fra lettura e scrittura.
+    with maintenance.writer(session):
+        pending = session.get(CategoryPending, pending_id, populate_existing=True)
+        if pending is None:
+            raise HTTPException(status_code=404, detail="Categoria pending non trovata.")
 
-    category_name = body.category_name.strip()
-    if not category_name:
-        raise HTTPException(status_code=422, detail="category_name non può essere vuoto.")
+        category_name = body.category_name.strip()
+        if not category_name:
+            raise HTTPException(status_code=422, detail="category_name non può essere vuoto.")
 
-    category = session.execute(select(Category).where(Category.name == category_name)).scalar_one_or_none()
-    if category is None:
-        category = Category(name=category_name)
-        session.add(category)
-        session.flush()  # assegna category.id
+        category = session.execute(select(Category).where(Category.name == category_name)).scalar_one_or_none()
+        if category is None:
+            category = Category(name=category_name)
+            session.add(category)
+            session.flush()  # assegna category.id
 
-    mapping = session.execute(
-        select(CategoryMap).where(
-            CategoryMap.source == pending.source, CategoryMap.source_name == pending.source_name
+        mapping = session.execute(
+            select(CategoryMap).where(
+                CategoryMap.source == pending.source, CategoryMap.source_name == pending.source_name
+            )
+        ).scalar_one_or_none()
+        if mapping is None:
+            session.add(CategoryMap(source=pending.source, source_name=pending.source_name, category_id=category.id))
+        else:
+            # Difensivo: non dovrebbe accadere (pending esiste solo finché non mappata),
+            # ma se una mappa esiste già onoriamo quella invece di duplicare la unique constraint.
+            category = session.get(Category, mapping.category_id)
+
+        result = session.execute(
+            update(Transaction)
+            .where(
+                Transaction.category_raw == pending.source_name,
+                Transaction.source == pending.source,
+                Transaction.category_id.is_(None),
+            )
+            .values(category_id=category.id)
         )
-    ).scalar_one_or_none()
-    if mapping is None:
-        session.add(CategoryMap(source=pending.source, source_name=pending.source_name, category_id=category.id))
-    else:
-        # Difensivo: non dovrebbe accadere (pending esiste solo finché non mappata),
-        # ma se una mappa esiste già onoriamo quella invece di duplicare la unique constraint.
-        category = session.get(Category, mapping.category_id)
+        backfilled_count = result.rowcount
 
-    result = session.execute(
-        update(Transaction)
-        .where(
-            Transaction.category_raw == pending.source_name,
-            Transaction.source == pending.source,
-            Transaction.category_id.is_(None),
-        )
-        .values(category_id=category.id)
-    )
-    backfilled_count = result.rowcount
+        session.delete(pending)
+        session.commit()
 
-    session.delete(pending)
-    session.commit()
-
-    return {"category_id": category.id, "backfilled_count": backfilled_count}
+        return {"category_id": category.id, "backfilled_count": backfilled_count}

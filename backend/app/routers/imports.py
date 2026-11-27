@@ -15,19 +15,22 @@ from __future__ import annotations
 
 import io
 import logging
-import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db import Base, get_session, refresh_read_only_replica
+from app import maintenance
+from app.db import Base, get_session
 from app.ingestion.master_sheet_parser import parse_master_sheet_xlsx
 from app.ingestion.my_finance_parser import parse_my_finance_xlsx
 from app.ingestion.reconciliation import (
+    ACCOUNT_ALIAS_CONFLICT_DETAIL,
     account_name_family,
     compute_hash_dedup,
     get_or_create_account,
+    is_account_alias_conflict,
     resolve_account_name,
     resolve_category,
 )
@@ -61,6 +64,20 @@ def _find_existing_hashes(session: Session, hashes) -> set[str]:
     return found
 
 
+def _raw_row_hash(row: dict) -> str:
+    """Hash che si salva per la riga: calcolato sul nome RAW del file, mai sul canonico
+    (ADR-0039 p.3-4). Esplicito, non `family_hashes[0]` (R-16): non dipende dall'ordine della famiglia."""
+    return compute_hash_dedup(row["date"], row["amount"], row["category_raw"], row["account_raw"], row["type"])
+
+
+def _account_conflict_409(exc: IntegrityError) -> HTTPException | None:
+    """409 a messaggio fisso se `exc` e' un trigger di esclusione nome-conto / alias (ADR-0039 p.2),
+    `None` per ogni altro `IntegrityError`. Il detail e' una stringa semplice (l'UI la mostra)."""
+    if is_account_alias_conflict(exc):
+        return HTTPException(status_code=409, detail=ACCOUNT_ALIAS_CONFLICT_DETAIL)
+    return None
+
+
 def _prepare_dedup(
     session: Session, rows: list[dict]
 ) -> tuple[dict[str, str], list[list[str]], set[str]]:
@@ -81,8 +98,9 @@ def _prepare_dedup(
     for row in rows:
         raw = row["account_raw"]
         if raw not in family_by_raw:
-            canonical_by_raw[raw] = resolve_account_name(session, raw)
-            family_by_raw[raw] = account_name_family(session, raw)  # [raw, canonico, *alias]
+            canonical = resolve_account_name(session, raw)  # una sola risoluzione per nome raw (R-15)
+            canonical_by_raw[raw] = canonical
+            family_by_raw[raw] = account_name_family(session, raw, canonical)  # [raw, canonico, *alias]
 
     family_hashes = [
         [
@@ -106,6 +124,25 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     except Exception as exc:  # file non è un export My Finance valido (sheet/colonne mancanti, ecc.)
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
+    # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e
+    # scritture stanno sotto lo stesso lock (ADR-0038 p.6): un merge non puo' infilarsi in mezzo.
+    with maintenance.writer(session):
+        try:
+            result = _import_my_finance_rows(session, rows, file.filename)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            conflict = _account_conflict_409(exc)
+            if conflict is not None:
+                raise conflict from exc
+            raise
+        maintenance.refresh_replica_best_effort()
+
+    return {**result, "skipped_invalid_rows": skipped_invalid_rows}
+
+
+def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -> dict:
+    """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa."""
     # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
     canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
 
@@ -115,7 +152,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
         session.execute(select(CategoryPending.source_name).where(CategoryPending.source == SOURCE)).scalars()
     )
 
-    batch = ImportBatch(source=SOURCE, filename=file.filename, row_count=0)
+    batch = ImportBatch(source=SOURCE, filename=filename, row_count=0)
     session.add(batch)
     session.flush()  # assegna batch.id
 
@@ -148,7 +185,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
             get_or_create_account(session, account)
             known_accounts.add(account)
 
-        row_hash = row_family_hashes[0]  # famiglia = [raw, canonico, *alias]: il primo e' il raw
+        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -173,18 +210,10 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
         imported += 1
 
     batch.row_count = imported
-    session.commit()
-
-    try:
-        refresh_read_only_replica()
-    except (OSError, sqlite3.Error) as exc:
-        logger.warning("Replica read-only non aggiornata (ADR-0004, non bloccante): %s", exc)
-
     return {
         "import_batch_id": batch.id,
         "imported": imported,
         "skipped_duplicates": skipped_duplicates,
-        "skipped_invalid_rows": skipped_invalid_rows,
         "pending_categories": pending_categories,
     }
 
@@ -236,7 +265,7 @@ def _ingest_master_sheet_rows(session: Session, rows: list[dict], batch: ImportB
             get_or_create_account(session, account)
             known_accounts.add(account)
 
-        row_hash = row_family_hashes[0]  # famiglia = [raw, canonico, *alias]: il primo e' il raw
+        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -348,17 +377,22 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
-    batch = ImportBatch(source=HISTORICAL_SOURCE, filename=file.filename, row_count=0)
-    session.add(batch)
-    session.flush()  # assegna batch.id
+    # Parsing fuori dalla sezione; letture decisionali e scritture sotto lo stesso lock (ADR-0038 p.6).
+    with maintenance.writer(session):
+        try:
+            batch = ImportBatch(source=HISTORICAL_SOURCE, filename=file.filename, row_count=0)
+            session.add(batch)
+            session.flush()  # assegna batch.id
 
-    stats = _ingest_master_sheet_rows(session, parsed["rows"], batch=batch)
-    session.commit()
-
-    try:
-        refresh_read_only_replica()
-    except (OSError, sqlite3.Error) as exc:
-        logger.warning("Replica read-only non aggiornata (ADR-0004, non bloccante): %s", exc)
+            stats = _ingest_master_sheet_rows(session, parsed["rows"], batch=batch)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            conflict = _account_conflict_409(exc)
+            if conflict is not None:
+                raise conflict from exc
+            raise
+        maintenance.refresh_replica_best_effort()
 
     return {
         "import_batch_id": batch.id,

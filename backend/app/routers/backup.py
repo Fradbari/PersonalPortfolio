@@ -237,8 +237,10 @@ def restore(payload: RestoreRequest):
     # messaggio a guasti con rimedio diverso. Tutti dentro il lock di manutenzione (ADR-0034
     # p.6, spostato in `app.maintenance` da ADR-0038 p.6): due restore paralleli sono gia'
     # distruttivi (`engine.dispose()` + `shutil.copy2`), e il lock avvolge i quattro blocchi
-    # nella loro interezza, non i singoli step. Attributo del modulo: un test lo sostituisce.
-    with maintenance.lock:
+    # nella loro interezza, non i singoli step. `exclusive()`: stesso lock e stesso 503 della
+    # sezione di scrittura, ma SENZA transazione sul DB (ADR-0038 p.6): il restore sostituisce il
+    # file, una transazione aperta sul DB da sostituire non ha senso.
+    with maintenance.exclusive():
         try:
             restore_from_backup(engine, backup_db_path, settings.db_path)
         except FileNotFoundError as exc:

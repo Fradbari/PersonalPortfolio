@@ -1,16 +1,31 @@
-"""Infrastruttura comune delle operazioni di manutenzione sui dati (ADR-0038 p.5-8).
+"""Infrastruttura comune delle operazioni di scrittura e manutenzione sui dati (ADR-0038 p.5-8).
 
-Tre pezzi, condivisi da restore, azzeramento, cancellazione di un mese, merge ed eliminazione
-conti (ADR-0038, ADR-0039):
+Pezzi, condivisi da import, `POST /transactions`, risoluzione delle categorie pending, turni di
+chat AI, restore, azzeramento, cancellazione di un mese, merge ed eliminazione conti
+(ADR-0038 p.6, ADR-0039):
 
-- `lock`: l'unico lock di manutenzione (ADR-0038 p.6, specializza ADR-0034 p.6);
+- `writer(session)`: la SEZIONE DI SCRITTURA serializzata. Lock di processo con timeout, poi
+  `BEGIN IMMEDIATE`, quindi letture decisionali e scritture sotto lo stesso lock, commit,
+  replica, rilascio. E' l'unico modo di scrivere sul DB per gli endpoint non-GET che leggono
+  per decidere (ADR-0038 p.6: tabella di tutti gli endpoint dentro/fuori);
+- `exclusive()`: lo stesso lock e lo stesso 503, SENZA transazione sul DB. Per il restore, che
+  sostituisce il file: una transazione aperta sul DB da sostituire non ha senso;
+- `begin_write(session)`: riarma la serializzazione dopo un `rollback()` dentro la sezione;
 - `pre_operation_backup`: backup locale preventivo, senza Drive ne' retention (p.5);
 - `refresh_replica_best_effort`: rigenerazione della replica dopo il commit (p.7, ADR-0004).
 
-I chiamanti accedono al lock come attributo del modulo (`maintenance.lock`), mai con
-`from app.maintenance import lock`: cosi' un test puo' sostituirlo con uno spy.
-`create_backup` e' importata per nome in questo modulo (e `db.refresh_read_only_replica`
-e' letta come attributo di `app.db`) per lo stesso motivo: i test sostituiscono il simbolo
+Il lock e' tenuto SOLO da questo modulo: nessun altro modulo lo prende ne' lo importa (c'e' un
+test che lo vieta). Ordine d'acquisizione fisso: prima il lock di processo, poi il lock di
+scrittura di SQLite; nessun helper prende il lock; il parsing dei file e la chiamata al provider
+AI stanno FUORI dalla sezione. Il processo e' uno solo (il `Dockerfile` non ha `--workers`).
+
+`BEGIN IMMEDIATE` e' emesso solo qui, solo sulla sessione della sezione, con SQL esplicito. Nessun
+evento di engine e nessun cambio di `isolation_level`: `alembic/env.py` dipende dal modo legacy di
+pysqlite (nessun BEGIN prima di PRAGMA e SELECT), e `refresh_read_only_replica` fa il
+`wal_checkpoint` fuori da una transazione.
+
+Il lock si legge come attributo del modulo, `create_backup` e' importata per nome e
+`db.refresh_read_only_replica` e' letta come attributo di `app.db`: i test sostituiscono il simbolo
 qui, non nel modulo d'origine.
 """
 from __future__ import annotations
@@ -18,9 +33,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from contextlib import contextmanager
+from typing import Iterator
 
 from fastapi import HTTPException
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import db
@@ -29,13 +46,101 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Serializza restore e operazioni distruttive sui dati (ADR-0038 p.6). Bloccante, come il lock
-# del restore prima di questo modulo. Va tenuto per tutta l'operazione, backup preventivo
-# compreso. Import e `POST /transactions` restano fuori (single-user, ADR-0038 p.6).
+# Serializza restore, scritture che leggono per decidere e operazioni distruttive (ADR-0038 p.6).
+# Non rientrante: il corpo di una sezione non puo' aprirne un'altra.
 lock = threading.Lock()
+
+# Attesa massima del lock di processo. Una scrittura normale dura decine di millisecondi, un merge o
+# un reset con backup preventivo qualche secondo: 30 s copre la coda di un'operazione lunga senza
+# lasciare una richiesta appesa a tempo indeterminato. Oltre, 503 con messaggio fisso (il client
+# riprova). Letta a chiamata, cosi' un test la accorcia senza `sleep`.
+WRITER_LOCK_TIMEOUT_S = 30
+
+# Attesa massima del lock di scrittura di SQLite (`PRAGMA busy_timeout`). Col lock di processo preso
+# l'unico altro scrittore e' un processo esterno (il restore di un altro utente, uno script): 5 s
+# sono il default di pysqlite, qui esplicitati per non dipendere dal default del driver. Oltre,
+# 503 con lo stesso messaggio. Letta a chiamata.
+WRITER_BUSY_TIMEOUT_MS = 5000
+
+# Messaggio fisso del 503 (ADR-0038 p.6): niente testo di eccezione ne' path nella risposta.
+_BUSY_DETAIL = "Operazione in corso: riprova fra qualche istante."
 
 # Messaggio fisso (ADR-0038 p.5 e p.8): niente path ne' testo di eccezione nella risposta.
 _PRE_BACKUP_FAILURE_DETAIL = "Backup preventivo non riuscito: operazione annullata."
+
+
+def _busy() -> HTTPException:
+    return HTTPException(status_code=503, detail=_BUSY_DETAIL)
+
+
+def _acquire():
+    """Prende il lock di processo con timeout; ritorna l'oggetto lock preso (da rilasciare)."""
+    held = lock
+    if not held.acquire(timeout=WRITER_LOCK_TIMEOUT_S):
+        raise _busy()
+    return held
+
+
+def begin_write(session: Session) -> None:
+    """Apre la transazione di scrittura (`BEGIN IMMEDIATE`) sulla connessione della sessione.
+
+    Da chiamare di nuovo dopo ogni `session.rollback()` dentro la sezione: il rollback chiude la
+    transazione e con lei il lock di scrittura. Non fa nulla se la connessione ha gia' una
+    transazione aperta (un engine di test con `StaticPool` condivide una sola connessione, che puo'
+    essere gia' in transazione: un secondo BEGIN darebbe "cannot start a transaction within a
+    transaction"). Lock di SQLite occupato oltre `WRITER_BUSY_TIMEOUT_MS` -> 503."""
+    conn = session.connection()
+    if conn.connection.driver_connection.in_transaction:
+        return
+    conn.exec_driver_sql(f"PRAGMA busy_timeout = {int(WRITER_BUSY_TIMEOUT_MS)}")
+    try:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+    except OperationalError as exc:
+        if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            logger.warning("BEGIN IMMEDIATE: lock di scrittura di SQLite occupato: %s", exc)
+            raise _busy() from exc
+        raise
+
+
+def _close_transaction(session: Session) -> None:
+    """Annulla una transazione rimasta aperta: la sezione non lascia mai un lock di SQLite."""
+    try:
+        if session.in_transaction():
+            session.rollback()
+    except Exception:  # noqa: BLE001 — non deve mascherare l'eccezione del corpo ne' trattenere il lock
+        logger.exception("Rollback di chiusura della sezione di scrittura non riuscito")
+
+
+@contextmanager
+def writer(session: Session) -> Iterator[None]:
+    """Sezione di scrittura serializzata (ADR-0038 p.6).
+
+    Ordine: (1) lock di processo con timeout, altrimenti 503; (2) `BEGIN IMMEDIATE` sulla
+    sessione, altrimenti 503; (3) il corpo: letture decisionali, scrittura, commit; la replica si
+    rigenera dal chiamante, dentro il `with`; (4) in uscita, anche per eccezione, una transazione
+    ancora aperta si annulla e il lock di processo si rilascia."""
+    held = _acquire()
+    try:
+        try:
+            begin_write(session)
+            yield
+        finally:
+            _close_transaction(session)
+    finally:
+        held.release()
+
+
+@contextmanager
+def exclusive() -> Iterator[None]:
+    """Stesso lock e stesso 503 di `writer`, SENZA transazione sul DB (ADR-0038 p.6).
+
+    Per il restore: sostituisce il file del DB, quindi non deve avere una transazione aperta su
+    quello che sta per essere sostituito."""
+    held = _acquire()
+    try:
+        yield
+    finally:
+        held.release()
 
 
 def pre_operation_backup(session: Session) -> str:
@@ -45,6 +150,10 @@ def pre_operation_backup(session: Session) -> str:
     retention, NON aggiorna `GET /backup/last`: quelle cose sono del backup manuale
     (`routers/backup.py:run_backup`). Ritorna il `timestamp` della coppia, lo stesso
     identificativo che restituisce `GET /backup`.
+
+    Dentro la sezione di scrittura il backup legge lo stato PRECEDENTE alla transazione in corso:
+    il dump e' una lettura su un'altra connessione, il lock di scrittura di SQLite in WAL non
+    blocca i lettori.
 
     Qualunque eccezione -> `HTTPException(500)` con messaggio fisso: l'operazione non deve
     partire senza rete di sicurezza. Il dettaglio (path compresi) resta nel log (ADR-0036)."""
