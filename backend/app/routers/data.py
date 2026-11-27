@@ -1,4 +1,4 @@
-"""`/data` — operazioni distruttive sui dati: cancellazione di un mese (R2, ADR-0038).
+"""`/data` — operazioni distruttive sui dati: cancellazione di un mese (R2) e azzeramento (R1), ADR-0038.
 
 Prefisso inglese, nessuna route SPA lo condivide (ADR-0033). `POST /data/reset` (R1) vive in questo
 stesso file e riusa gli helper comuni qui sotto (conferma, messaggi fissi).
@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app import maintenance
 from app.db import get_session
-from app.models import Transaction
+from app.models import Category, CategoryMap, CategoryPending, ImportBatch, Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +33,29 @@ YEAR_MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 
 # Messaggi fissi (ADR-0038 p.8): niente testo di eccezione ne' path nella risposta.
 _MONTH_DELETE_FAILURE_DETAIL = "Cancellazione del mese non riuscita: nessuna modifica applicata."
+_RESET_FAILURE_DETAIL = "Azzeramento non riuscito: nessuna modifica applicata."
+
+# Testo da digitare per confermare l'azzeramento (ADR-0038 p.4). Confronto esatto: ne' maiuscole
+# diverse ne' spazi attorno.
+RESET_CONFIRM_TEXT = "AZZERA"
+
+# Tabelle dell'azzeramento, FIGLI PRIMA DEI PADRI (ADR-0038 p.2): `transactions` punta a
+# `import_batches` e a `categories`, `category_map` punta a `categories`. `accounts`,
+# `account_aliases`, `settings`, `chat_sessions` e `chat_messages` NON ci sono: restano. Nessun DDL,
+# nessuna scrittura su `sqlite_sequence` ne' su `alembic_version`: solo `DELETE` sulle righe.
+RESET_TABLES = (
+    ("transactions", Transaction),
+    ("import_batches", ImportBatch),
+    ("category_map", CategoryMap),
+    ("category_pending", CategoryPending),
+    ("categories", Category),
+)
 
 
 def _require_confirmation(confirmed: bool | None, what: str) -> None:
-    """400 senza `confirm: true` (ADR-0038 p.4). Stesso criterio di `DELETE /accounts/{id}`:
-    solo il booleano vero e proprio conta, mai un valore 'truthy'."""
+    """400 senza `confirm: true` (ADR-0038 p.4). Stesso criterio di `DELETE /accounts/{id}`.
+    Il campo e' un `bool` pydantic in modalita' lax: `1` o `"true"` arrivano qui come `True`. Per
+    l'azzeramento la protezione forte e' `confirm_text == "AZZERA"`, che e' un confronto esatto."""
     if confirmed is not True:
         raise HTTPException(
             status_code=400,
@@ -101,8 +119,11 @@ def delete_month(
     cambiato (un import, un inserimento) si risponde 409 con l'anteprima aggiornata e nessuna riga
     si cancella. `import_batches`, categorie e conti non si toccano; `hash_dedup` nemmeno, quindi
     un re-import delle stesse righe le reinserisce."""
-    # Controlli sulla richiesta PRIMA del lock: non toccano il DB.
-    _require_confirmation(body.confirm if body is not None else None, "Cancellazione del mese")
+    # Controlli sulla richiesta PRIMA del lock: non toccano il DB. Senza body valgono i default del
+    # modello (`confirm=False`, nessun `expected_count`): stessi 400 di un body incompleto.
+    if body is None:
+        body = DeleteMonthRequest()
+    _require_confirmation(body.confirm, "Cancellazione del mese")
     if body.expected_count is None:
         raise HTTPException(
             status_code=400,
@@ -139,6 +160,52 @@ def delete_month(
             session.rollback()
             logger.exception("Cancellazione del mese %s fallita: nessuna modifica applicata", ym)
             raise HTTPException(status_code=500, detail=_MONTH_DELETE_FAILURE_DETAIL) from exc
+
+        maintenance.refresh_replica_best_effort()
+
+    return {"deleted": deleted, "backup_timestamp": backup_timestamp}
+
+
+class ResetRequest(BaseModel):
+    confirm: bool = False
+    confirm_text: str | None = None
+
+
+@router.post("/reset")
+def reset_data(
+    body: ResetRequest | None = Body(default=None),
+    session: Session = Depends(get_session),
+):
+    """Azzera i dati di movimento (ADR-0038 p.2): transazioni, batch di import, mappa categorie,
+    categorie pending e categorie. Si conservano conti, alias, impostazioni e chat.
+
+    Doppia conferma: `confirm: true` e `confirm_text` esattamente `AZZERA` (400 altrimenti, prima di
+    ogni lock). Backup preventivo PRIMA di ogni scrittura (fallito -> 500, nulla cancellato), poi
+    cinque `DELETE` in una sola transazione. Le sequenze di `sqlite_sequence` non si toccano: gli id
+    non si riassegnano (ADR-0037)."""
+    if body is None:
+        body = ResetRequest()
+    _require_confirmation(body.confirm, "Azzeramento dei dati")
+    if body.confirm_text != RESET_CONFIRM_TEXT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Azzeramento dei dati richiede 'confirm_text' uguale a '{RESET_CONFIRM_TEXT}'.",
+        )
+
+    with maintenance.writer(session):
+        backup_timestamp = maintenance.pre_operation_backup(session)
+
+        try:
+            deleted: dict[str, int] = {}
+            for table_name, model in RESET_TABLES:
+                deleted[table_name] = session.execute(
+                    delete(model).execution_options(synchronize_session=False)
+                ).rowcount
+            session.commit()
+        except SQLAlchemyError as exc:
+            session.rollback()
+            logger.exception("Azzeramento dei dati fallito: nessuna modifica applicata")
+            raise HTTPException(status_code=500, detail=_RESET_FAILURE_DETAIL) from exc
 
         maintenance.refresh_replica_best_effort()
 

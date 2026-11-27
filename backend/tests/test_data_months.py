@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -384,10 +384,19 @@ def test_delete_leaves_batches_categories_and_accounts_alone(env):
 
 
 def test_delete_takes_the_backup_of_the_state_before_the_deletion(fts_env, monkeypatch):
+    """Il backup parte PRIMA dello statement DELETE (non solo prima del commit): lo si prova con una
+    lista d'ordine condivisa fra il backup finto e un listener sugli statement dell'engine."""
     seed_standard(fts_env)
     seen: list[int] = []
+    order: list[str] = []
+
+    @event.listens_for(fts_env.engine, "before_cursor_execute")
+    def _record_delete(_conn, _cursor, statement, _params, _context, _executemany):
+        if statement.lstrip().upper().startswith("DELETE FROM TRANSACTIONS"):
+            order.append("delete")
 
     def _create_backup(engine, source_db_path, dest_dir):
+        order.append("backup")
         with engine.connect() as conn:
             seen.append(conn.execute(text("SELECT COUNT(*) FROM transactions")).scalar_one())
         return SimpleNamespace(timestamp=FAKE_BACKUP_TIMESTAMP)
@@ -396,7 +405,8 @@ def test_delete_takes_the_backup_of_the_state_before_the_deletion(fts_env, monke
 
     assert confirmed_delete(fts_env, MARCH, 7).status_code == 200
 
-    assert seen == [11]  # tutte le righe, quelle di marzo comprese: il backup precede la scrittura
+    assert order == ["backup", "delete"]  # il backup precede lo statement di cancellazione
+    assert seen == [11]  # tutte le righe, quelle di marzo comprese
 
 
 def test_delete_refreshes_replica_only_after_the_commit(fts_env, monkeypatch):
@@ -551,9 +561,11 @@ def test_month_delete_cannot_slip_between_the_import_reads_and_its_writes(wal, f
     """L'import legge gli hash gia' presenti, la cancellazione del mese (con `expected_count` = 2, il
     conteggio dell'anteprima) parte nel frattempo, l'import scrive 3 righe nuove di marzo.
 
-    Senza sezione la cancellazione passa subito (conta 2, cancella 2) e l'import ne aggiunge 3: marzo
-    finisce con 3 righe e il DELETE risponde 200 su un conteggio che non era piu' vero. Con la
-    sezione la cancellazione aspetta l'import, trova 5 righe e risponde 409 senza toccare nulla.
+    Con la sezione la cancellazione aspetta l'import, trova 5 righe e risponde 409 senza toccare
+    nulla. Senza sezione (rosso) la cancellazione non aspetta il lock di processo: l'import tiene gia'
+    il lock di scrittura di SQLite (`BEGIN IMMEDIATE`) ed e' in pausa, quindi il DELETE vi sbatte e,
+    dopo il timeout di SQLite (~5 s), risponde 500: il test fissa l'esclusione (la cancellazione non
+    ha risposta finche' l'import non e' finito), non lo scenario di lettura stantia.
     Deterministico, senza `sleep`."""
     with wal.Session() as session:
         session.add_all([Category(name="Alimentari"), Account(name="principale")])
