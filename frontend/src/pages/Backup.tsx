@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,10 +34,11 @@ interface ProbeResult {
   elapsed_ms: number
 }
 
-// Contratto backend/app/routers/backup.py::_drive_and_retention. Il payload contiene anche
-// db_path/xlsx_path (interni al container): volutamente non tipizzati ne' mostrati.
+// Contratto backend/app/routers/backup.py (POST /backup). Dopo ADR-0038 p.9 il payload non contiene
+// piu' percorsi interni, ma il `timestamp` che identifica la coppia .db/.xlsx (come in `GET /backup`).
 // `local_deleted`/`drive_deleted` sono liste di nomi file: la UI ne mostra solo il numero.
 interface BackupNowResponse {
+  timestamp: string
   row_count: number
   drive_uploaded: boolean
   drive_error: string | null
@@ -55,6 +57,47 @@ interface LastBackup {
 
 interface LastBackupResponse {
   last: LastBackup | null
+}
+
+// Contratto backend/app/routers/data.py (ADR-0038).
+interface MonthPreview {
+  year_month: string
+  total: number
+  by_type: Record<string, number>
+  by_source: Record<string, number>
+}
+
+interface MonthDeleteResult {
+  deleted: number
+  backup_timestamp: string
+}
+
+interface ResetResult {
+  deleted: Record<string, number>
+  backup_timestamp: string
+}
+
+const RESET_PHRASE = 'AZZERA'
+const DATA_KEYS = ['accounts', 'transactions', 'insights', 'categories', 'categories-pending']
+
+function CountList({ title, counts }: { title: string; counts: Record<string, number> }) {
+  const entries = Object.entries(counts)
+  return (
+    <div>
+      <p className="font-medium">{title}</p>
+      {entries.length === 0 ? (
+        <p className="text-muted-foreground">—</p>
+      ) : (
+        <ul className="list-disc pl-5">
+          {entries.map(([k, n]) => (
+            <li key={k} className="break-words">
+              {k}: {n}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
 }
 
 export function Backup() {
@@ -98,6 +141,93 @@ export function Backup() {
   const restoreMutation = useMutation({
     mutationFn: (filename: string) => api.post('/backup/restore', { filename, confirm: true }),
   })
+
+  // --- Zona pericolosa (ADR-0038) ---
+  const [month, setMonth] = useState('')
+  const [preview, setPreview] = useState<MonthPreview | null>(null)
+  const [monthDialogOpen, setMonthDialogOpen] = useState(false)
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+  const [resetText, setResetText] = useState('')
+  const [dangerSuccess, setDangerSuccess] = useState<string | null>(null)
+  const monthAlertRef = useRef<HTMLDivElement>(null)
+  const resetAlertRef = useRef<HTMLDivElement>(null)
+
+  const refreshAfterDanger = () => {
+    for (const key of DATA_KEYS) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
+    refreshAfterBackup()
+  }
+
+  const previewMutation = useMutation<MonthPreview, Error, string>({
+    mutationFn: (ym) => api.get<MonthPreview>(`/data/months/${ym}`),
+    onSuccess: (res) => setPreview(res),
+  })
+
+  const deleteMonthMutation = useMutation<MonthDeleteResult, Error, { ym: string; expected: number }>({
+    mutationFn: (vars) =>
+      api.delete<MonthDeleteResult>(`/data/months/${vars.ym}`, { confirm: true, expected_count: vars.expected }),
+    onSuccess: (res) => {
+      setDangerSuccess(`Backup preventivo disponibile nella lista restore: ${res.backup_timestamp}`)
+      setMonthDialogOpen(false)
+      setPreview(null)
+      refreshAfterDanger()
+    },
+    onError: (err) => {
+      // 409: anteprima aggiornata in err.body; il dialog resta aperto con i nuovi conteggi
+      // e la conferma richiede un nuovo click esplicito (expected_count = nuovo totale).
+      if (err instanceof ApiError && err.status === 409 && typeof err.body === 'object' && err.body !== null) {
+        const b = err.body as Partial<MonthPreview>
+        if (typeof b.total === 'number' && b.year_month) {
+          setPreview({
+            year_month: b.year_month,
+            total: b.total,
+            by_type: b.by_type ?? {},
+            by_source: b.by_source ?? {},
+          })
+        }
+      }
+    },
+  })
+
+  const resetMutation = useMutation<ResetResult, Error>({
+    mutationFn: () => api.post<ResetResult>('/data/reset', { confirm: true, confirm_text: RESET_PHRASE }),
+    onSuccess: (res) => {
+      setDangerSuccess(`Backup preventivo disponibile nella lista restore: ${res.backup_timestamp}`)
+      setResetDialogOpen(false)
+      setResetText('')
+      setPreview(null)
+      refreshAfterDanger()
+    },
+  })
+
+  const monthBusy = deleteMonthMutation.isPending
+  const resetBusy = resetMutation.isPending
+  const monthError = deleteMonthMutation.error
+  const resetError = resetMutation.error
+
+  useEffect(() => {
+    if (monthError) monthAlertRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [monthError])
+  useEffect(() => {
+    if (resetError) resetAlertRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [resetError])
+
+  const closeMonthDialog = () => {
+    setMonthDialogOpen(false)
+    deleteMonthMutation.reset()
+  }
+  const closeResetDialog = () => {
+    setResetDialogOpen(false)
+    setResetText('')
+    resetMutation.reset()
+  }
+  const onMonthChange = (value: string) => {
+    setMonth(value)
+    setPreview(null)
+    previewMutation.reset()
+    deleteMonthMutation.reset()
+  }
 
   return (
     <div>
@@ -239,6 +369,209 @@ export function Backup() {
       {restoreMutation.error ? (
         <p className="mt-3 break-words text-destructive">{(restoreMutation.error as Error).message}</p>
       ) : null}
+
+      <section aria-labelledby="danger-zone-title" className="mt-10 rounded border border-destructive p-4">
+        <h3 id="danger-zone-title" className="mb-1 font-semibold text-destructive">
+          Zona pericolosa
+        </h3>
+        <p className="mb-3 text-sm text-muted-foreground">
+          Operazioni distruttive. Prima di ognuna viene fatto un backup locale, ripristinabile dalla lista sopra.
+        </p>
+
+        {dangerSuccess ? (
+          <p role="status" className="mb-3 break-words rounded border bg-muted p-2 text-sm text-foreground">
+            {dangerSuccess}
+          </p>
+        ) : null}
+
+        <div className="space-y-2">
+          <p className="font-medium">Elimina un mese</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="danger-month" className="text-sm">
+                Mese
+              </label>
+              <input
+                id="danger-month"
+                type="month"
+                value={month}
+                onChange={(e) => onMonthChange(e.target.value)}
+                className="rounded border px-2 py-1 text-sm"
+              />
+            </div>
+            <Button
+              variant="outline"
+              disabled={!month || previewMutation.isPending}
+              onClick={() => {
+                setDangerSuccess(null)
+                deleteMonthMutation.reset()
+                previewMutation.mutate(month)
+              }}
+            >
+              {previewMutation.isPending ? 'Caricamento…' : 'Anteprima'}
+            </Button>
+          </div>
+          {previewMutation.error ? (
+            <p role="alert" className="break-words rounded border border-destructive bg-destructive/15 p-2 text-sm text-foreground">
+              {previewMutation.error.message}
+            </p>
+          ) : null}
+          {preview ? (
+            <div className="space-y-2 rounded border p-3 text-sm">
+              <p>
+                Transazioni di {preview.year_month}: <span className="font-medium">{preview.total}</span>
+              </p>
+              {preview.total > 0 ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <CountList title="Per tipo" counts={preview.by_type} />
+                  <CountList title="Per origine" counts={preview.by_source} />
+                </div>
+              ) : (
+                <p className="text-muted-foreground">Nessuna transazione in questo mese.</p>
+              )}
+              <Button
+                variant="destructive"
+                disabled={preview.total === 0}
+                onClick={() => {
+                  setDangerSuccess(null)
+                  deleteMonthMutation.reset()
+                  setMonthDialogOpen(true)
+                }}
+              >
+                Elimina {preview.total} transazioni di {preview.year_month}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-5 space-y-2 border-t border-destructive/40 pt-4">
+          <p className="font-medium">Azzera tutti i dati</p>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              setDangerSuccess(null)
+              resetMutation.reset()
+              setResetText('')
+              setResetDialogOpen(true)
+            }}
+          >
+            Azzera i dati…
+          </Button>
+        </div>
+      </section>
+
+      <AlertDialog open={monthDialogOpen} onOpenChange={(o) => (!o && !monthBusy ? closeMonthDialog() : undefined)}>
+        {monthDialogOpen && preview ? (
+          <AlertDialogContent>
+            <AlertDialogTitle>
+              Eliminare {preview.total} transazioni di {preview.year_month}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Operazione distruttiva. Viene fatto un backup locale prima; per annullare si usa il restore.
+            </AlertDialogDescription>
+            <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+              <CountList title="Per tipo" counts={preview.by_type} />
+              <CountList title="Per origine" counts={preview.by_source} />
+            </div>
+            {monthError ? (
+              <div
+                ref={monthAlertRef}
+                role="alert"
+                className="mt-3 break-words rounded border border-destructive bg-destructive/15 p-2 text-sm text-foreground"
+              >
+                <p>{monthError.message}</p>
+                {monthError instanceof ApiError && monthError.status === 409 ? (
+                  <p className="mt-1">
+                    I conteggi sopra sono stati aggiornati: conferma di nuovo per eliminare {preview.total} transazioni.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <AlertDialogCancel disabled={monthBusy} onClick={closeMonthDialog}>
+                Annulla
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={monthBusy || preview.total === 0}
+                onClick={(e) => {
+                  e.preventDefault()
+                  deleteMonthMutation.mutate({ ym: preview.year_month, expected: preview.total })
+                }}
+              >
+                Elimina {preview.total}
+              </AlertDialogAction>
+            </div>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
+
+      <AlertDialog open={resetDialogOpen} onOpenChange={(o) => (!o && !resetBusy ? closeResetDialog() : undefined)}>
+        {resetDialogOpen ? (
+          <AlertDialogContent>
+            <AlertDialogTitle>Azzerare tutti i dati?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Operazione distruttiva. Viene fatto un backup locale prima; per annullare si usa il restore.
+            </AlertDialogDescription>
+            <div className="mt-3 space-y-2 text-sm">
+              <div>
+                <p className="font-medium">Viene cancellato</p>
+                <ul className="list-disc pl-5">
+                  <li>transazioni</li>
+                  <li>batch di import</li>
+                  <li>mappa categorie</li>
+                  <li>categorie pending</li>
+                  <li>categorie</li>
+                </ul>
+              </div>
+              <div>
+                <p className="font-medium">Resta</p>
+                <ul className="list-disc pl-5">
+                  <li>conti</li>
+                  <li>alias</li>
+                  <li>impostazioni</li>
+                  <li>chat</li>
+                </ul>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="reset-confirm" className="font-medium">
+                  Per confermare digita {RESET_PHRASE}
+                </label>
+                <input
+                  id="reset-confirm"
+                  value={resetText}
+                  onChange={(e) => setResetText(e.target.value)}
+                  disabled={resetBusy}
+                  autoComplete="off"
+                  className="rounded border px-2 py-1"
+                />
+              </div>
+            </div>
+            {resetError ? (
+              <div
+                ref={resetAlertRef}
+                role="alert"
+                className="mt-3 break-words rounded border border-destructive bg-destructive/15 p-2 text-sm text-foreground"
+              >
+                {resetError.message}
+              </div>
+            ) : null}
+            <div className="mt-4 flex justify-end gap-2">
+              <AlertDialogCancel disabled={resetBusy} onClick={closeResetDialog}>
+                Annulla
+              </AlertDialogCancel>
+              <AlertDialogAction
+                disabled={resetBusy || resetText !== RESET_PHRASE}
+                onClick={(e) => {
+                  e.preventDefault()
+                  if (resetText === RESET_PHRASE) resetMutation.mutate()
+                }}
+              >
+                Azzera i dati
+              </AlertDialogAction>
+            </div>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
     </div>
   )
 }
