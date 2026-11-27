@@ -48,6 +48,11 @@ export default defineConfig({
       // carattere e' 's', non 'i') -> nessuna collisione per prefisso come in
       // ADR-0022, non serve il pattern bypass usato per '/backup'.
       '/ai': PROXY_TARGET,
+      // '/data': prefisso API per GET/DELETE /data/months/{ym} e POST /data/reset
+      // (data-ops, ADR-0038). Nessuna route SPA inizia per '/data' (le pagine sono in
+      // italiano, ADR-0033) -> nessuna collisione di path esatto ne' di prefisso, non
+      // serve il pattern bypass. Un test backend (test_vite_proxy_spa.py) lo verifica.
+      '/data': PROXY_TARGET,
     },
   },
   build: { outDir: 'dist' },
