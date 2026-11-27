@@ -105,7 +105,7 @@ app.include_router(settings_router.router)
 @app.get("/health")
 def health():
     """Healthcheck usato da Docker (ADR: one-click)."""
-    return {"status": "ok", "phase": "14", "db_path": settings.db_path}
+    return {"status": "ok", "phase": "14"}
 
 
 FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "..", "frontend_dist")

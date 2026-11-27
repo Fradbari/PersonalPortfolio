@@ -67,8 +67,11 @@ def test_backup_now_creates_local_files_and_skips_drive(tmp_path, monkeypatch):
     assert body["row_count"] == 1
     assert body["drive_uploaded"] is False
     assert body["drive_error"] is not None
-    assert os.path.exists(body["db_path"])
-    assert os.path.exists(body["xlsx_path"])
+    # Regola 7 estesa (ADR-0038 p.9): nessun path nella risposta, solo il timestamp.
+    assert "db_path" not in body and "xlsx_path" not in body
+    backup_dir = tmp_path / "backups"
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.db")
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.xlsx")
 
 
 def test_list_backups_returns_created_timestamp(tmp_path, monkeypatch):
@@ -84,7 +87,7 @@ def test_list_backups_returns_created_timestamp(tmp_path, monkeypatch):
 def test_restore_requires_confirm_true(tmp_path, monkeypatch):
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     resp = client.post("/backup/restore", json={"filename": filename, "confirm": False})
 
@@ -94,7 +97,7 @@ def test_restore_requires_confirm_true(tmp_path, monkeypatch):
 def test_restore_overwrites_live_db(tmp_path, monkeypatch):
     client, engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     Session = sessionmaker(bind=engine, future=True)
     with Session() as session:
@@ -284,7 +287,7 @@ def test_restore_from_head_backup_reports_zero_migrations(tmp_path, monkeypatch)
     = 0, nessun `schema_note`."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
 
@@ -300,7 +303,7 @@ def test_restore_migration_failure_returns_case1_message(tmp_path, monkeypatch):
     caso rebuild."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     def boom():
         raise RuntimeError("alembic esplode")
@@ -322,7 +325,7 @@ def test_restore_rebuild_failure_returns_case2_message(tmp_path, monkeypatch):
     indistinguibili da fuori."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     def boom(_engine):
         raise RuntimeError("rebuild esplode")

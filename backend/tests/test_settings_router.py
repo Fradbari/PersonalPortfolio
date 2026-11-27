@@ -298,4 +298,4 @@ def test_main_app_boots_without_shadowing_app_config_settings(monkeypatch):
         resp = client.get("/health")
 
     assert resp.status_code == 200
-    assert "db_path" in resp.json()
+    assert resp.json() == {"status": "ok", "phase": "14"}  # niente db_path (regola 7 estesa, ADR-0038 p.9)

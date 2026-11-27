@@ -171,8 +171,9 @@ def _drive_and_retention(result, drive: dict) -> dict:
     local_deleted = apply_local_retention(settings.backup_dir, backup_retention)
 
     return {
-        "db_path": result.db_path,
-        "xlsx_path": result.xlsx_path,
+        # Nessun path interno nella risposta (regola 7 estesa, ADR-0038 p.9): il timestamp
+        # identifica la coppia .db/.xlsx, e' lo stesso che compare in `GET /backup`.
+        "timestamp": result.timestamp,
         "row_count": result.row_count,
         "drive_uploaded": drive["uploaded"],
         "drive_error": drive["error"],
@@ -244,7 +245,10 @@ def restore(payload: RestoreRequest):
         try:
             restore_from_backup(engine, backup_db_path, settings.db_path)
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            # `str(exc)` contiene il path assoluto del backup: va nel log, non nel detail
+            # (regola 7 estesa, ADR-0038 p.9).
+            logger.warning("Restore: backup non trovato (timestamp richiesto: %s)", filename)
+            raise HTTPException(status_code=404, detail="Backup non trovato.") from exc
 
         try:
             migrations_applied = upgrade_schema_to_head()
