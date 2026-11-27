@@ -64,7 +64,9 @@ def wal(tmp_path):
 
     Base.metadata.create_all(engine)
     try:
-        yield SimpleNamespace(engine=engine, path=path, Session=sessionmaker(bind=engine, future=True))
+        # Stessa configurazione di `app.db.SessionLocal`: autoflush spento, oggetti non scaduti al commit.
+        session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
+        yield SimpleNamespace(engine=engine, path=path, Session=session_factory)
     finally:
         engine.dispose()
 
@@ -189,6 +191,38 @@ def test_begin_write_is_a_noop_when_the_connection_is_already_in_a_transaction(w
         maintenance.begin_write(session)  # niente "cannot start a transaction within a transaction"
         assert begin_immediates(statements) == 0
         session.rollback()
+
+
+def test_writer_does_not_keep_a_connection_taken_by_a_read_before_the_section(wal):
+    """Review P3 (Important): una lettura prima della sezione (`session.get`) tiene una connessione
+    gia' estratta. Se un restore sostituisce il file e fa `engine.dispose()` (che non chiude le
+    connessioni estratte), la scrittura finirebbe sul file vecchio. La sezione la restituisce e ne
+    prende una nuova."""
+    with wal.Session() as session:
+        session.scalars(select(Transaction.id)).all()  # lettura prima della sezione
+        before = session.connection().connection.driver_connection
+        wal.engine.dispose()  # come restore_from_backup
+        with maintenance.writer(session):
+            inside = session.connection().connection.driver_connection
+            assert inside is not before
+            session.add(make_transaction("h-dopo-restore"))
+            session.commit()
+    check = sqlite3.connect(wal.path)
+    try:
+        assert check.execute("SELECT COUNT(*) FROM transactions WHERE hash_dedup = 'h-dopo-restore'").fetchone()[0] == 1
+    finally:
+        check.close()
+
+
+def test_writer_keeps_a_write_already_flushed_by_the_session(wal):
+    """Il rilascio della connessione di lettura non deve buttare un DML gia' fatto nella transazione."""
+    with wal.Session() as session:
+        session.add(make_transaction("h-gia-scritta"))
+        session.flush()  # DML: pysqlite ha gia' aperto la transazione
+        with maintenance.writer(session):
+            session.commit()
+    with wal.Session() as session:
+        assert session.scalar(select(Transaction.id).where(Transaction.hash_dedup == "h-gia-scritta")) is not None
 
 
 def test_exclusive_holds_the_lock_but_no_db_transaction(wal):

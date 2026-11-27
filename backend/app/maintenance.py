@@ -102,6 +102,18 @@ def begin_write(session: Session) -> None:
         raise
 
 
+def _release_read_connection(session: Session) -> None:
+    """Restituisce al pool la connessione tenuta da sole letture prima della sezione.
+
+    Se la sessione ha modifiche pendenti o la connessione e' gia' in una transazione di scrittura
+    (pysqlite apre il BEGIN da solo al primo DML, non alla SELECT), non tocca nulla."""
+    if not session.in_transaction() or session.new or session.dirty or session.deleted:
+        return
+    if session.connection().connection.driver_connection.in_transaction:
+        return
+    session.rollback()
+
+
 def _close_transaction(session: Session) -> None:
     """Annulla una transazione rimasta aperta: la sezione non lascia mai un lock di SQLite."""
     try:
@@ -118,10 +130,19 @@ def writer(session: Session) -> Iterator[None]:
     Ordine: (1) lock di processo con timeout, altrimenti 503; (2) `BEGIN IMMEDIATE` sulla
     sessione, altrimenti 503; (3) il corpo: letture decisionali, scrittura, commit; la replica si
     rigenera dal chiamante, dentro il `with`; (4) in uscita, anche per eccezione, una transazione
-    ancora aperta si annulla e il lock di processo si rilascia."""
+    ancora aperta si annulla e il lock di processo si rilascia.
+
+    Una lettura fatta dalla sessione PRIMA della sezione (es. `session.get`) tiene una connessione
+    gia' estratta dal pool, aperta sul file di prima: se nel frattempo un restore (`exclusive`)
+    ha sostituito il file, quella connessione scriverebbe sull'inode vecchio. Per questo, ottenuto
+    il lock, la transazione di lettura si chiude (`rollback`) e la connessione torna al pool;
+    `begin_write` ne prende una nuova dopo l'eventuale `dispose()` del restore. Non si fa se la
+    sessione ha modifiche pendenti o gia' scritte nella transazione (DML su sqlite3): andrebbero
+    perse."""
     held = _acquire()
     try:
         try:
+            _release_read_connection(session)
             begin_write(session)
             yield
         finally:

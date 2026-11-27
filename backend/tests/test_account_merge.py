@@ -81,7 +81,7 @@ def spies(monkeypatch):
 
 
 def build_env(engine, fake_backup, spies) -> SimpleNamespace:
-    Session = sessionmaker(bind=engine, future=True)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)  # come SessionLocal
 
     def override_get_session():
         session = Session()

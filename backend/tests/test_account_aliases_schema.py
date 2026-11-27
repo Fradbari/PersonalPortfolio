@@ -4,6 +4,8 @@ Gira SEMPRE su un DB migrato per davvero con Alembic (fixture `fts_engine`, file
 un engine in-memory con `create_all()` non ha i trigger FTS ne' `PRAGMA foreign_keys`, quindi
 non proverebbe la catena delle revision ne' la cintura `ON DELETE CASCADE`.
 """
+import os
+
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -280,6 +282,37 @@ def test_clash_comparison_is_exact_and_case_sensitive(fts_engine):
         _insert_alias(conn, "PRINCIPALE", account)
         _insert_account(conn, "principale ")  # lo spazio finale e' un altro nome
         assert conn.execute(text("SELECT COUNT(*) FROM account_aliases")).scalar() == 2
+
+
+def _migration_0008():
+    import importlib.util
+
+    path = os.path.join(BACKEND_DIR, "alembic", "versions", "0008_account_aliases.py")
+    spec = importlib.util.spec_from_file_location("migration_0008_for_tests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_update_of_other_columns_passes_even_on_a_row_that_already_clashes(fts_engine):
+    """Review P3 (Minor): `BEFORE UPDATE OF alias` / `OF name` sono limitati alla colonna. Si crea
+    un clash a trigger assenti (dati pre-0008), si rimettono i trigger e si aggiornano colonne
+    non pertinenti: se il `OF` mancasse, il WHEN vedrebbe il clash e rifiuterebbe l'UPDATE."""
+    with fts_engine.connect() as conn:
+        for name in reversed(ALIAS_TRIGGERS):
+            conn.execute(text(f"DROP TRIGGER {name}"))
+        account = _insert_account(conn, "Finance")
+        other = _insert_account(conn, "principale")
+        _insert_alias(conn, "principale", account)  # alias == nome di un conto: clash
+        conn.commit()
+        for statement in _migration_0008()._CREATE_TRIGGERS:  # i trigger tornano, il clash resta
+            conn.execute(text(statement))
+        conn.commit()
+        assert _clash_triggers(conn) == ALIAS_TRIGGERS
+        conn.execute(text("UPDATE accounts SET display_name = 'Conto principale' WHERE name = 'principale'"))
+        conn.execute(text("UPDATE account_aliases SET created_at = '2026-02-02 10:00:00' WHERE alias = 'principale'"))
+        conn.execute(text("UPDATE account_aliases SET account_id = :a WHERE alias = 'principale'"), {"a": other})
+        assert conn.execute(text("SELECT account_id FROM account_aliases WHERE alias = 'principale'")).scalar() == other
 
 
 def test_unrelated_updates_do_not_trip_the_triggers(fts_engine):
