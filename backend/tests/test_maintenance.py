@@ -4,7 +4,6 @@ import logging
 import os
 import sqlite3
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -171,12 +170,13 @@ def test_same_second_guard_waits_for_next_second_and_leaves_existing_pair_intact
 
     sleeps = []
     monkeypatch.setattr(backup, "datetime", _Clock(T, T, T + timedelta(seconds=1)))
-    monkeypatch.setattr(backup, "time", SimpleNamespace(sleep=sleeps.append))
+    monkeypatch.setattr(backup.time, "sleep", sleeps.append)  # solo `sleep`, non tutto `backup.time`
 
     ts = maintenance.pre_operation_backup(session)
 
     assert ts == _ts(T + timedelta(seconds=1))
-    assert len(sleeps) == 2  # due collisioni, due attese; nessuna attesa dopo il tentativo riuscito
+    # Due collisioni, due attese da un secondo; nessuna attesa dopo il tentativo riuscito.
+    assert sleeps == [1, 1]
     # La coppia T non e' stata toccata: stessa dimensione e stesso mtime.
     for path, stat in before.items():
         assert (os.stat(path).st_size, os.stat(path).st_mtime_ns) == stat
@@ -188,7 +188,7 @@ def test_same_second_guard_waits_for_next_second_and_leaves_existing_pair_intact
 def test_same_second_guard_does_not_wait_when_timestamp_is_free(tmp_path, monkeypatch):
     sleeps = []
     monkeypatch.setattr(backup, "datetime", _Clock(T))
-    monkeypatch.setattr(backup, "time", SimpleNamespace(sleep=sleeps.append))
+    monkeypatch.setattr(backup.time, "sleep", sleeps.append)
 
     db_path, xlsx_path, ts = backup._timestamped_paths(str(tmp_path))
 
@@ -202,12 +202,14 @@ def test_same_second_guard_treats_a_lone_file_as_taken(tmp_path, monkeypatch):
     orphan_db, _orphan_xlsx = _pair(str(tmp_path), _ts(T))
     with open(orphan_db, "wb") as fh:
         fh.write(b"orfano")
+    sleeps = []
     monkeypatch.setattr(backup, "datetime", _Clock(T, T + timedelta(seconds=1)))
-    monkeypatch.setattr(backup, "time", SimpleNamespace(sleep=lambda _s: None))
+    monkeypatch.setattr(backup.time, "sleep", sleeps.append)
 
     _db_path, _xlsx_path, ts = backup._timestamped_paths(str(tmp_path))
 
     assert ts == _ts(T + timedelta(seconds=1))
+    assert sleeps == [1]
     with open(orphan_db, "rb") as fh:
         assert fh.read() == b"orfano"
 
@@ -221,11 +223,11 @@ def test_same_second_guard_gives_up_after_three_attempts(live, monkeypatch):
             fh.write(b"x")
     sleeps = []
     monkeypatch.setattr(backup, "datetime", _Clock(T, T, T))
-    monkeypatch.setattr(backup, "time", SimpleNamespace(sleep=sleeps.append))
+    monkeypatch.setattr(backup.time, "sleep", sleeps.append)
 
     with pytest.raises(RuntimeError):
         backup._timestamped_paths(backup_dir)
-    assert len(sleeps) == 2
+    assert sleeps == [1, 1]
 
     # Via backup preventivo: 500 con messaggio fisso, coppia esistente intatta.
     monkeypatch.setattr(backup, "datetime", _Clock(T, T, T))
@@ -278,7 +280,14 @@ def test_refresh_replica_best_effort_swallows_io_errors_and_warns(monkeypatch, c
 
 
 def test_conftest_autouse_makes_replica_refresh_a_noop():
-    """Senza patch esplicite la funzione di `app.db` e' gia' un no-op: non copia mai il DB reale."""
+    """Senza patch esplicite la funzione di `app.db` e' gia' un no-op: non copia mai il DB reale.
+
+    Discrimina (R-01): `app.routers.backup` la importa PER NOME, quindi il suo riferimento e'
+    la funzione originale e non cambia con l'autouse; quella di `app.db` deve essere un'altra."""
+    original = backup_router.refresh_read_only_replica
+    assert original.__module__ == "app.db"
+    assert original.__name__ == "refresh_read_only_replica"
+    assert db.refresh_read_only_replica is not original
     assert db.refresh_read_only_replica() is None
     maintenance.refresh_replica_best_effort()  # nessuna eccezione, nessun I/O
 

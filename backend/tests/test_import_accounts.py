@@ -206,6 +206,9 @@ def post_manual(env, account: str, *, amount: float = 12.5, **extra):
         "account": account,
         "comment": None,
         "tag": None,
+        # R-17: la data e' fissa (gennaio 2026); `confirm_future_date` fa si' che nessun test dipenda
+        # dall'orologio (senza, con un orologio indietro nel tempo scatterebbe il 409 `future_date`).
+        "confirm_future_date": True,
         **extra,
     }
     return env.client.post("/transactions", json=body)
@@ -476,6 +479,72 @@ def test_allow_duplicate_with_twin_found_through_alias_suffixes_twin_hash(env, i
     assert again["skipped_duplicates"] == 1
 
 
+@pytest.mark.parametrize("importer", IMPORTERS)
+@pytest.mark.parametrize("source,target", MERGE_DIRECTIONS)
+def test_allow_duplicate_with_alias_name_and_twin_on_canonical_suffixes_canonical_hash(
+    env, importer, source, target
+):
+    """R-17: `POST` col nome ALIAS e gemella sul conto canonico (hash del nome canonico). Senza
+    `allow_duplicate` e' 409 sulla gemella; con `allow_duplicate` la riga va sul canonico e il
+    suffisso `#n` si appoggia all'hash della gemella trovata (quello del canonico), non a quello
+    del nome alias con cui arriva la richiesta."""
+    seed_accounts(env, source, target)
+    merge(env, source, target)
+    assert run_import(env, importer, [manual_equivalent_row(target)])["imported"] == 1
+    twin_hash = row_hash(manual_equivalent_row(target), target)
+    alias_hash = row_hash(manual_equivalent_row(source), source)
+    assert all_hashes(env) == {twin_hash}
+
+    refused = post_manual(env, source)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["reason"] == "duplicate"
+
+    resp = post_manual(env, source, allow_duplicate=True)
+
+    assert resp.status_code == 200
+    assert resp.json()["account"] == target
+    assert all_hashes(env) == {twin_hash, f"{twin_hash}#1"}
+    assert f"{alias_hash}#1" not in all_hashes(env)
+    assert account_names(env) == {target}
+    # L'importer vede solo l'hash base: il re-import col nome alias resta un duplicato.
+    again = run_import(env, importer, [manual_equivalent_row(source)])
+    assert again["imported"] == 0
+    assert again["skipped_duplicates"] == 1
+
+
+@pytest.mark.parametrize("importer", IMPORTERS)
+def test_reimport_under_alias_moved_by_a_chain_of_merges_is_a_duplicate(env, importer):
+    """R-17, catena A->B->C: l'alias `A` nasce sul conto B e il secondo merge lo sposta su C.
+    Un re-import col nome `A` (e uno col nome `B`, anch'esso alias di C) non importa nulla, non
+    ricrea nessun conto e le righe nuove vanno sul canonico finale `C`."""
+    n = 3
+    seed_accounts(env, "B", "C")
+    rows_a = make_rows("A", n)
+    assert run_import(env, importer, rows_a)["imported"] == n
+    merge(env, "A", "B")
+    merge(env, "B", "C")
+    with env.Session() as session:
+        aliases = dict(session.execute(select(AccountAlias.alias, Account.name).join(Account)).all())
+    assert aliases == {"A": "C", "B": "C"}  # `A` e' passato da B a C
+    assert account_names(env) == {"C"}
+    hashes_before = all_hashes(env)
+    assert hashes_before == {row_hash(r, "A") for r in rows_a}
+
+    for raw in ("A", "B", "C"):  # i tre nomi della famiglia di C
+        reimport = run_import(env, importer, [{**r, "account_raw": raw} for r in rows_a])
+        assert reimport["imported"] == 0
+        assert reimport["skipped_duplicates"] == n
+
+    # Righe davvero nuove, col nome vecchio `A`: si importano sul canonico, hash del nome raw.
+    new_rows = make_rows("A", 2, first_amount=100.0, month=2)
+    result = run_import(env, importer, new_rows)
+    assert result["imported"] == 2
+    assert account_names(env) == {"C"}
+    assert all_hashes(env) == hashes_before | {row_hash(r, "A") for r in new_rows}
+    with env.Session() as session:
+        assert set(session.execute(select(Transaction.account)).scalars()) == {"C"}
+
+
 @pytest.mark.parametrize("first_name,second_name", [("Principale", "principale"), ("principale", "Principale")])
 def test_post_with_several_twins_in_family_uses_the_oldest(env, first_name, second_name):
     """Con piu' gemelle nella famiglia vince la piu' vecchia (ORDER BY id), qualunque sia il
@@ -484,7 +553,7 @@ def test_post_with_several_twins_in_family_uses_the_oldest(env, first_name, seco
     run_import(env, "my_finance", [manual_equivalent_row(first_name)])
     run_import(env, "my_finance", [manual_equivalent_row(second_name)])
     with env.Session() as session:
-        first_id, second_id = session.execute(select(Transaction.id).order_by(Transaction.id)).scalars().all()
+        first_id, _second_id = session.execute(select(Transaction.id).order_by(Transaction.id)).scalars().all()
     merge(env, "Principale", "principale")
 
     resp = post_manual(env, "principale")
@@ -494,8 +563,11 @@ def test_post_with_several_twins_in_family_uses_the_oldest(env, first_name, seco
     resp = post_manual(env, "principale", allow_duplicate=True)
     assert resp.status_code == 200
     oldest_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", first_name, "expense")
+    newest_hash = compute_hash_dedup(datetime(2026, 1, 5), 12.5, "Alimentari", second_name, "expense")
+    assert oldest_hash != newest_hash
     assert f"{oldest_hash}#1" in all_hashes(env)
-    assert second_id > first_id
+    # R-14: l'ordinale non si appoggia mai all'hash della gemella piu' NUOVA.
+    assert f"{newest_hash}#1" not in all_hashes(env)
 
 
 @pytest.mark.parametrize("first", ["riga-alias", "riga-base"])
@@ -542,19 +614,33 @@ def test_post_race_path_resolves_twin_with_family_query_oldest_first(env, first)
 
 
 @pytest.mark.parametrize("importer", IMPORTERS)
-def test_within_file_rows_differing_only_by_names_of_merged_account_count_as_one(env, importer):
+@pytest.mark.parametrize(
+    "first_name,second_name",
+    [
+        pytest.param("principale", "Principale", id="canonico-poi-alias"),
+        pytest.param("Principale", "principale", id="alias-poi-canonico"),
+    ],
+)
+def test_within_file_rows_differing_only_by_names_of_merged_account_count_as_one(
+    env, importer, first_name, second_name
+):
     """Trade-off dichiarato (ADR-0039 p.5 + piano): dentro un file il confronto usa la
     famiglia e in `existing_hashes` entra l'hash del nome raw, quindi due righe che
-    differiscono solo per due nomi dello stesso conto unito contano come una."""
+    differiscono solo per due nomi dello stesso conto unito contano come una, in qualunque
+    ordine compaiano (R-17): vince la prima, la seconda e' il duplicato."""
     seed_accounts(env, "principale", "Principale")
     merge(env, "Principale", "principale")
-    rows = [manual_equivalent_row("principale"), manual_equivalent_row("Principale")]
+    rows = [manual_equivalent_row(first_name), manual_equivalent_row(second_name)]
 
     result = run_import(env, importer, rows)
 
     assert result["imported"] == 1
     assert result["skipped_duplicates"] == 1
     assert count(env, Transaction) == 1
+    # Si salva l'hash del nome RAW della riga importata (la prima), mai quello della seconda.
+    assert all_hashes(env) == {row_hash(rows[0], first_name)}
+    with env.Session() as session:
+        assert session.execute(select(Transaction.account)).scalar_one() == "principale"
 
 
 @pytest.mark.parametrize("importer", IMPORTERS)

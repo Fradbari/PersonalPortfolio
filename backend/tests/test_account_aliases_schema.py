@@ -5,6 +5,7 @@ un engine in-memory con `create_all()` non ha i trigger FTS ne' `PRAGMA foreign_
 non proverebbe la catena delle revision ne' la cintura `ON DELETE CASCADE`.
 """
 import os
+from datetime import datetime
 
 import pytest
 from alembic.config import Config
@@ -84,15 +85,25 @@ def test_alembic_chain_has_a_single_head():
     assert len(heads) == 1
 
 
+def _base_revision() -> str:
+    """Target del downgrade: `down_revision` della head, letto dallo script (mai scritto a mano:
+    il numero si fissa al merge)."""
+    script = _script()
+    base = script.get_revision(script.get_current_head()).down_revision
+    assert isinstance(base, str)  # catena lineare: un solo genitore
+    return base
+
+
 def test_round_trip_keeps_fts_triggers(fts_engine):
     head = _script().get_current_head()
+    base = _base_revision()
     with fts_engine.connect() as conn:
         _check_state(conn, aliases_present=True)
         assert _version(conn) == head
-        run_alembic_downgrade(conn, "0007")
+        run_alembic_downgrade(conn, base)
         conn.commit()
         _check_state(conn, aliases_present=False)
-        assert _version(conn) == "0007"
+        assert _version(conn) == base
         run_alembic_upgrade(conn)
         conn.commit()
         _check_state(conn, aliases_present=True)
@@ -120,7 +131,7 @@ def test_duplicate_alias_raises_integrity_error(fts_engine):
     with fts_engine.connect() as conn:
         account_id = _insert_account(conn, "principale")
         _insert_alias(conn, "Principale", account_id)
-        with pytest.raises(IntegrityError):
+        with pytest.raises(IntegrityError, match=r"UNIQUE constraint failed: account_aliases\.alias"):
             _insert_alias(conn, "Principale", account_id)
 
 
@@ -136,17 +147,17 @@ def test_alias_is_case_sensitive(fts_engine):
 def test_not_null_columns_reject_null(fts_engine):
     with fts_engine.connect() as conn:
         account_id = _insert_account(conn, "principale")
-        with pytest.raises(IntegrityError):
+        with pytest.raises(IntegrityError, match=r"NOT NULL constraint failed: account_aliases\.alias"):
             conn.execute(
                 text("INSERT INTO account_aliases (alias, account_id, created_at) VALUES (NULL, :i, '2026-01-01')"),
                 {"i": account_id},
             )
     with fts_engine.connect() as conn:
-        with pytest.raises(IntegrityError):
+        with pytest.raises(IntegrityError, match=r"NOT NULL constraint failed: account_aliases\.account_id"):
             conn.execute(text("INSERT INTO account_aliases (alias, account_id, created_at) VALUES ('x', NULL, '2026-01-01')"))
     with fts_engine.connect() as conn:
         account_id = _insert_account(conn, "principale")
-        with pytest.raises(IntegrityError):
+        with pytest.raises(IntegrityError, match=r"NOT NULL constraint failed: account_aliases\.created_at"):
             conn.execute(
                 text("INSERT INTO account_aliases (alias, account_id, created_at) VALUES ('x', :i, NULL)"),
                 {"i": account_id},
@@ -160,11 +171,14 @@ def test_model_fills_created_at(fts_engine):
         with fts_engine.connect() as conn:
             account_id = _insert_account(conn, "principale")
             conn.commit()
+        before = datetime.utcnow()
         alias = AccountAlias(alias="Principale", account_id=account_id)
         session.add(alias)
         session.commit()
+        after = datetime.utcnow()
         assert alias.id is not None
-        assert alias.created_at is not None
+        assert isinstance(alias.created_at, datetime)
+        assert before <= alias.created_at <= after
 
 
 def test_deleting_account_cascades_to_aliases_with_fk_on(fts_engine):
@@ -193,7 +207,7 @@ def test_alias_on_missing_account_rejected_with_fk_on(fts_engine):
     engine = _engine_with_fk(fts_engine)
     try:
         with engine.connect() as conn:
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
                 _insert_alias(conn, "orfano", 99999)
     finally:
         engine.dispose()
@@ -227,7 +241,7 @@ def test_clash_triggers_canary_present_after_upgrade_absent_after_downgrade(fts_
     `account_aliases`, SQLite butta i trigger (R-26) e questo test diventa rosso."""
     with fts_engine.connect() as conn:
         assert _clash_triggers(conn) == ALIAS_TRIGGERS
-        run_alembic_downgrade(conn, "0007")
+        run_alembic_downgrade(conn, _base_revision())
         conn.commit()
         assert _clash_triggers(conn) == []
         run_alembic_upgrade(conn)

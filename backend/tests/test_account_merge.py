@@ -481,6 +481,7 @@ def test_merge_keeps_fts_index_aligned_so_search_finds_the_new_name(fts_env):
     resp = merge(fts_env, source_id, target_id)
 
     assert resp.status_code == 200
+    assert resp.json()["transactions_moved"] == 3  # R-20: solo le righe della sorgente, non quella del target
     assert _fts_match_count(fts_env, "Nuova") == 4  # le 3 righe spostate + quella gia' del target
     assert _fts_match_count(fts_env, "Vecchio") == 0
     _fts_integrity_check(fts_env)
