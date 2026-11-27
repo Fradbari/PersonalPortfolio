@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import engine
 from app.drive import redact
 from app.logging_config import configure_logging
-from app.routers import accounts, ai, backup, categories, imports, insights, settings as settings_router, transactions
+from app.routers import accounts, ai, backup, categories, data, imports, insights, settings as settings_router, transactions
 from app.services.search import fts_available, rebuild_fts_index, sqlite_has_fts5
 from app.services.settings import get_effective
 
@@ -96,6 +96,7 @@ app.include_router(categories.router)
 app.include_router(backup.router)
 app.include_router(transactions.router)
 app.include_router(accounts.router)
+app.include_router(data.router)
 app.include_router(insights.router)
 app.include_router(ai.router)
 app.include_router(settings_router.router)
