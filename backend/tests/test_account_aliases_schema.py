@@ -195,3 +195,99 @@ def test_alias_on_missing_account_rejected_with_fk_on(fts_engine):
                 _insert_alias(conn, "orfano", 99999)
     finally:
         engine.dispose()
+
+
+# --------------------------------------------------------------------------------------
+# Trigger di esclusione reciproca nome-conto / alias (ADR-0039 p.2, M1)
+# --------------------------------------------------------------------------------------
+
+ALIAS_TRIGGERS = [
+    "trg_account_aliases_insert_name_clash",
+    "trg_account_aliases_update_name_clash",
+    "trg_accounts_insert_alias_clash",
+    "trg_accounts_update_alias_clash",
+]
+CLASH_MARKER = "ADR-0039 p.2"
+
+
+def _clash_triggers(conn) -> list[str]:
+    rows = conn.execute(
+        text(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND (name LIKE 'trg_account_aliases_%' OR name LIKE 'trg_accounts_%') ORDER BY name"
+        )
+    ).all()
+    return [r[0] for r in rows]
+
+
+def test_clash_triggers_canary_present_after_upgrade_absent_after_downgrade(fts_engine):
+    """Come `test_fts_triggers.py`: se una `batch_alter_table` futura ricrea `accounts` o
+    `account_aliases`, SQLite butta i trigger (R-26) e questo test diventa rosso."""
+    with fts_engine.connect() as conn:
+        assert _clash_triggers(conn) == ALIAS_TRIGGERS
+        run_alembic_downgrade(conn, "0007")
+        conn.commit()
+        assert _clash_triggers(conn) == []
+        run_alembic_upgrade(conn)
+        conn.commit()
+        assert _clash_triggers(conn) == ALIAS_TRIGGERS
+
+
+def test_insert_alias_equal_to_an_account_name_is_rejected(fts_engine):
+    with fts_engine.connect() as conn:
+        _insert_account(conn, "Finance")
+        other = _insert_account(conn, "principale")
+        with pytest.raises(IntegrityError) as excinfo:
+            _insert_alias(conn, "Finance", other)
+        assert CLASH_MARKER in str(excinfo.value)
+
+
+def test_update_alias_to_an_account_name_is_rejected(fts_engine):
+    with fts_engine.connect() as conn:
+        account = _insert_account(conn, "Finance")
+        _insert_account(conn, "principale")
+        _insert_alias(conn, "vecchio", account)
+        with pytest.raises(IntegrityError) as excinfo:
+            conn.execute(text("UPDATE account_aliases SET alias = 'principale' WHERE alias = 'vecchio'"))
+        assert CLASH_MARKER in str(excinfo.value)
+
+
+def test_insert_account_named_like_an_alias_is_rejected(fts_engine):
+    with fts_engine.connect() as conn:
+        account = _insert_account(conn, "Finance")
+        _insert_alias(conn, "vecchio", account)
+        with pytest.raises(IntegrityError) as excinfo:
+            _insert_account(conn, "vecchio")
+        assert CLASH_MARKER in str(excinfo.value)
+
+
+def test_rename_account_to_an_alias_is_rejected(fts_engine):
+    with fts_engine.connect() as conn:
+        account = _insert_account(conn, "Finance")
+        _insert_account(conn, "Conto")
+        _insert_alias(conn, "vecchio", account)
+        with pytest.raises(IntegrityError) as excinfo:
+            conn.execute(text("UPDATE accounts SET name = 'vecchio' WHERE name = 'Conto'"))
+        assert CLASH_MARKER in str(excinfo.value)
+
+
+def test_clash_comparison_is_exact_and_case_sensitive(fts_engine):
+    """`principale` e `Principale` restano due nomi (il caso reale): niente COLLATE NOCASE."""
+    with fts_engine.connect() as conn:
+        account = _insert_account(conn, "Finance")
+        _insert_account(conn, "Principale")
+        _insert_alias(conn, "principale", account)  # nome conto "Principale" != alias "principale"
+        _insert_alias(conn, "PRINCIPALE", account)
+        _insert_account(conn, "principale ")  # lo spazio finale e' un altro nome
+        assert conn.execute(text("SELECT COUNT(*) FROM account_aliases")).scalar() == 2
+
+
+def test_unrelated_updates_do_not_trip_the_triggers(fts_engine):
+    """Gli UPDATE su altre colonne (e il rinomino verso un nome libero) passano."""
+    with fts_engine.connect() as conn:
+        account = _insert_account(conn, "Finance")
+        _insert_alias(conn, "vecchio", account)
+        conn.execute(text("UPDATE account_aliases SET created_at = '2026-02-02 10:00:00' WHERE alias = 'vecchio'"))
+        conn.execute(text("UPDATE accounts SET name = 'Finance2' WHERE name = 'Finance'"))
+        conn.execute(text("UPDATE account_aliases SET alias = 'ancora-vecchio' WHERE alias = 'vecchio'"))
+        assert conn.execute(text("SELECT COUNT(*) FROM account_aliases")).scalar() == 1
