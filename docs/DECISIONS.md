@@ -1748,8 +1748,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0038 — Operazioni distruttive sui dati dall'app: azzeramento (R1) e cancellazione di un mese (R2), backup locale preventivo, sezione di scrittura serializzata, regola 7 estesa ai path interni (specializza ADR-0018, ADR-0019 p.6, ADR-0034 p.6, ADR-0028 p.5; rettifica ADR-0004, ADR-0027 p.6, ADR-0032)
 
-- Status: Proposed — Fase: `data-ops` (Blocco 1 del piano del 2026-11-25, nessuna fase di
-  roadmap) — Data: 2026-11-25
+- Status: Accepted (2026-11-28, dopo la review finale whole-branch) — Fase: `data-ops` (Blocco 1
+  del piano del 2026-11-25, nessuna fase di roadmap) — Data: 2026-11-25
 - Piano: `docs/superpowers/plans/data-ops-plan.md`
 - Contesto: l'utente carica i dati mese per mese e oggi non ha strumenti per ripartire da zero né
   per togliere un mese caricato male. Il reset del 2026-10-23 è stato fatto a mano (DB rimosso,
@@ -1884,7 +1884,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0039 — Conti: tabella alias, merge ed eliminazione del conto vuoto, dedup per famiglia di hash (specializza ADR-0005, ADR-0006, ADR-0012, ADR-0028; rettifica ADR-0019 p.3)
 
-- Status: Proposed — Fase: `data-ops` (Blocco 1) — Data: 2026-11-25
+- Status: Accepted (2026-11-28, dopo la review finale whole-branch) — Fase: `data-ops` (Blocco 1) — Data: 2026-11-25
 - Piano: `docs/superpowers/plans/data-ops-plan.md`
 - Contesto: ADR-0006 importa i conti as-is e li promette "rinominabili/accorpabili in dashboard";
   oggi esiste solo la rinomina di `display_name`. Sul DB vivo (query di sola lettura autorizzata
