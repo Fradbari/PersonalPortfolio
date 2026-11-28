@@ -462,6 +462,7 @@ mergiato e pushato su `origin/master`** (`37f93ac`). |
 | F14 Storicità chat AI — **Blocco C** | ☑ fatto e mergiato (`55e2b79`, 2026-10-21); T10 + fix review finale mergiati (`c18a86c`, 2026-10-23) | Revision `0006` `chat_sessions`/`chat_messages` (+ `truncated`, D8). Ordine ADR-0032 p.3 rispettato con evidenza rosso→verde in 4 tempi (ledger). Troncamento nell'adapter, persistenza solo dal router, registry read-only. **CP1 approvato (2026-10-14)**; **CP2**: Gemini reale, follow-up col contesto, ripresa dopo riavvio, restore da `0005` → chat vuote + 404. **T9** (`4994192`): UI `/assistente-ai` (sessione in URL, traccia tool per messaggio, "Azzera storico" a 2 step, 404 da `ApiError.status`), `ai_history_max_turns ≥ 0`. **CP3 chiuso (2026-10-21)**: light+dark approvati; fix `--destructive` dark (`d8a7de7`, contrasto 2.0→6.6:1, rettifica ADR-0026). Suite **331 verdi**, `alembic heads` = `0006`, `phase` `"14"` / `0.1.0-phase14`. **Chiusura (T10, 2026-10-23)**: review finale Opus 5.5 (0 Critical, 2 Important + 8 Minor): fix I2 (rilettura sessione con `populate_existing`, evita 500 se la sessione sparisce durante la risposta; test rosso→verde), M6 (adapter scarta turni assistant vuoti col loro user), M7 (`redact()` sul 502), M8a (test history + tool-call). **M5 parcheggiato** (id sessione riusato, debito 8). **Suite 347 verdi**, `alembic heads` = `0006`; upgrade head + downgrade fino a `0002` su DB scratch, 3 trigger FTS ricreati. **Gate arm64 sull'immagine finale: GO** (`pp-backend:arm64-t10`, DB vuoto scratch, `aarch64`): alembic 0001→0006, `/health` `phase:"14"`, `0.1.0-phase14` in `/openapi.json`, `ENABLE_FTS5` + virtual table fts5 di prova. |
 | Rimedio Drive — OAuth utente (post Blocco C) | ☑ fatto e mergiato in `master` (`e40d381`, non pushato), CP2 superato | ADR-0035, piano `docs/superpowers/plans/drive-oauth-plan.md`. Causa: una Service Account non ha quota e non scrive in un My Drive personale (probe → `quota_exceeded`). Soluzione: OAuth utente (refresh token, scope `drive.file`), cartella creata dall'app, Service Account dismessa. Eseguito in subagent-driven-development, review dopo ogni task: **T1** `drive.py` credenziali `from_authorized_user_file` + esiti `sa_*`→`auth_*` (781996b); **T2** config/router (`GOOGLE_OAUTH_TOKEN_PATH`, default vuoto; 8cf70d4); **T3** blacklist `google_oauth_token_path` (262f14e); **T4** `scripts/gdrive_oauth_setup.py` sul host (7298c81 + fix scrittura atomica/mode 0600 `63f4202` dopo 1 Important di review); **T5** hook pre-commit con marcatori quotati (3b21201); **T6** UI Settings/Backup (f404932); **T7** documenti. Suite 382 verdi + 2 skip (POSIX-only), `alembic heads` = `0006` (nessuna revision), nessuna nuova dipendenza nell'immagine. **CP1 superato** (contratto 12 esiti, script riletto). **CP2 dal vivo superato (2026-10-23)**: probe `ok`, `drive_uploaded: true`, rotazione retention su Drive, probe `ok` dopo lo spostamento della cartella. **T8** review finale whole-branch (Opus 5.5): 0 Critical, 2 Important documentali corretti + minor. Avviso "app non verificata": non comparso (domanda chiusa). Mergiato in `master` (`e40d381`, non pushato). Resta: revoca della vecchia chiave SA (utente). |
 | `debt-sweep` — rientro del debito tecnico (nessuna fase di roadmap) | ☑ fatto, mergiato (`c3e9283`), pushato e in produzione a `0007` (2026-10-24; §9 eseguita, verifica visiva ok) | Piano `docs/superpowers/plans/debt-sweep-plan.md`, ADR-0036 (logging) e ADR-0037 (`chat_sessions` AUTOINCREMENT). Subagent-driven-development, review dopo ogni task, review finale whole-branch con Opus 5.5. **T1** retention Drive: `trashed = false` + `_quote` condiviso (debito 9). **T2** logging: `LOG_LEVEL` (default INFO, fuori da `/settings`), pavimento WARNING su 8 nomi di terze parti verificati nell'immagine, fallback con warning, `logger.info` col conteggio del rebuild FTS (prima nell'app non esisteva alcun `logger.info`) (debito 4). **T3** hook pre-commit: process substitution al posto della pipe, SIGPIPE riprodotto su Git Bash (debito 10). **T4** script OAuth: pre-check directory, guardia `--out`=`--client-secrets`, timeout 300 s misurato con `time.monotonic()`, `google-auth-httplib2==0.2.0` verificata in venv di scratch (debito 11). **T5** revision `0007` (`chat_sessions` con `sqlite_autoincrement`, id mai riusati; deroga a `batch_alter_table` solo su quella tabella) + FK governate in `alembic/env.py` (OFF fuori transazione con rilettura ed errore esplicito, `foreign_key_check`, stato del chiamante ripristinato) + guardia sulla tabella temporanea residua (debito 8). **T6-T9** frontend: dialog accessibile (focus iniziale, Escape, trap con sentinelle, focus restore), errore di rete in italiano, `/insights` che degrada solo "Saldo per conto", proxy Vite sul pathname + `PP_PROXY_TARGET` (debiti 1, 2, 3, 6). **Fix da CP2** (verifica visiva dell'utente): dialog entro la viewport, riepilogo leggibile in Backup al posto del JSON con `main` a `min-w-0`, scrollbar a tema + `color-scheme`. Suite **447 verdi + 2 skip**, `alembic heads` = `0007`, `app.version` `0.1.0-phase14.1` (`phase` `"14"`). Prova generale di `0007` su copia del DB vivo nello stack `pp-debt`: integrity ok, `foreign_key_check` vuoto, conteggi invariati. Terza eccezione al gate "test preesistenti invariati" con ok dell'utente: `migrations_applied` 4→5 in `test_backup_router.py`. |
+| `data-ops` — Blocco 1 della roadmap F8-F14 bis (nessuna fase di roadmap) | ☑ fatto sul branch `data-ops`, **non mergiato**: merge, push e passo post-merge su `0008` solo su ok dell'utente (produzione ancora a `0007`) | Piano `docs/superpowers/plans/data-ops-plan.md` (§12 "Esito"), ADR-0038 e ADR-0039 `Accepted`. Subagent-driven-development, review dopo ogni task, review finale whole-branch con Opus (`Agent`, `model: "opus"`). **T1** `app/maintenance.py` (backup preventivo locale senza Drive né retention, refresh replica best-effort). **T2/T4b** revision `0008` (`account_aliases` + 4 trigger di esclusione nome-alias su `accounts`/`account_aliases`, ADR-0039 p.2; numero da fissare al merge, R-11/R-12). **T3** dedup per famiglia di hash (l'importer e `POST /transactions` confrontano l'hash base; `hash_dedup` mai riscritto, ADR-0005/0028). **T4** `GET /accounts/overview`, `POST /accounts/{id}/merge`, `DELETE /accounts/{id}`. **T4b** sezione di scrittura serializzata `maintenance.writer`/`exclusive` (un solo `threading.Lock` di processo, ADR-0038 p.6; guardia sul `Dockerfile` contro `--workers`). **T4c** istante dei turni di chat indipendente dalla risoluzione dell'orologio. **T5** `GET/DELETE /data/months/{ym}` (anteprima + `expected_count`, 409 con conteggi aggiornati). **T6** `POST /data/reset` con `confirm_text == "AZZERA"` (conserva conti, `display_name`, alias, settings e chat; mai `alembic_version` né `sqlite_sequence`). **T7** refresh della replica dopo la cancellazione di chat (**debito 7 chiuso**). **T8** regola 7 estesa ai path interni in `/backup` e `/health` (**debito 15 chiuso**, ADR-0038 p.9). **T9** restore di un backup a `0007` (applica la `0008`). **T10** proxy Vite `/data` + test contro le collisioni con `SPA_ROUTES`. **T10b** nove minor dei rinvii delle review. **T11-T13** frontend: `/conti` con unisci/elimina, "Zona pericolosa" in `/backup-restore` (mese con anteprima, azzeramento con `AZZERA`), riquadro 409 ed errore in vista nel form "Nuova transazione" a 375 px (**debito 12 chiuso**). **CP1 e CP2** superati sullo stack separato `pp-dataops` (8001, copia scratch del DB vivo). Ritocchi di CP2 (D1-D3, R-56..R-58): riepilogo del restore leggibile, pulsanti dei dialog con `Button`, etichette dell'anteprima in italiano. Suite **692 verdi + 2 skip**, `alembic heads` = `0008`, `phase` `"14"` / `app.version` `0.1.0-phase14.2`. Nessun tool AI nuovo. Guida utente: `docs/USER_GUIDE.md` ("Operazioni sui dati", R-30). |
 
 Legenda: ☐ da fare · ◐ in corso · ☑ fatto/verificato.
 
@@ -518,7 +519,7 @@ Emersi durante il Blocco C e **non** risolti da esso. Ognuno richiede un task pr
    OAuth utente; CP2 dal vivo superato il 2026-10-23, il debito si chiude con il merge.
 6. ☑ **CHIUSO in debt-sweep (T9, `610be0f`)** — **TODO `vite.config.ts`**: il bypass del proxy per `/backup-restore` non gestisce la query
    string (`TODO(Blocco-C)`). Oggi la pagina Backup non acquisisce query string, quindi è latente.
-7. **Replica Metabase non rigenerata dopo la cancellazione di chat** (`DELETE /ai/sessions` con
+7. ☑ **CHIUSO in data-ops (T7, `f81b8ac`, ADR-0038)** — **Replica Metabase non rigenerata dopo la cancellazione di chat** (`DELETE /ai/sessions` con
    `confirm: true` e `DELETE /ai/sessions/{id}`): la replica è una copia intera del DB e include `chat_sessions`/`chat_messages`;
    si rigenera solo dopo import e restore. Documentato in SECURITY.md; correggerlo è una scelta di
    prodotto (refresh costoso vs privacy), non un task meccanico.
@@ -545,7 +546,7 @@ Emersi durante il Blocco C e **non** risolti da esso. Ognuno richiede un task pr
 Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito documentato
 (la riga 7 sopra resta aperta, per scelta di prodotto):
 
-12. **Dialog "Nuova transazione" a 375 px**: il riquadro del conflitto 409 ("Inserisci comunque") e
+12. ☑ **CHIUSO in data-ops (T13, `cb77243`)** — **Dialog "Nuova transazione" a 375 px**: il riquadro del conflitto 409 ("Inserisci comunque") e
     l'errore di mutazione non scrollano in vista, né hanno `role="alert"`; con il corpo scrollato in
     fondo compaiono fuori schermo mentre Annulla/Salva restano fissi. Rimedio minimo: `ref` +
     `scrollIntoView({ block: 'nearest' })` + `role="alert"`.
@@ -553,8 +554,9 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     tutte le pagine (nessun layout mobile); la lista backup con "Restore" sfora per lo stesso motivo.
 14. **`Import.tsx`**: tre `<pre>` con `JSON.stringify` grezzo (righe 37, 74, 77) senza
     `whitespace-pre-wrap break-words`: stessa classe di difetto già corretta in Backup.
-15. **`POST /backup` espone `db_path` e `xlsx_path`** (path interni al container) nella risposta
+15. ☑ **CHIUSO in data-ops (T8, `38b37db`, ADR-0038 p.9)** — **`POST /backup` espone `db_path` e `xlsx_path`** (path interni al container) nella risposta
     HTTP. La UI ora non li mostra; resta da decidere se la regola 7 va estesa ai path.
+    Deciso: la regola 7 è estesa ai path interni (`/backup` e `/health`), con test `test_rule7_paths.py`.
 16. ☑ **CHIUSO (post review finale, ADR-0037 rettifica al p.3)** — `foreign_key_check` in `env.py`
     guardava tutto il DB a ogni esecuzione, anche senza migration da applicare: un riferimento
     pendente preesistente avrebbe mandato in loop il container all'avvio. Ora gira **solo se nel
@@ -595,10 +597,14 @@ Personal Portfolio (finanza personale, Docker). Fonte di verità: CLAUDE.md. Leg
 sotto → STOP e chiedi.
 
 STATO
-- PIANIFICATI il 2026-11-25 (ADR-0038..0041 Proposed, esecuzione non iniziata): Blocco 1 `data-ops`
-  (docs/superpowers/plans/data-ops-plan.md, si parte dal suo §11), poi Blocco 2 `ai-chat-ux` e
-  Blocco 3 `metabase-optional` (piani nella stessa cartella). master = 103d239 + commit docs del
-  piano, non pushati.
+- Blocco 1 `data-ops` ESEGUITO sul branch `data-ops` (T1-T14, CP1 e CP2 superati, review finale
+  Opus, ADR-0038 e ADR-0039 Accepted), NON mergiato: 692 test + 2 skip, alembic heads = 0008,
+  phase "14" / 0.1.0-phase14.2. Produzione ancora a 0007 e a 0.1.0-phase14.1. Merge, push, numero
+  della revision (R-11, R-12) e passaggio del DB vivo a 0008 solo su ok dell'utente, secondo §9 del
+  piano (docs/superpowers/plans/data-ops-plan.md). Poi Blocco 2 `ai-chat-ux` e Blocco 3
+  `metabase-optional` (ADR-0040/0041 Proposed, piani nella stessa cartella).
+  Nuovo con 0008: tabella `account_aliases` + 4 trigger; endpoint `/accounts/overview`,
+  `/accounts/{id}/merge`, `DELETE /accounts/{id}`, `/data/months/{ym}`, `/data/reset`.
 - master c3e9283 = Blocco C + rimedio Drive ADR-0035 + `debt-sweep` (ADR-0036/0037), mergiato --no-ff
   e PUSHATO su origin/master (2026-10-24). phase "14" / 0.1.0-phase14.1, 447 test + 2 skip,
   alembic heads = 0007. Il branch locale debt-sweep è eliminato. Push solo su richiesta esplicita.
@@ -622,8 +628,8 @@ STATO
   il doppione si unisce dalla UI dopo il Blocco 1). Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo. I backup
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
-- Debito ancora aperto ("Debito tecnico aperto"): 7, 12 e 15 assegnati al Blocco 1; 13, 14 e 17
-  restano; 18 (cartella OneDrive aziendale) da decidere con l'utente; il 16 è chiuso.
+- Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (sul branch, effettivi al merge);
+  13, 14 e 17 restano; 18 (cartella OneDrive aziendale) da decidere con l'utente; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)
@@ -648,6 +654,13 @@ TRAPPOLE
 - FTS5: PRAGMA compile_options + virtual table di prova, mai `SELECT fts5_version()`
 - test_fts_triggers.py è un canary: non invertirlo; una migration che ricrea transactions ricrea i 3 trigger
 - _alembic_config() in backup.py non passa alembic.ini
+- i 4 trigger di `account_aliases` (0008, ADR-0039 p.2: esclusione nome-alias su `accounts` e
+  `account_aliases`): un futuro `batch_alter_table` su `accounts` o `account_aliases` li CANCELLA
+  (`render_as_batch=True`). Chi tocca quelle tabelle ricrea i 4 trigger nella stessa revision e
+  aggiorna il test canarino (R-26)
+- sezione di scrittura serializzata (`maintenance.writer`, un `threading.Lock` di processo, ADR-0038
+  p.6): mai `--workers` > 1 nel Dockerfile (guardia in test); le operazioni di manutenzione
+  (merge, cancella mese, azzera, elimina conto) passano da lì e fanno prima il backup preventivo
 - alembic/env.py governa le FK per TUTTE le migration (OFF fuori transazione, rilettura, foreign_key_check,
   stato del chiamante ripristinato); un batch_alter_table su altre tabelle richiede una nuova deroga
   motivata (ADR-0037 p.2) e la stessa guardia sulla tabella temporanea residua di 0007

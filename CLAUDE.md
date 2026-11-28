@@ -42,8 +42,12 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: tre blocchi PIANIFICATI (2026-11-25), esecuzione non iniziata; produzione a `0007`.**
-Base: `master` `103d239` + commit docs del piano. ADR-0038..0041 `Proposed`. Ordine:
+**Fase corrente: Blocco 1 `data-ops` ESEGUITO sul branch `data-ops`, NON mergiato (2026-11-28);
+produzione ancora a `0007`.** Base: `master` `103d239`. T1-T14, CP1 e CP2 superati, review finale
+Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"` / `app.version`
+`0.1.0-phase14.2`; ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi sul branch. Merge, push,
+numero della revision (R-11, R-12) e passaggio del DB vivo a `0008` **solo su ok dell'utente**
+(piano §9). Blocchi in ordine (2 e 3 ancora pianificati, ADR-0040/0041 `Proposed`):
 1. **`data-ops`** — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (una revision, attesa `0008`), debiti 7, 12,
    15 (ADR-0038, ADR-0039): [docs/superpowers/plans/data-ops-plan.md](docs/superpowers/plans/data-ops-plan.md);
@@ -52,7 +56,7 @@ Base: `master` `103d239` + commit docs del piano. ADR-0038..0041 `Proposed`. Ord
 3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Si parte dal "Prompt di avvio EXEC" del Blocco 1 (§11 del piano). F7 resta parcheggiata.
+Dopo il merge del Blocco 1 si passa al Blocco 2. F7 resta parcheggiata.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
 (2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
