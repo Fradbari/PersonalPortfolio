@@ -77,10 +77,35 @@ interface ResetResult {
   backup_timestamp: string
 }
 
+// Contratto backend/app/routers/backup.py (POST /backup/restore).
+interface RestoreResult {
+  restored_from: string
+  migrations_applied: number
+}
+
 const RESET_PHRASE = 'AZZERA'
 const DATA_KEYS = ['accounts', 'transactions', 'insights', 'categories', 'categories-pending']
 
-function CountList({ title, counts }: { title: string; counts: Record<string, number> }) {
+const TYPE_LABELS: Record<string, string> = { expense: 'Uscite', income: 'Entrate' }
+const SOURCE_LABELS: Record<string, string> = {
+  my_finance: 'My Finance',
+  master_sheet: 'Storico',
+  manual: 'Manuale',
+}
+
+// "portfolio_backup_20260715_143022.db" -> "20260715_143022": la UI non mostra nomi di file.
+const restoredTimestamp = (restoredFrom: string) =>
+  restoredFrom.replace(/^portfolio_backup_/, '').replace(/\.db$/, '')
+
+function CountList({
+  title,
+  counts,
+  labels,
+}: {
+  title: string
+  counts: Record<string, number>
+  labels?: Record<string, string>
+}) {
   const entries = Object.entries(counts)
   return (
     <div>
@@ -91,7 +116,7 @@ function CountList({ title, counts }: { title: string; counts: Record<string, nu
         <ul className="list-disc pl-5">
           {entries.map(([k, n]) => (
             <li key={k} className="break-words">
-              {k}: {n}
+              {labels?.[k] ?? k}: {n}
             </li>
           ))}
         </ul>
@@ -138,8 +163,8 @@ export function Backup() {
       : 'Impossibile eseguire il test di connessione a Drive.'
     : null
 
-  const restoreMutation = useMutation({
-    mutationFn: (filename: string) => api.post('/backup/restore', { filename, confirm: true }),
+  const restoreMutation = useMutation<RestoreResult, Error, string>({
+    mutationFn: (filename: string) => api.post<RestoreResult>('/backup/restore', { filename, confirm: true }),
   })
 
   // --- Zona pericolosa (ADR-0038) ---
@@ -364,7 +389,16 @@ export function Backup() {
         })}
       </ul>
       {restoreMutation.data ? (
-        <p className="mt-3 break-words text-success">Restore completato: {JSON.stringify(restoreMutation.data)}</p>
+        <div role="status" aria-live="polite" className="mt-3 space-y-1 rounded border p-3 text-sm">
+          <p className="font-medium">Restore completato</p>
+          <p className="break-words">Backup ripristinato: {restoredTimestamp(restoreMutation.data.restored_from)}</p>
+          <p>
+            Migration applicate:{' '}
+            {restoreMutation.data.migrations_applied === 0
+              ? 'nessuna migration da applicare'
+              : restoreMutation.data.migrations_applied}
+          </p>
+        </div>
       ) : null}
       {restoreMutation.error ? (
         <p className="mt-3 break-words text-destructive">{(restoreMutation.error as Error).message}</p>
@@ -423,8 +457,8 @@ export function Backup() {
               </p>
               {preview.total > 0 ? (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <CountList title="Per tipo" counts={preview.by_type} />
-                  <CountList title="Per origine" counts={preview.by_source} />
+                  <CountList title="Per tipo" counts={preview.by_type} labels={TYPE_LABELS} />
+                  <CountList title="Per origine" counts={preview.by_source} labels={SOURCE_LABELS} />
                 </div>
               ) : (
                 <p className="text-muted-foreground">Nessuna transazione in questo mese.</p>
@@ -470,8 +504,8 @@ export function Backup() {
               Operazione distruttiva. Viene fatto un backup locale prima; per annullare si usa il restore.
             </AlertDialogDescription>
             <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-              <CountList title="Per tipo" counts={preview.by_type} />
-              <CountList title="Per origine" counts={preview.by_source} />
+              <CountList title="Per tipo" counts={preview.by_type} labels={TYPE_LABELS} />
+              <CountList title="Per origine" counts={preview.by_source} labels={SOURCE_LABELS} />
             </div>
             {monthError ? (
               <div
@@ -488,17 +522,22 @@ export function Backup() {
               </div>
             ) : null}
             <div className="mt-4 flex justify-end gap-2">
-              <AlertDialogCancel disabled={monthBusy} onClick={closeMonthDialog}>
-                Annulla
+              <AlertDialogCancel asChild>
+                <Button variant="outline" disabled={monthBusy} onClick={closeMonthDialog}>
+                  Annulla
+                </Button>
               </AlertDialogCancel>
-              <AlertDialogAction
-                disabled={monthBusy || preview.total === 0}
-                onClick={(e) => {
-                  e.preventDefault()
-                  deleteMonthMutation.mutate({ ym: preview.year_month, expected: preview.total })
-                }}
-              >
-                Elimina {preview.total}
+              <AlertDialogAction asChild>
+                <Button
+                  variant="destructive"
+                  disabled={monthBusy || preview.total === 0}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    deleteMonthMutation.mutate({ ym: preview.year_month, expected: preview.total })
+                  }}
+                >
+                  Elimina {preview.total}
+                </Button>
               </AlertDialogAction>
             </div>
           </AlertDialogContent>
@@ -556,17 +595,22 @@ export function Backup() {
               </div>
             ) : null}
             <div className="mt-4 flex justify-end gap-2">
-              <AlertDialogCancel disabled={resetBusy} onClick={closeResetDialog}>
-                Annulla
+              <AlertDialogCancel asChild>
+                <Button variant="outline" disabled={resetBusy} onClick={closeResetDialog}>
+                  Annulla
+                </Button>
               </AlertDialogCancel>
-              <AlertDialogAction
-                disabled={resetBusy || resetText !== RESET_PHRASE}
-                onClick={(e) => {
-                  e.preventDefault()
-                  if (resetText === RESET_PHRASE) resetMutation.mutate()
-                }}
-              >
-                Azzera i dati
+              <AlertDialogAction asChild>
+                <Button
+                  variant="destructive"
+                  disabled={resetBusy || resetText !== RESET_PHRASE}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    if (resetText === RESET_PHRASE) resetMutation.mutate()
+                  }}
+                >
+                  Azzera i dati
+                </Button>
               </AlertDialogAction>
             </div>
           </AlertDialogContent>

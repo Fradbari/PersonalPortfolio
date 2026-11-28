@@ -274,21 +274,26 @@ export function Accounts() {
               </div>
             ) : null}
             <div className="mt-4 flex justify-end gap-2">
-              <AlertDialogCancel disabled={busy} onClick={closeDialog}>
-                Annulla
+              <AlertDialogCancel asChild>
+                <Button variant="outline" disabled={busy} onClick={closeDialog}>
+                  Annulla
+                </Button>
               </AlertDialogCancel>
-              <AlertDialogAction
-                disabled={busy}
-                onClick={(e) => {
-                  e.preventDefault()
-                  if (pending.kind === 'merge') {
-                    mergeMutation.mutate({ sourceId: pending.source.id, targetId: pending.target.id })
-                  } else {
-                    deleteMutation.mutate({ id: pending.source.id })
-                  }
-                }}
-              >
-                {pending.kind === 'merge' ? 'Unisci' : 'Elimina'}
+              <AlertDialogAction asChild>
+                <Button
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    if (pending.kind === 'merge') {
+                      mergeMutation.mutate({ sourceId: pending.source.id, targetId: pending.target.id })
+                    } else {
+                      deleteMutation.mutate({ id: pending.source.id })
+                    }
+                  }}
+                >
+                  {pending.kind === 'merge' ? 'Unisci' : 'Elimina'}
+                </Button>
               </AlertDialogAction>
             </div>
           </AlertDialogContent>
