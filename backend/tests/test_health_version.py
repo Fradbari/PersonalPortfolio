@@ -21,5 +21,6 @@ def test_health_reports_phase_14():
 
 
 def test_app_version_matches_phase():
-    # debt-sweep e' un rientro di debito, non una fase: `phase` resta "14", la version porta ".1".
-    assert app.version == "0.1.0-phase14.1"
+    # debt-sweep (".1") e data-ops (".2") non sono fasi di roadmap: `phase` resta "14", la version
+    # porta il suffisso del blocco.
+    assert app.version == "0.1.0-phase14.2"
