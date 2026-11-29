@@ -757,3 +757,13 @@ def test_registry_still_has_exactly_four_tools_after_the_category_filter():
     assert len(TOOLS) == 4
     assert set(TOOLS) == expected
     assert {d["name"] for d in tool_declarations()} == expected
+
+
+def test_get_insights_type_description_tells_to_pass_income_for_income_categories():
+    # R-32: senza `type="income"` una categoria di entrata (cashback, rimborsi...) risulta vuota.
+    declarations = {d["name"]: d for d in tool_declarations()}
+    type_param = declarations["get_insights"]["parameters"]["properties"]["type"]
+
+    assert 'type="income"' in type_param["description"]
+    assert "categoria di entrata" in type_param["description"]
+    assert type_param["enum"] == ["expense", "income"]

@@ -250,7 +250,9 @@ def tool_declarations() -> list[dict]:
                     "type": {
                         "type": "string",
                         "enum": ["expense", "income"],
-                        "description": "Tipo transazione.",
+                        "description": (
+                            'Tipo transazione. Per una categoria di entrata va passato type="income".'
+                        ),
                     },
                 },
                 "required": [],
