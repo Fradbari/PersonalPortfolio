@@ -21,7 +21,7 @@ from app.db import Base, get_session
 from app.models import Settings
 from app.routers import ai as ai_router
 from app.routers import settings as settings_router
-from app.services.settings import get_effective, validate_ai_model
+from app.services.settings import _UNLISTED_AI_MODEL_MESSAGE, get_effective, validate_ai_model
 
 _KEY = "SENTINELLA-CHIAVE-AI-9f3a7c"
 _UNLISTED = "gemini-3.1-flash-lite"  # ben formato, default di produzione, fuori dall'allowlist
@@ -158,6 +158,8 @@ def test_validate_rejects_a_well_formed_name_outside_the_allowlist(name):
     with pytest.raises(ValueError) as excinfo:
         validate_ai_model(name)
 
+    # Ramo "fuori elenco" (non quello di formato: il regex accetta maiuscole e una lettera sola).
+    assert str(excinfo.value) == _UNLISTED_AI_MODEL_MESSAGE
     assert str(excinfo.value).startswith(_LISTED_MESSAGE_PREFIX)  # il frontend attribuisce il 422 al campo
     assert "gemini" not in str(excinfo.value)  # il valore ricevuto non ricompare
 

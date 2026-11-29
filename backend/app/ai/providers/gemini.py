@@ -356,7 +356,9 @@ class GeminiProvider(AIProvider):
                 if call_timeout is None:
                     # Scadenza esaurita prima di una chiamata del loop: errore di dominio distinto,
                     # nessun turno salvato (il router persiste solo dopo `answer()`).
-                    logger.warning("Scadenza globale per domanda esaurita all'iterazione %d", iteration)
+                    logger.warning(
+                        "Scadenza globale per domanda esaurita all'iterazione %d (modello %s)", iteration, model
+                    )
                     raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE)
                 create_kwargs: dict[str, Any] = {
                     "model": model,
@@ -412,6 +414,10 @@ class GeminiProvider(AIProvider):
                     classified = _classify_provider_exception(exc)
                     if deadline_timeout:
                         raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE) from None
+                    if len(chain) > 1 and iteration == 1 and _is_fallback_error(exc):
+                        # Catena `auto` esaurita da errori di ripiego (anche un 404 in coda, che da solo
+                        # sarebbe generico): "tutti falliti" = messaggio fisso 503 (review T8e I1).
+                        raise AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE) from None
                     raise classified from None
                 break
 
@@ -450,7 +456,7 @@ class GeminiProvider(AIProvider):
         # Irraggiungibile (il ramo `iteration == MAX_ITERATIONS` sopra ritorna
         # sempre prima che il for esca naturalmente) — difesa in profondita' contro
         # un futuro refactor che spezzasse il cap in modo silenzioso.
-        return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True, model=chain[model_index])
+        return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True, model=model)
 
     def _force_final_answer(
         self,

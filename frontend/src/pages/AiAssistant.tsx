@@ -659,6 +659,7 @@ export function AiAssistant() {
                   tools={m.tools_used ?? []}
                   model={
                     receivedAnswer !== null &&
+                    i === messages.length - 1 &&
                     receivedAnswer.data.session_id === answerSessionId &&
                     m.content === receivedAnswer.data.answer &&
                     messages[i - 1]?.content === receivedAnswer.q

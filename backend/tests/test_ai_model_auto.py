@@ -19,7 +19,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.ai.providers.gemini as gemini_module
 from app.ai.models import AUTO_CHAIN, AUTO_MODEL, MODEL_ALLOWLIST
-from app.ai.provider import AIAnswer, AIProvider, AIProviderDeadline, AIProviderUnavailable
+from app.ai.provider import AIAnswer, AIProvider, AIProviderDeadline, AIProviderError, AIProviderUnavailable
 from app.ai.providers.gemini import ASK_DEADLINE_SECONDS, GeminiProvider
 from app.db import Base, get_session
 from app.routers import ai as ai_router
@@ -133,24 +133,25 @@ def test_first_call_failure_moves_to_the_next_model(monkeypatch, class_name, sta
 
 
 @pytest.mark.parametrize(
-    "class_name,status",
+    "class_name,status,expected",
     [
-        ("InternalServerError", 504),
-        ("APITimeoutError", None),
-        ("APIConnectionError", None),
-        ("BadRequestError", 400),
-        ("AuthenticationError", 401),
-        ("PermissionDeniedError", 403),
+        ("InternalServerError", 504, AIProviderUnavailable),
+        ("APITimeoutError", None, AIProviderUnavailable),
+        ("APIConnectionError", None, AIProviderUnavailable),
+        ("BadRequestError", 400, AIProviderError),
+        ("AuthenticationError", 401, AIProviderError),
+        ("PermissionDeniedError", 403, AIProviderError),
     ],
 )
-def test_no_fallback_for_504_timeout_connection_or_client_errors(monkeypatch, class_name, status):
+def test_no_fallback_for_504_timeout_connection_or_client_errors(monkeypatch, class_name, status, expected):
     provider, interactions, _ = _provider(
         monkeypatch, _by_model({_FIRST: _sdk_exc(class_name, status), _SECOND: _text()})
     )
 
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(AIProviderError) as excinfo:
         provider.answer(_QUESTION, None)
 
+    assert type(excinfo.value) is expected  # classificazione invariata (review T8e M4)
     assert interactions.models == [_FIRST]  # nessun secondo modello, nessun secondo giro
     assert _EXC_TEXT not in str(excinfo.value)
 
@@ -159,9 +160,10 @@ def test_unexpected_response_shape_on_first_call_does_not_fall_back(monkeypatch)
     broken = SimpleNamespace(id="x", output_text="", steps=[SimpleNamespace(type="function_call")])
     provider, interactions, _ = _provider(monkeypatch, _by_model({_FIRST: broken, _SECOND: _text()}))
 
-    with pytest.raises(Exception):
+    with pytest.raises(AIProviderError) as excinfo:
         provider.answer(_QUESTION, None)
 
+    assert type(excinfo.value) is AIProviderError
     assert interactions.models == [_FIRST]
 
 
@@ -233,6 +235,34 @@ def test_all_models_failing_gives_the_fixed_unavailable_error_without_text(monke
     assert excinfo.value.__cause__ is None
     assert _EXC_TEXT not in caplog.text
     assert _QUESTION not in caplog.text
+
+
+def test_chain_exhausted_with_a_404_last_gives_the_fixed_unavailable_error(monkeypatch):
+    """Review T8e I1: un 404 in coda (modello ritirato) dopo un 503 e' "tutti falliti", non generico."""
+    provider, interactions, _ = _provider(
+        monkeypatch,
+        _by_model({_FIRST: _sdk_exc("InternalServerError", 503), _SECOND: _sdk_exc("NotFoundError", 404)}),
+    )
+
+    with pytest.raises(AIProviderError) as excinfo:
+        provider.answer(_QUESTION, None)
+
+    assert type(excinfo.value) is AIProviderUnavailable
+    assert interactions.models == [_FIRST, _SECOND]
+    assert excinfo.value.__cause__ is None
+
+
+def test_explicit_model_404_stays_generic(monkeypatch):
+    """Senza catena il 404 non cambia: errore generico, nessun ripiego ne' riclassificazione."""
+    provider, interactions, _ = _provider(
+        monkeypatch, _by_model({"gemini-explicit": _sdk_exc("NotFoundError", 404)}), model="gemini-explicit"
+    )
+
+    with pytest.raises(AIProviderError) as excinfo:
+        provider.answer(_QUESTION, None)
+
+    assert type(excinfo.value) is AIProviderError
+    assert interactions.models == ["gemini-explicit"]
 
 
 def test_fallback_log_has_only_class_status_and_model(monkeypatch, caplog):
