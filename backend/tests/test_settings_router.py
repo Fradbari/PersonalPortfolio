@@ -268,8 +268,10 @@ def test_main_app_boots_without_shadowing_app_config_settings(monkeypatch):
     (il router) nella riga `from app.routers import ...` di `main.py`
     sovrascriverebbe silenziosamente `from app.config import settings` (riga
     precedente) — errore che NON esplode all'import, solo al primo utilizzo
-    reale di `settings.backup_on_startup` (lifespan) o `settings.db_path`
-    (`/health`). Import reale del modulo + trigger di entrambi i path.
+    reale di `settings.backup_on_startup` (lifespan) o di un altro attributo di
+    `settings` (`/health`, che da data-ops T8 non legge più il path del DB:
+    regola 7 estesa, ADR-0038 p.9). Import reale del modulo + trigger di
+    entrambi i path.
 
     Da T5: il lifespan legge `backup_on_startup` via `get_effective`, che apre
     una `SessionLocal` reale puntata al `db_path` di default di
@@ -298,4 +300,4 @@ def test_main_app_boots_without_shadowing_app_config_settings(monkeypatch):
         resp = client.get("/health")
 
     assert resp.status_code == 200
-    assert "db_path" in resp.json()
+    assert resp.json() == {"status": "ok", "phase": "14"}  # niente db_path (regola 7 estesa, ADR-0038 p.9)

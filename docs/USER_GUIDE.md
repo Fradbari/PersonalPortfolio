@@ -373,7 +373,7 @@ sempre aggiornati all'ultima transazione importata.
 | Transazioni | `/transazioni` | Elenco paginato delle transazioni, con filtri, modifica e cancellazione. |
 | Import | `/import` | Caricamento file mensile "My Finance" e import storico (dry-run + commit). |
 | Categorie pending | `/categorie-pending` | Assegnazione manuale delle categorie non riconosciute automaticamente durante l'import. |
-| Conti | `/conti` | Elenco conti con possibilità di rinominare il nome visualizzato. |
+| Conti | `/conti` | Elenco conti con rinomina del nome visualizzato, unione di due conti ed eliminazione di un conto senza transazioni. |
 | Backup | `/backup-restore` | Esito dell'ultimo backup, backup manuale immediato, test di connessione a Google Drive, elenco backup disponibili, restore. |
 | Assistente AI | `/assistente-ai` | Domande in linguaggio naturale sui propri dati finanziari (solo lettura), con conversazioni salvate in locale e riprendibili. |
 
@@ -397,9 +397,9 @@ riporta automaticamente alla prima pagina. Da ogni riga si può:
 Nella pagina Conti (`/conti`) è mostrato l'elenco dei conti con il nome sorgente (quello che arriva
 dall'import) e il nome visualizzato. Cliccando "Rinomina" si può impostare un nome visualizzato
 personalizzato (`display_name`) per rendere l'etichetta più leggibile in dashboard e nell'elenco
-transazioni; il nome sorgente originale resta sempre visibile e non viene mai alterato. Non è presente una
-funzione di accorpamento conti: ogni conto sorgente resta un'entità distinta, si può solo rinominarne
-l'etichetta.
+transazioni; il nome sorgente originale resta sempre visibile e non viene mai alterato. Due conti si
+possono unire e un conto senza transazioni si può eliminare: passi, conseguenze e annullamento sono nella
+sezione "Operazioni sui dati" più sotto.
 
 ### Leggere gli insight/grafici
 
@@ -422,6 +422,65 @@ già imposto lato backend su `/backup/restore`, ADR-0018 punto 5): un primo clic
 per la transazione, timestamp per il backup) e un avviso esplicito di non reversibilità; solo un secondo
 clic, dentro la finestra di dialogo, esegue effettivamente la chiamata. In qualunque momento si può annullare
 senza effetti.
+
+### Operazioni sui dati: conti, mesi, azzeramento (e come si annullano)
+
+Quattro operazioni cambiano molti dati in un colpo solo: **unione di due conti** ed **eliminazione di un
+conto** (pagina Conti, `/conti`), **cancellazione di un mese** e **azzeramento dei dati** (pagina Backup,
+`/backup-restore`, riquadro rosso "Zona pericolosa"). Hanno tutte la stessa forma: una finestra di dialogo
+con le conseguenze, un pulsante rosso di conferma, un **backup preventivo** fatto prima di scrivere, e
+nessuna modifica se quel backup fallisce.
+
+**Unire due conti** (`/conti`)
+
+1. Sulla riga del conto da far sparire (la *sorgente*) scegli il conto che resta (il *target*) nel menu
+   "Scegli conto…" e premi "Unisci in…" (resta spento finché non scegli un target).
+2. La finestra elenca le conseguenze: le transazioni della sorgente passano al target; il nome sorgente
+   diventa un *alias* del target, quindi un import futuro con quel nome finisce sul target e non crea di
+   nuovo il doppione; l'eventuale nome visualizzato della sorgente si perde; gli alias già presenti sulla
+   sorgente passano al target.
+3. Conferma con "Unisci". Il messaggio di esito riporta il timestamp del backup preventivo.
+
+Le transazioni non vengono ricalcolate né duplicate: gli identificativi usati per riconoscere i duplicati
+non cambiano, quindi ricaricare lo stesso file di prima non reinserisce nulla.
+
+**Eliminare un conto** (`/conti`): il pulsante "Elimina" è attivo solo sui conti **senza transazioni**
+(sugli altri è spento: per quelli si usa l'unione). Eliminare toglie anche gli alias del conto; un import
+futuro con quei nomi creerà un conto nuovo. Se nel frattempo il conto ha ricevuto una transazione, la
+richiesta viene rifiutata (errore con il conteggio) e non cambia nulla.
+
+**Cancellare un mese** (`/backup-restore` → Zona pericolosa → "Elimina un mese")
+
+1. Scegli il mese e premi "Anteprima": vedi il totale delle transazioni e la ripartizione per tipo
+   (Uscite/Entrate) e per origine (My Finance, Storico, Manuale).
+2. Premi "Elimina N transazioni di AAAA-MM" (spento se il mese è vuoto) e conferma nella finestra.
+3. Se tra l'anteprima e la conferma il numero di transazioni è cambiato, l'operazione viene rifiutata, la
+   finestra mostra i conteggi aggiornati e va confermata di nuovo.
+
+**Azzerare tutti i dati** (`/backup-restore` → Zona pericolosa → "Azzera i dati…"): si conferma scrivendo
+`AZZERA` (maiuscolo, esatto: con `azzera` il pulsante resta spento). Vengono cancellati transazioni, batch
+di import, mappa categorie, categorie pending e categorie. **Restano** conti, alias, impostazioni e chat.
+
+**Come si annulla.** Il backup preventivo è la via d'uscita, e il suo timestamp compare nel messaggio di
+esito:
+
+1. In `/backup-restore`, nell'elenco "Backup disponibili", trova quel timestamp (il più recente è in cima).
+2. Premi "Restore" sulla sua riga e conferma.
+
+Il restore riporta il database **esattamente** a quel momento: perde tutto ciò che è cambiato **dopo**,
+non solo l'operazione da annullare (import, modifiche, transazioni manuali, chat fatte nel frattempo;
+l'alias creato da un'unione sparisce insieme al resto). Il backup fa tornare lo schema all'ultima versione
+(ADR-0034) e la replica di Metabase viene riallineata. Se dopo l'operazione hai lavorato ancora, valuta se ti
+conviene rifare a mano ciò che è stato perso.
+
+**Attenzione: i backup preventivi contano nella retention.** Non vengono ruotati quando li crei, ma ogni
+backup manuale (o all'avvio) conserva solo le `backup_retention` coppie più recenti **di tutta la cartella
+`backups/`**, preventivi compresi. Il valore si legge e si cambia in Impostazioni (`/impostazioni`; nella
+verifica del 2026-11-28 era `3`). Esempio con `3`: dopo un'unione, una cancellazione di mese e un azzeramento
+hai tre preventivi; il successivo "Backup ora" crea la quarta coppia e **cancella la più vecchia**, cioè il
+preventivo dell'unione. Se vuoi poter annullare un'operazione, prima di fare un backup manuale o riavviare
+con "backup all'avvio" attivo, o alzi `backup_retention`, o copi altrove la coppia `.db`/`.xlsx` che ti
+serve. I preventivi restano solo in locale: non vengono caricati su Google Drive.
 
 ### Rispetto a Metabase
 

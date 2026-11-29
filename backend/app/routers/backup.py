@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app import maintenance
 from app.backup import (
     BACKUP_PREFIX,
     apply_local_retention,
@@ -38,11 +39,6 @@ from app.services.settings import get_effective
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/backup", tags=["backup"])
-
-# Serializza i restore (ADR-0034 p.6): due restore paralleli sono gia' distruttivi oggi
-# (`engine.dispose()` + `shutil.copy2` senza protezione). Il lock avvolge tutti e quattro
-# i blocchi nella loro interezza, non i singoli step.
-_restore_lock = threading.Lock()
 
 # Un solo probe Drive alla volta (ADR-0031): scrive davvero sul Drive dell'utente.
 _probe_lock = threading.Lock()
@@ -175,8 +171,9 @@ def _drive_and_retention(result, drive: dict) -> dict:
     local_deleted = apply_local_retention(settings.backup_dir, backup_retention)
 
     return {
-        "db_path": result.db_path,
-        "xlsx_path": result.xlsx_path,
+        # Nessun path interno nella risposta (regola 7 estesa, ADR-0038 p.9): il timestamp
+        # identifica la coppia .db/.xlsx, e' lo stesso che compare in `GET /backup`.
+        "timestamp": result.timestamp,
         "row_count": result.row_count,
         "drive_uploaded": drive["uploaded"],
         "drive_error": drive["error"],
@@ -238,12 +235,20 @@ def restore(payload: RestoreRequest):
 
     # Ordine obbligato ADR-0034 p.1: copia -> upgrade -> rebuild FTS -> refresh replica.
     # Quattro blocchi try/except distinti (p.5): un except condiviso darebbe lo stesso
-    # messaggio a guasti con rimedio diverso. Tutti dentro un solo _restore_lock (p.6).
-    with _restore_lock:
+    # messaggio a guasti con rimedio diverso. Tutti dentro il lock di manutenzione (ADR-0034
+    # p.6, spostato in `app.maintenance` da ADR-0038 p.6): due restore paralleli sono gia'
+    # distruttivi (`engine.dispose()` + `shutil.copy2`), e il lock avvolge i quattro blocchi
+    # nella loro interezza, non i singoli step. `exclusive()`: stesso lock e stesso 503 della
+    # sezione di scrittura, ma SENZA transazione sul DB (ADR-0038 p.6): il restore sostituisce il
+    # file, una transazione aperta sul DB da sostituire non ha senso.
+    with maintenance.exclusive():
         try:
             restore_from_backup(engine, backup_db_path, settings.db_path)
         except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            # `str(exc)` contiene il path assoluto del backup: va nel log, non nel detail
+            # (regola 7 estesa, ADR-0038 p.9).
+            logger.warning("Restore: backup non trovato (timestamp richiesto: %s)", filename)
+            raise HTTPException(status_code=404, detail="Backup non trovato.") from exc
 
         try:
             migrations_applied = upgrade_schema_to_head()

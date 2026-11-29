@@ -87,6 +87,20 @@ branch**. Stack separato con questi valori:
 
 Avvio con `up -d --build backend` (Metabase mai avviata), chiusura con `down`.
 
+## Punti aperti prima dell'EXEC
+
+Registrati il 2026-11-27, durante l'EXEC 2 di `data-ops` (solo la nota: nessuna soluzione, nessun
+codice).
+
+- **Il modello non riceve la data corrente.** `SYSTEM_PROMPT` è una costante fissa in
+  `backend/app/ai/providers/gemini.py` (l.38, passata come `system_instruction` a l.156) e non
+  contiene alcuna data. Effetto osservato il 2026-11-27: alla domanda "questo mese" il modello ha
+  risposto con **maggio 2025**, cioè ha risolto il riferimento relativo con la data del proprio
+  addestramento.
+- **Da decidere in PLAN**, con **rettifica di ADR-0040** (il perimetro attuale di ADR-0040 non
+  copre il contesto temporale della conversazione). Finché la decisione non è presa, **il T0 di
+  questo piano si ferma**: non si apre il branch `ai-chat-ux`.
+
 ## 5. Task
 
 ### T0 — Branch e verifiche di partenza [main]

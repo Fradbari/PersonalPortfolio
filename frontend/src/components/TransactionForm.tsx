@@ -274,6 +274,17 @@ export function TransactionForm() {
     form.category_id !== '' &&
     form.account.trim() !== ''
 
+  // A 375 px il riquadro compare sotto la piega del pannello: lo si porta in vista
+  // senza spostare il focus (il focus trap del dialog resta intatto).
+  const conflictRef = useRef<HTMLDivElement>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (conflict) conflictRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [conflict])
+  useEffect(() => {
+    if (!conflict && mutationError) errorRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [conflict, mutationError])
+
   if (!open) {
     return (
       <Button ref={triggerRef} size="sm" onClick={() => setOpen(true)}>
@@ -465,6 +476,8 @@ export function TransactionForm() {
 
             {conflict ? (
               <div
+                ref={conflictRef}
+                role="alert"
                 className={cn(
                   'col-span-full min-w-0 break-words rounded border px-3 py-2 text-sm',
                   conflict.reason === 'ordinal_exhausted'
@@ -505,7 +518,11 @@ export function TransactionForm() {
                 ) : null}
               </div>
             ) : mutationError ? (
-              <p className="col-span-full break-words text-sm text-destructive">
+              <p
+                ref={errorRef}
+                role="alert"
+                className="col-span-full break-words text-sm text-destructive"
+              >
                 {mutationError.message}
               </p>
             ) : null}

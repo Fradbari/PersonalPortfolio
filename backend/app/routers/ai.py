@@ -35,6 +35,7 @@ from app.ai.provider import (
     ChatTurn,
     get_provider,
 )
+from app import maintenance
 from app.db import get_session
 from app.drive import redact
 from app.models import ChatMessage, ChatSession
@@ -80,6 +81,21 @@ class QueryRequest(BaseModel):
         return value
 
 
+def _next_turn_instant(session: Session) -> datetime:
+    """Istante del prossimo turno: `max(utcnow(), ultimo created_at + 1 µs)`.
+
+    L'ordine di messaggi e sessioni si legge da `created_at`/`updated_at`: con un
+    orologio a risoluzione grossa (Windows), o che torna indietro, due turni
+    avrebbero lo stesso istante o uno precedente. Il massimo e' sui messaggi di
+    TUTTE le sessioni, perche' l'elenco ordina per `updated_at` fra sessioni
+    diverse. Nessuna sleep, nessun `>=` sui test (ADR-0032, nota 2026-11-26)."""
+    now = datetime.utcnow()
+    last = session.scalar(select(func.max(ChatMessage.created_at)))
+    if last is not None and now <= last:
+        now = last + timedelta(microseconds=1)
+    return now
+
+
 @router.post("/ai/query")
 def query(
     body: QueryRequest,
@@ -107,47 +123,52 @@ def query(
         for tc in answer.tool_calls
     ]
 
-    now = datetime.utcnow()
-    # Rilettura che bypassa davvero l'identity map (`populate_existing` + SELECT,
-    # non `session.get`): se la sessione e' stata cancellata da un'altra richiesta
-    # mentre il provider rispondeva, un oggetto ORM ancora vivo nella identity map
-    # farebbe credere che esista (poi 500 al flush). Comportamento approvato al CP1:
-    # nessun errore, la risposta finisce in una NUOVA sessione.
-    chat = None
-    if body.session_id is not None:
-        chat = session.scalars(
-            select(ChatSession)
-            .where(ChatSession.id == body.session_id)
-            .execution_options(populate_existing=True)
-        ).one_or_none()
-    if chat is None:
-        title = body.question.strip()
-        if len(title) > _TITLE_MAX:
-            title = title[:_TITLE_MAX] + "…"
-        chat = ChatSession(title=title, created_at=now, updated_at=now)
-        session.add(chat)
-        session.flush()
-    session.add(
-        ChatMessage(
-            session_id=chat.id, role="user", content=body.question,
-            tools_json=None, truncated=False, created_at=now,
+    # La chiamata al provider e' finita ed e' FUORI dalla sezione (puo' durare decine di secondi e
+    # non deve tenere il lock). Qui sotto, sotto lo stesso lock: istante del turno (letto dal
+    # massimo dei `created_at`), rilettura della sessione e scrittura dei due messaggi (ADR-0038 p.6).
+    with maintenance.writer(session):
+        now = _next_turn_instant(session)
+        # Rilettura che bypassa davvero l'identity map (`populate_existing` + SELECT,
+        # non `session.get`): se la sessione e' stata cancellata da un'altra richiesta
+        # mentre il provider rispondeva, un oggetto ORM ancora vivo nella identity map
+        # farebbe credere che esista (poi 500 al flush). Comportamento approvato al CP1:
+        # nessun errore, la risposta finisce in una NUOVA sessione.
+        chat = None
+        if body.session_id is not None:
+            chat = session.scalars(
+                select(ChatSession)
+                .where(ChatSession.id == body.session_id)
+                .execution_options(populate_existing=True)
+            ).one_or_none()
+        if chat is None:
+            title = body.question.strip()
+            if len(title) > _TITLE_MAX:
+                title = title[:_TITLE_MAX] + "…"
+            chat = ChatSession(title=title, created_at=now, updated_at=now)
+            session.add(chat)
+            session.flush()
+        chat_id = chat.id
+        session.add(
+            ChatMessage(
+                session_id=chat_id, role="user", content=body.question,
+                tools_json=None, truncated=False, created_at=now,
+            )
         )
-    )
-    session.add(
-        ChatMessage(
-            session_id=chat.id, role="assistant", content=answer.text,
-            tools_json=json.dumps(tools_used), truncated=answer.truncated,
-            created_at=now + timedelta(microseconds=1),
+        session.add(
+            ChatMessage(
+                session_id=chat_id, role="assistant", content=answer.text,
+                tools_json=json.dumps(tools_used), truncated=answer.truncated,
+                created_at=now + timedelta(microseconds=1),
+            )
         )
-    )
-    chat.updated_at = now + timedelta(microseconds=1)
-    session.commit()
+        chat.updated_at = now + timedelta(microseconds=1)
+        session.commit()
 
     return {
         "answer": answer.text,
         "tools_used": tools_used,
         "truncated": answer.truncated,
-        "session_id": chat.id,
+        "session_id": chat_id,
     }
 
 
@@ -213,6 +234,8 @@ def delete_chat_session(session_id: int, session: Session = Depends(get_session)
     session.execute(delete(ChatMessage).where(ChatMessage.session_id == session_id))
     session.execute(delete(ChatSession).where(ChatSession.id == session_id))
     session.commit()
+    # Debito 7 (ADR-0038 p.10): la replica Metabase non deve conservare chat cancellate.
+    maintenance.refresh_replica_best_effort()
     return Response(status_code=204)
 
 
@@ -233,4 +256,6 @@ def delete_all_sessions(
     deleted_messages = session.execute(delete(ChatMessage)).rowcount
     deleted_sessions = session.execute(delete(ChatSession)).rowcount
     session.commit()
+    # Debito 7 (ADR-0038 p.10): vedi `delete_chat_session`.
+    maintenance.refresh_replica_best_effort()
     return {"deleted_sessions": deleted_sessions, "deleted_messages": deleted_messages}

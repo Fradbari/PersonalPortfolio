@@ -67,8 +67,11 @@ def test_backup_now_creates_local_files_and_skips_drive(tmp_path, monkeypatch):
     assert body["row_count"] == 1
     assert body["drive_uploaded"] is False
     assert body["drive_error"] is not None
-    assert os.path.exists(body["db_path"])
-    assert os.path.exists(body["xlsx_path"])
+    # Regola 7 estesa (ADR-0038 p.9): nessun path nella risposta, solo il timestamp.
+    assert "db_path" not in body and "xlsx_path" not in body
+    backup_dir = tmp_path / "backups"
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.db")
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.xlsx")
 
 
 def test_list_backups_returns_created_timestamp(tmp_path, monkeypatch):
@@ -84,7 +87,7 @@ def test_list_backups_returns_created_timestamp(tmp_path, monkeypatch):
 def test_restore_requires_confirm_true(tmp_path, monkeypatch):
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     resp = client.post("/backup/restore", json={"filename": filename, "confirm": False})
 
@@ -94,7 +97,7 @@ def test_restore_requires_confirm_true(tmp_path, monkeypatch):
 def test_restore_overwrites_live_db(tmp_path, monkeypatch):
     client, engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     Session = sessionmaker(bind=engine, future=True)
     with Session() as session:
@@ -231,9 +234,9 @@ def test_restore_runs_migrations_and_reports_applied(tmp_path, monkeypatch):
 
     assert resp.status_code == 200
     body = resp.json()
-    # 0002 -> head = 0003, 0004, 0005, 0006, 0007 (catena lineare corrente). Se una migration futura
+    # 0002 -> head = 0003, 0004, 0005, 0006, 0007, 0008 (catena lineare corrente). Se una migration futura
     # venisse aggiunta, questo valore cambia: e' un segnale voluto, non un test fragile.
-    assert body["migrations_applied"] == 5
+    assert body["migrations_applied"] == 6
     assert "schema_note" in body
 
     live_db_path = tmp_path / "live.db"
@@ -284,7 +287,7 @@ def test_restore_from_head_backup_reports_zero_migrations(tmp_path, monkeypatch)
     = 0, nessun `schema_note`."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
 
@@ -300,7 +303,7 @@ def test_restore_migration_failure_returns_case1_message(tmp_path, monkeypatch):
     caso rebuild."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     def boom():
         raise RuntimeError("alembic esplode")
@@ -322,7 +325,7 @@ def test_restore_rebuild_failure_returns_case2_message(tmp_path, monkeypatch):
     indistinguibili da fuori."""
     client, _engine = _build_test_app(tmp_path, monkeypatch)
     created = client.post("/backup").json()
-    filename = os.path.basename(created["db_path"])
+    filename = f"portfolio_backup_{created['timestamp']}.db"
 
     def boom(_engine):
         raise RuntimeError("rebuild esplode")
@@ -505,3 +508,83 @@ def test_gdrive_test_releases_lock_when_probe_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(backup_router, "run_gdrive_probe", drive_module.run_gdrive_probe)
     resp = client.post("/backup/gdrive-test")
     assert resp.status_code == 200 and resp.json()["ok"] is True
+
+
+# ---- data-ops T9: restore di un backup a 0007 (ADR-0034 p.4, ADR-0039) ----
+
+
+def test_restore_from_0007_backup_applies_account_aliases_migration(tmp_path, monkeypatch):
+    """Un backup a 0007 (pre-data-ops) restaurato viene portato a head con UNA migration
+    (0008): `account_aliases` esiste e e' vuota, i 3 trigger FTS e i 4 trigger di
+    `account_aliases` sono presenti sul file live, i conteggi di transazioni e chat sono
+    invariati. Il restore gira dentro `maintenance.exclusive()` (T4b)."""
+    client, _engine = _build_test_app(tmp_path, monkeypatch)
+    backup_dir = tmp_path / "backups"
+    filename = _make_backup_at_revision(backup_dir, "0007", "20200103_000000")
+
+    # Premessa del fixture: a 0007 la tabella di 0008 NON c'e' (altrimenti il test e' vacuo).
+    bconn = sqlite3.connect(backup_dir / filename)
+    try:
+        assert bconn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'account_aliases'"
+        ).fetchone()[0] == 0
+        assert bconn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0007"
+        for i in range(3):
+            bconn.execute(
+                "INSERT INTO transactions (date, amount, currency, type, category_raw, account, source, hash_dedup) "
+                "VALUES (?, ?, 'EUR', 'expense', 'Bkp', 'principale', 'my_finance', ?)",
+                (f"2026-03-0{i + 1}", 5.0 + i, f"h0007_{i}"),
+            )
+        bconn.execute(
+            "INSERT INTO chat_sessions (title, created_at, updated_at) "
+            "VALUES ('Sessione 0007', '2026-03-01 10:00:00', '2026-03-01 10:00:00')"
+        )
+        session_id = bconn.execute("SELECT id FROM chat_sessions").fetchone()[0]
+        for role, content in (("user", "domanda"), ("assistant", "risposta")):
+            bconn.execute(
+                "INSERT INTO chat_messages (session_id, role, content, created_at) "
+                "VALUES (?, ?, ?, '2026-03-01 10:00:01')",
+                (session_id, role, content),
+            )
+        bconn.commit()
+    finally:
+        bconn.close()
+
+    resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["migrations_applied"] == 1
+    assert "schema_note" in body
+
+    conn = sqlite3.connect(tmp_path / "live.db")
+    try:
+        head = _head_revision()
+        assert head != "0007"  # il test ha senso solo se esiste una migration oltre 0007
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == head
+        assert conn.execute("SELECT COUNT(*) FROM account_aliases").fetchone()[0] == 0
+
+        triggers = {
+            r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+        }
+        assert {
+            "trg_transactions_fts_insert",
+            "trg_transactions_fts_delete",
+            "trg_transactions_fts_update",
+        } <= triggers
+        assert {
+            "trg_account_aliases_insert_name_clash",
+            "trg_account_aliases_update_name_clash",
+            "trg_accounts_insert_alias_clash",
+            "trg_accounts_update_alias_clash",
+        } <= triggers
+
+        # Dati del backup intatti (il live originale, con la riga "h1", e' stato sostituito).
+        assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT COUNT(*) FROM transactions WHERE hash_dedup LIKE 'h0007_%'"
+        ).fetchone()[0] == 3
+        assert conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 2
+    finally:
+        conn.close()

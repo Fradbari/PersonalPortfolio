@@ -2,9 +2,10 @@
 `POST /import/historical/dry-run` + `POST /import/historical/commit` — upload master
 sheet storico `.xlsx` (Fase 2, ADR-0015).
 
-Flusso comune: parse -> dedup hash batch (ADR-0005) -> category mapper + reconciliation
-queue (ADR-0006/ADR-0013) -> conti as-is -> ImportBatch audit -> commit -> replica
-read-only atomica per Metabase (ADR-0004, best-effort).
+Flusso comune: parse -> dedup hash batch per famiglia di nomi del conto (ADR-0005,
+ADR-0039 p.3-5) -> category mapper + reconciliation queue (ADR-0006/ADR-0013) -> conti
+as-is, risolti al nome canonico se sono alias di un conto unito (ADR-0039) -> ImportBatch
+audit -> commit -> replica read-only atomica per Metabase (ADR-0004, best-effort).
 
 Storico: il dry-run gira su un **DB temporaneo effimero** (SQLite in-memory, schema creato
 via `Base.metadata.create_all`, nessuna revision Alembic) — mai tocca `data/portfolio.db`
@@ -14,16 +15,25 @@ from __future__ import annotations
 
 import io
 import logging
-import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.db import Base, get_session, refresh_read_only_replica
+from app import maintenance
+from app.db import Base, get_session
 from app.ingestion.master_sheet_parser import parse_master_sheet_xlsx
 from app.ingestion.my_finance_parser import parse_my_finance_xlsx
-from app.ingestion.reconciliation import compute_hash_dedup, get_or_create_account, resolve_category
+from app.ingestion.reconciliation import (
+    ACCOUNT_ALIAS_CONFLICT_DETAIL,
+    account_name_family,
+    compute_hash_dedup,
+    get_or_create_account,
+    is_account_alias_conflict,
+    resolve_account_name,
+    resolve_category,
+)
 from app.models import CategoryPending, ImportBatch, Transaction
 from app.services.settings import get_effective
 
@@ -33,6 +43,74 @@ router = APIRouter(prefix="/import", tags=["import"])
 
 SOURCE = "my_finance"
 HISTORICAL_SOURCE = "master_sheet"
+
+# Variabili massime per ogni `.in_()` del dedup. Le build vecchie di SQLite limitano a 999
+# (SQLITE_MAX_VARIABLE_NUMBER) e la famiglia di hash (ADR-0039 p.5) moltiplica gli hash per
+# riga: 400 righe con 3 nomi sono gia' 1200 valori.
+IN_CHUNK_SIZE = 900
+
+
+def _find_existing_hashes(session: Session, hashes) -> set[str]:
+    """Quali di `hashes` sono gia' in `transactions.hash_dedup`. Match esatto, quindi un hash
+    con suffisso `#n` (ripetizione manuale voluta, ADR-0028) non corrisponde mai a un hash base.
+    Query a blocchi da `IN_CHUNK_SIZE` (ADR-0005: batch, non per-riga)."""
+    unique = list(dict.fromkeys(hashes))
+    found: set[str] = set()
+    for start in range(0, len(unique), IN_CHUNK_SIZE):
+        chunk = unique[start : start + IN_CHUNK_SIZE]
+        found.update(
+            session.execute(select(Transaction.hash_dedup).where(Transaction.hash_dedup.in_(chunk))).scalars()
+        )
+    return found
+
+
+def _raw_row_hash(row: dict) -> str:
+    """Hash che si salva per la riga: calcolato sul nome RAW del file, mai sul canonico
+    (ADR-0039 p.3-4). Esplicito, non `family_hashes[0]` (R-16): non dipende dall'ordine della famiglia."""
+    return compute_hash_dedup(row["date"], row["amount"], row["category_raw"], row["account_raw"], row["type"])
+
+
+def _account_conflict_409(exc: IntegrityError) -> HTTPException | None:
+    """409 a messaggio fisso se `exc` e' un trigger di esclusione nome-conto / alias (ADR-0039 p.2),
+    `None` per ogni altro `IntegrityError`. Il detail e' una stringa semplice (l'UI la mostra)."""
+    if is_account_alias_conflict(exc):
+        return HTTPException(status_code=409, detail=ACCOUNT_ALIAS_CONFLICT_DETAIL)
+    return None
+
+
+def _prepare_dedup(
+    session: Session, rows: list[dict]
+) -> tuple[dict[str, str], list[list[str]], set[str]]:
+    """Risoluzione dei nomi e dedup per famiglia di hash, comune ai due importer (ADR-0039 p.3-5).
+
+    Ritorna `(canonical_by_raw, family_hashes, existing_hashes)`:
+    - `canonical_by_raw`: nome raw -> nome canonico del conto, risolto una sola volta per
+      nome raw distinto del batch (famiglia e canonico stanno in una cache locale al batch);
+    - `family_hashes`: per ogni riga, gli hash di tutta la famiglia del suo conto. `compute_hash_dedup`
+      e' invariata: cambia solo il nome passato. Il primo e' sempre quello del nome RAW del file,
+      che e' anche l'hash che si salva se la riga viene importata;
+    - `existing_hashes`: quelli, tra tutti gli hash delle famiglie, gia' presenti nel DB (una sola
+      query a blocchi).
+    Una riga e' duplicata se UN hash della sua famiglia e' in `existing_hashes`.
+    """
+    canonical_by_raw: dict[str, str] = {}
+    family_by_raw: dict[str, list[str]] = {}
+    for row in rows:
+        raw = row["account_raw"]
+        if raw not in family_by_raw:
+            canonical = resolve_account_name(session, raw)  # una sola risoluzione per nome raw (R-15)
+            canonical_by_raw[raw] = canonical
+            family_by_raw[raw] = account_name_family(session, raw, canonical)  # [raw, canonico, *alias]
+
+    family_hashes = [
+        [
+            compute_hash_dedup(row["date"], row["amount"], row["category_raw"], name, row["type"])
+            for name in family_by_raw[row["account_raw"]]
+        ]
+        for row in rows
+    ]
+    existing_hashes = _find_existing_hashes(session, (h for hashes in family_hashes for h in hashes))
+    return canonical_by_raw, family_hashes, existing_hashes
 
 
 @router.post("/my-finance")
@@ -46,17 +124,27 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     except Exception as exc:  # file non è un export My Finance valido (sheet/colonne mancanti, ecc.)
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
-    hashes = [
-        compute_hash_dedup(r["date"], r["amount"], r["category_raw"], r["account_raw"], r["type"])
-        for r in rows
-    ]
+    # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e
+    # scritture stanno sotto lo stesso lock (ADR-0038 p.6): un merge non puo' infilarsi in mezzo.
+    with maintenance.writer(session):
+        try:
+            result = _import_my_finance_rows(session, rows, file.filename)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            conflict = _account_conflict_409(exc)
+            if conflict is not None:
+                raise conflict from exc
+            raise
+        maintenance.refresh_replica_best_effort()
 
-    # Dedup: una sola query batch, non per-riga (ADR-0005).
-    existing_hashes: set[str] = set()
-    if hashes:
-        existing_hashes = set(
-            session.execute(select(Transaction.hash_dedup).where(Transaction.hash_dedup.in_(hashes))).scalars()
-        )
+    return {**result, "skipped_invalid_rows": skipped_invalid_rows}
+
+
+def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -> dict:
+    """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa."""
+    # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
+    canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
 
     # Categorie già in coda pending PRIMA di questo batch: usate per distinguere le
     # pending "nuove" (create in questo batch) da quelle già note da import precedenti.
@@ -64,7 +152,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
         session.execute(select(CategoryPending.source_name).where(CategoryPending.source == SOURCE)).scalars()
     )
 
-    batch = ImportBatch(source=SOURCE, filename=file.filename, row_count=0)
+    batch = ImportBatch(source=SOURCE, filename=filename, row_count=0)
     session.add(batch)
     session.flush()  # assegna batch.id
 
@@ -74,8 +162,8 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     category_cache: dict[str, int | None] = {}
     known_accounts: set[str] = set()
 
-    for row, row_hash in zip(rows, hashes):
-        if row_hash in existing_hashes:
+    for row, row_family_hashes in zip(rows, family_hashes):
+        if any(h in existing_hashes for h in row_family_hashes):
             skipped_duplicates += 1
             continue
 
@@ -89,11 +177,15 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
                 pending_categories.append(category_raw)
                 pending_before.add(category_raw)  # non ricontare nello stesso batch
 
-        account_raw = row["account_raw"]
-        if account_raw not in known_accounts:
-            get_or_create_account(session, account_raw)
-            known_accounts.add(account_raw)
+        # Il conto si risolve al canonico PRIMA di get_or_create_account: un nome vecchio
+        # (alias di un conto unito) non ricrea il conto. `transactions.account` riceve il
+        # canonico, `hash_dedup` resta quello del nome RAW del file (ADR-0039 p.3-4).
+        account = canonical_by_raw[row["account_raw"]]
+        if account not in known_accounts:
+            get_or_create_account(session, account)
+            known_accounts.add(account)
 
+        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -102,7 +194,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
                 type=row["type"],
                 category_id=category_id,
                 category_raw=category_raw,
-                account=account_raw,
+                account=account,
                 comment=row["comment"],
                 tag=row["tag"],
                 source=SOURCE,
@@ -110,25 +202,18 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
                 hash_dedup=row_hash,
             )
         )
-        # Evita che due righe con lo stesso hash nello stesso file (stessi campi stabili,
-        # trade-off accettato in ADR-0005) tentino un doppio insert e violino l'unique
-        # constraint: la seconda viene trattata come duplicato.
+        # Evita che due righe con la stessa famiglia nello stesso file (stessi campi stabili,
+        # trade-off accettato in ADR-0005; con alias anche due nomi dello stesso conto unito,
+        # ADR-0039 p.5) tentino un doppio insert e violino l'unique constraint: la seconda
+        # viene trattata come duplicato. Entra l'hash del nome raw, quello che si salva.
         existing_hashes.add(row_hash)
         imported += 1
 
     batch.row_count = imported
-    session.commit()
-
-    try:
-        refresh_read_only_replica()
-    except (OSError, sqlite3.Error) as exc:
-        logger.warning("Replica read-only non aggiornata (ADR-0004, non bloccante): %s", exc)
-
     return {
         "import_batch_id": batch.id,
         "imported": imported,
         "skipped_duplicates": skipped_duplicates,
-        "skipped_invalid_rows": skipped_invalid_rows,
         "pending_categories": pending_categories,
     }
 
@@ -142,17 +227,9 @@ def _ingest_master_sheet_rows(session: Session, rows: list[dict], batch: ImportB
     le righe (dict originali, non gli oggetti ORM) effettivamente importate, usate per
     l'aggregazione mensile della quadratura.
     """
-    hashes = [
-        compute_hash_dedup(r["date"], r["amount"], r["category_raw"], r["account_raw"], r["type"])
-        for r in rows
-    ]
-
-    # Dedup: una sola query batch, non per-riga (ADR-0005).
-    existing_hashes: set[str] = set()
-    if hashes:
-        existing_hashes = set(
-            session.execute(select(Transaction.hash_dedup).where(Transaction.hash_dedup.in_(hashes))).scalars()
-        )
+    # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
+    # Sul DB effimero del dry-run `account_aliases` e' vuota: la famiglia e' il solo nome raw.
+    canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
 
     pending_before: set[str] = set(
         session.execute(
@@ -167,8 +244,8 @@ def _ingest_master_sheet_rows(session: Session, rows: list[dict], batch: ImportB
     known_accounts: set[str] = set()
     imported_rows: list[dict] = []  # per la quadratura mensile (solo righe REALMENTE importate)
 
-    for row, row_hash in zip(rows, hashes):
-        if row_hash in existing_hashes:
+    for row, row_family_hashes in zip(rows, family_hashes):
+        if any(h in existing_hashes for h in row_family_hashes):
             skipped_duplicates += 1
             continue
 
@@ -182,11 +259,13 @@ def _ingest_master_sheet_rows(session: Session, rows: list[dict], batch: ImportB
                 pending_categories.append(category_raw)
                 pending_before.add(category_raw)  # non ricontare nello stesso batch
 
-        account_raw = row["account_raw"]
-        if account_raw not in known_accounts:
-            get_or_create_account(session, account_raw)
-            known_accounts.add(account_raw)
+        # Canonico prima di get_or_create_account; `hash_dedup` resta quello del nome raw.
+        account = canonical_by_raw[row["account_raw"]]
+        if account not in known_accounts:
+            get_or_create_account(session, account)
+            known_accounts.add(account)
 
+        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -195,14 +274,15 @@ def _ingest_master_sheet_rows(session: Session, rows: list[dict], batch: ImportB
                 type=row["type"],
                 category_id=category_id,
                 category_raw=category_raw,
-                account=account_raw,
+                account=account,
                 comment=row["comment"],
                 source=HISTORICAL_SOURCE,
                 import_batch_id=batch.id if batch is not None else None,
                 hash_dedup=row_hash,
             )
         )
-        # Evita doppio insert nello stesso file per righe con hash identico (ADR-0005).
+        # Evita doppio insert nello stesso file per righe con la stessa famiglia (ADR-0005,
+        # ADR-0039 p.5): entra l'hash del nome raw, quello che si salva.
         existing_hashes.add(row_hash)
         imported += 1
         imported_rows.append(row)
@@ -297,17 +377,22 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
-    batch = ImportBatch(source=HISTORICAL_SOURCE, filename=file.filename, row_count=0)
-    session.add(batch)
-    session.flush()  # assegna batch.id
+    # Parsing fuori dalla sezione; letture decisionali e scritture sotto lo stesso lock (ADR-0038 p.6).
+    with maintenance.writer(session):
+        try:
+            batch = ImportBatch(source=HISTORICAL_SOURCE, filename=file.filename, row_count=0)
+            session.add(batch)
+            session.flush()  # assegna batch.id
 
-    stats = _ingest_master_sheet_rows(session, parsed["rows"], batch=batch)
-    session.commit()
-
-    try:
-        refresh_read_only_replica()
-    except (OSError, sqlite3.Error) as exc:
-        logger.warning("Replica read-only non aggiornata (ADR-0004, non bloccante): %s", exc)
+            stats = _ingest_master_sheet_rows(session, parsed["rows"], batch=batch)
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            conflict = _account_conflict_409(exc)
+            if conflict is not None:
+                raise conflict from exc
+            raise
+        maintenance.refresh_replica_best_effort()
 
     return {
         "import_batch_id": batch.id,

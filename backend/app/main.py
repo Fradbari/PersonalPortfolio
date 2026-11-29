@@ -14,7 +14,7 @@ from app.config import settings
 from app.db import engine
 from app.drive import redact
 from app.logging_config import configure_logging
-from app.routers import accounts, ai, backup, categories, imports, insights, settings as settings_router, transactions
+from app.routers import accounts, ai, backup, categories, data, imports, insights, settings as settings_router, transactions
 from app.services.search import fts_available, rebuild_fts_index, sqlite_has_fts5
 from app.services.settings import get_effective
 
@@ -89,13 +89,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.1", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.2", lifespan=lifespan)
 
 app.include_router(imports.router)
 app.include_router(categories.router)
 app.include_router(backup.router)
 app.include_router(transactions.router)
 app.include_router(accounts.router)
+app.include_router(data.router)
 app.include_router(insights.router)
 app.include_router(ai.router)
 app.include_router(settings_router.router)
@@ -104,7 +105,7 @@ app.include_router(settings_router.router)
 @app.get("/health")
 def health():
     """Healthcheck usato da Docker (ADR: one-click)."""
-    return {"status": "ok", "phase": "14", "db_path": settings.db_path}
+    return {"status": "ok", "phase": "14"}
 
 
 FRONTEND_DIST = os.path.join(os.path.dirname(__file__), "..", "frontend_dist")

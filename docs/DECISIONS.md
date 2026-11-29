@@ -917,6 +917,18 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   base; il twin check cerca con `.in_()` la famiglia di hash (canonico e alias) e il `#n` si
   calcola sull'hash base della gemella trovata. Il corollario del p.4 resta: l'importer confronta
   solo hash base.
+- Nota proposta 2026-11-26 (ADR-0038 p.6, Proposed): la rettifica del 2026-07-25 sopra rifiuta
+  `BEGIN IMMEDIATE` per due motivi: il listener `begin` sarebbe **engine-wide** (cambierebbe ogni
+  endpoint, import compresi) e resterebbe **senza copertura**, perché i test non passano
+  dall'engine dell'app. ADR-0038 p.6 **non** li contraddice, li supera: `BEGIN IMMEDIATE` si emette
+  **solo** dentro la sezione di scrittura (`maintenance.writer`), per la sola durata della
+  sezione, senza listener e senza `isolation_level=None`; le altre connessioni (Alembic, restore,
+  replica, endpoint fuori sezione) non cambiano; e il meccanismo è lo stesso sugli engine dei
+  test, quindi i test lo esercitano. Il retry su `IntegrityError` di `POST /transactions` resta
+  com'è (cintura): dopo ogni `rollback()` dentro la sezione si riarma la transazione. Il punto 4
+  della rettifica ("nessun test a due thread") resta vero per `test_transactions_manual.py`; il test
+  di interleaving di ADR-0038 p.6 è deterministico (due thread, `Event`, DB su file) e non può
+  produrre `database is locked` intermittenti.
 
 ## ADR-0029 — Filtri avanzati e ricerca full-text (F12): SQLite FTS5 con trigger, rebuild post-restore, gate arm64 come prerequisito di merge, URL come unico stato dei filtri
 
@@ -1257,6 +1269,22 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Nota proposta 2026-11-25 (ADR-0038/0040, Proposed): dopo `DELETE /ai/sessions/{id}` e
   `DELETE /ai/sessions` la replica si rigenera (chiude il debito 7: le chat cancellate non restano
   nella replica). `truncated` resta invariato nello schema; cambia solo il testo dell'avviso in UI.
+- Nota proposta 2026-11-26 (`data-ops`, task T4c): **istante dei turni**. L'ordine di una
+  conversazione è `(created_at, id)` (rettifica p.1) e `chat_sessions.updated_at` ordina l'elenco.
+  Il router li ricavava da `datetime.utcnow()` a ogni richiesta: se l'orologio di sistema ha una
+  risoluzione grossolana (caso di Windows) due turni consecutivi cadono nello stesso istante, e in
+  uno precedente se l'orologio torna indietro. Il solo `id` come tie-break non basta per
+  `updated_at`, e l'elenco delle sessioni usciva in ordine sbagliato (`test_ai_sessions.py`
+  instabile; difetto già su `master`, provato con un orologio congelato). Regola: l'istante di un
+  turno è `max(utcnow(), massimo created_at di tutti i messaggi + 1 µs)`, letto dal DB (di tutte le
+  sessioni, non della sola sessione del turno: l'elenco ordina per `updated_at` fra sessioni
+  diverse), quindi vale fra richieste, riavvii e orologi che tornano indietro; il messaggio
+  dell'assistente prende
+  `istante + 1 µs`. Nessuna modifica di schema; `ORDER BY (created_at, id)` invariato. La
+  correzione sta nel router (`_next_turn_instant`), non nei test: nessuna `sleep`, nessun `>=`.
+  Dal task T4b il blocco di persistenza di `POST /ai/query` (lettura del massimo, insert, commit)
+  sta nella sezione di scrittura di ADR-0038 p.6, così l'istante è strettamente crescente anche con
+  due richieste concorrenti sulla stessa sessione; la chiamata al provider resta fuori.
 
 ## ADR-0033 — Routing (Blocco A): nessuna route SPA condivide un path esatto con un endpoint API (supera ADR-0022)
 
@@ -1718,10 +1746,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   `alembic current` non fa più il check, `alembic stamp` e `downgrade` lo fanno scattare perché
   cambiano la revision.
 
-## ADR-0038 — Operazioni distruttive sui dati dall'app: azzeramento (R1) e cancellazione di un mese (R2), backup locale preventivo, lock condiviso, regola 7 estesa ai path interni (specializza ADR-0018, ADR-0019 p.6, ADR-0034 p.6; rettifica ADR-0004, ADR-0027 p.6, ADR-0032)
+## ADR-0038 — Operazioni distruttive sui dati dall'app: azzeramento (R1) e cancellazione di un mese (R2), backup locale preventivo, sezione di scrittura serializzata, regola 7 estesa ai path interni (specializza ADR-0018, ADR-0019 p.6, ADR-0034 p.6, ADR-0028 p.5; rettifica ADR-0004, ADR-0027 p.6, ADR-0032)
 
-- Status: Proposed — Fase: `data-ops` (Blocco 1 del piano del 2026-11-25, nessuna fase di
-  roadmap) — Data: 2026-11-25
+- Status: Accepted (2026-11-28, dopo la review finale whole-branch) — Fase: `data-ops` (Blocco 1
+  del piano del 2026-11-25, nessuna fase di roadmap) — Data: 2026-11-25
 - Piano: `docs/superpowers/plans/data-ops-plan.md`
 - Contesto: l'utente carica i dati mese per mese e oggi non ha strumenti per ripartire da zero né
   per togliere un mese caricato male. Il reset del 2026-10-23 è stato fatto a mano (DB rimosso,
@@ -1762,17 +1790,71 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      backup compare nella lista di `/backup-restore` ed è la via di annullamento, con le regole di
      ADR-0034 (il restore riporta indietro anche tutto ciò che è cambiato dopo). Le coppie
      preventive ruotano con la retention normale al backup manuale successivo.
-  6. **Lock condiviso**: il `threading.Lock` di ADR-0034 p.6 esce da `routers/backup.py` e diventa
-     un lock di manutenzione in un modulo comune. Lo prendono restore, R1, R2, merge ed eliminazione
-     conti, per tutta la durata (backup preventivo compreso), in modo bloccante come oggi il
-     restore. Import e `POST /transactions` restano fuori: single-user, SQLite serializza gli
-     scrittori, e l'`expected_count` di R2 copre la finestra fra anteprima e conferma.
+  6. **Sezione di scrittura** (rettifica del testo del 2026-11-25, che lasciava fuori import e
+     `POST /transactions`; specializza ADR-0034 p.6 e la rettifica del 2026-07-25 di ADR-0028 p.5).
+     Difetto che la motiva (review congiunta T3+T4, M1): il merge girava sotto lock, l'import no.
+     L'import leggeva nome del conto e famiglia di hash, il merge si completava, l'import
+     scriveva: nascevano un conto e un alias con lo stesso nome (viola ADR-0039 p.2) e il dedup
+     decideva su dati scaduti. SQLite serializza le scritture, non le letture che le precedono.
+     Il `threading.Lock` di ADR-0034 p.6 esce da `routers/backup.py` e diventa **l'unico punto
+     d'ingresso** in `app/maintenance.py`, in due forme; nessun router usa più il lock
+     direttamente (verificato da test):
+     - `maintenance.writer(session)`, per ogni scrittura con una lettura che decide. Ordine fisso:
+       (1) lock con timeout `WRITER_LOCK_TIMEOUT_S = 30` (più di qualunque operazione reale,
+       backup preventivo compreso); scaduto → **503** `"Operazione in corso: riprova fra qualche
+       istante."`; (2) `PRAGMA busy_timeout` = `WRITER_BUSY_TIMEOUT_MS = 5000` (il default di
+       pysqlite, reso esplicito) e `BEGIN IMMEDIATE` sulla connessione della sessione: solo qui,
+       per la durata della sezione, mai un listener di engine; `database is locked` → lo stesso
+       503; (3) letture di decisione; (4) scrittura e commit; (5) replica rigenerata best-effort;
+       (6) rilascio. In ogni uscita, eccezioni comprese, una transazione rimasta aperta si annulla
+       e il lock si rilascia. Dopo un `rollback()` dentro la sezione si richiama
+       `maintenance.begin_write(session)`, altrimenti il tentativo successivo girerebbe fuori
+       dalla serializzazione. Il backup preventivo sta dentro, dopo `BEGIN IMMEDIATE`: in WAL il
+       dump legge lo stato precedente;
+     - `maintenance.exclusive()`, per il restore: stesso lock, stesso timeout e stesso 503, ma
+       **senza** transazione sul DB che sta per essere sostituito (`engine.dispose()` + copia).
+     Ordine di acquisizione: lock Python, poi lock di scrittura SQLite, mai il contrario. Il lock
+     non è rientrante: nessun helper lo prende (`pre_operation_backup`,
+     `refresh_replica_best_effort`, `resolve_account_name`, `account_name_family` lavorano sulla
+     sessione ricevuta) e le sezioni non si annidano. Il parsing del file avviene **prima** della
+     sezione. Chi arriva secondo aspetta; scaduto il timeout riceve il 503 a messaggio fisso e
+     riprova: nessun recupero da UI, perché a 503 non è stato scritto nulla. Nessun deadlock: un
+     solo lock Python, sempre per primo.
+     **Più processi**: `BEGIN IMMEDIATE` serializza le sezioni di DB anche fra processi, il lock
+     Python no. Limite dichiarato: il backend gira in **un solo processo** (`CMD` senza
+     `--workers`); il restore, che sostituisce il file, non è protetto fra processi. Un test di
+     regressione sul `Dockerfile` fallisce se compare `--workers` (R-24).
+     **Tutti gli endpoint non-GET**: o dentro la sezione o fuori, con il motivo. Un test di
+     regressione sulle route registrate fallisce per una route non classificata.
+
+     | Endpoint | Sezione | Motivo |
+     |---|---|---|
+     | `POST /import/my-finance`, `POST /import/historical/commit` | dentro, `writer` | famiglia di hash, hash esistenti e insert nella stessa sezione |
+     | `POST /import/historical/dry-run` | fuori | DB temporaneo in memoria, nessun accesso al DB reale |
+     | `POST /transactions` | dentro, `writer` | risoluzione alias, twin check, `#n` e insert |
+     | `POST /categories/pending/{id}/resolve` | dentro, `writer` | legge pending e mappa, scrive categoria, mappa e backfill: un import concorrente lascerebbe righe senza categoria con la mappa già creata |
+     | `POST /accounts/{id}/merge`, `DELETE /accounts/{id}` | dentro, `writer` | ADR-0039 |
+     | `POST /data/reset`, `DELETE /data/months/{ym}` | dentro, `writer` | T5, T6: `expected_count` e cancellazione nella stessa sezione |
+     | `POST /backup/restore` | dentro, `exclusive` | sostituisce il file del DB |
+     | `POST /ai/query` | dentro, `writer`, **solo il blocco di persistenza** | lettura del massimo `created_at` e insert (ADR-0032, nota 2026-11-26); la chiamata al provider **mai** sotto lock |
+     | `PUT /transactions/{id}` | fuori | scrive solo `comment`, `tag`, `category_id` di una riga, nessun invariante; nella finestra con un'operazione dentro la sezione dà un errore (riga sparita, categoria cancellata, `database is locked`), mai uno stato incoerente: R-25 |
+     | `DELETE /transactions/{id}` | fuori | cancella una riga per id, idempotente; nessun invariante |
+     | `PATCH /accounts/{id}` | fuori | scrive solo `display_name`, fuori da ogni invariante (ADR-0039 p.9); se il merge cancella il conto nel frattempo dà un 500 invece di un 404: R-25 |
+     | `PUT /settings` | fuori | upsert di una chiave, tabella che nessuna sezione tocca |
+     | `DELETE /ai/sessions/{id}`, `DELETE /ai/sessions` | fuori | solo tabelle chat, idempotenti; la finestra con la persistenza di `POST /ai/query` è quella già gestita dalla rilettura in `ai.py`, con errore al peggio: R-25 |
+     | `POST /backup` | fuori | non scrive il DB: lo legge con la backup API (snapshot coerente in WAL) e scrive file |
+     | `POST /backup/gdrive-test` | fuori | nessun accesso al DB |
+
+     Un'attesa o un 503 sono il prezzo dichiarato: una risposta dell'AI già calcolata non si
+     salva se il lock resta occupato oltre il timeout (l'utente riprova).
   7. **Atomicità e indice testuale**: ogni operazione è **una** transazione DB, tutto o niente. I
      `DELETE` e gli `UPDATE` su `transactions` fanno scattare i tre trigger FTS di `0005`: l'indice
      resta allineato senza rebuild e `test_fts_triggers.py` non cambia. Dopo il commit la replica
      si rigenera best-effort (ADR-0004); un fallimento finisce solo nel log.
   8. **Risposte**: solo conteggi e `backup_timestamp` (lo stesso identificativo che restituisce
-     `GET /backup`). Mai path, nomi di file con directory o testo di eccezioni.
+     `GET /backup`). Mai path, nomi di file con directory o testo di eccezioni. Unica eccezione:
+     il merge dei conti restituisce anche `target_id` e `alias_added`, il nome della sorgente
+     diventato alias (ADR-0039 p.6).
   9. **Regola 7 estesa ai path interni (decisione esplicita, chiude il debito 15)**: la regola 7
      (ADR-0027 p.6, CLAUDE.md) vieta che valori di secret e identificatori di risorse private
      attraversino un endpoint. Da questo ADR copre anche i **path del filesystem** del container e
@@ -1795,12 +1877,14 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   risposta senza path) e la regola 7 acquista un perimetro più largo, verificato da test. Costi
   accettati: ogni operazione scrive una coppia di backup in più (spazio, poi ruotata dalla
   retention); un `DELETE` massivo fa girare i trigger FTS riga per riga, trascurabile sulle
-  centinaia di righe del dataset; un client che leggeva `db_path` da `POST /backup` o da `/health`
+  centinaia di righe del dataset; ogni scrittura nella sezione del p.6 può attendere fino a 30 s
+  e poi rispondere 503 (nessuna scrittura avvenuta); import e `POST /transactions` non sono più
+  concorrenti con le operazioni distruttive (sono serializzati con loro); un client che leggeva `db_path` da `POST /backup` o da `/health`
   deve passare a `timestamp` (il frontend non li usa: `Backup.tsx` non tipizza quei campi).
 
 ## ADR-0039 — Conti: tabella alias, merge ed eliminazione del conto vuoto, dedup per famiglia di hash (specializza ADR-0005, ADR-0006, ADR-0012, ADR-0028; rettifica ADR-0019 p.3)
 
-- Status: Proposed — Fase: `data-ops` (Blocco 1) — Data: 2026-11-25
+- Status: Accepted (2026-11-28, dopo la review finale whole-branch) — Fase: `data-ops` (Blocco 1) — Data: 2026-11-25
 - Piano: `docs/superpowers/plans/data-ops-plan.md`
 - Contesto: ADR-0006 importa i conti as-is e li promette "rinominabili/accorpabili in dashboard";
   oggi esiste solo la rinomina di `display_name`. Sul DB vivo (query di sola lettura autorizzata
@@ -1813,11 +1897,27 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   1. **Tabella `account_aliases`**: `id`, `alias` (`String`, `UNIQUE`, `NOT NULL`), `account_id`
      (FK `accounts.id`, `NOT NULL`, `ON DELETE CASCADE` come cintura), `created_at`. Una revision
      Alembic dopo `0007`, numero e `down_revision` fissati al merge (`alembic heads` = una riga);
-     solo `create_table`, **nessun `batch_alter_table`**, quindi la deroga di ADR-0037 p.2 non serve
-     e nessuna guardia nuova. Modello `AccountAlias` in `app/models.py`.
+     `create_table` più i **quattro trigger** del p.2 (precedente: i trigger FTS di `0005`),
+     **nessun `batch_alter_table`**, quindi la deroga di ADR-0037 p.2 non serve e nessuna guardia
+     nuova. `downgrade` toglie i trigger, poi la tabella. Modello `AccountAlias` in
+     `app/models.py`. **Trappola** (stessa di `0005`, vale per `accounts` e `account_aliases`):
+     con `render_as_batch=True` un futuro `batch_alter_table` su una delle due tabelle la ricrea e
+     **fa cadere i trigger senza ricrearli**; il canary del p.2 lo farebbe fallire.
   2. **Invariante**: un alias non coincide mai con un `accounts.name`. Confronto esatto e sensibile
      alle maiuscole, come l'unicità di `accounts.name`: `principale` e `Principale` sono due nomi
-     diversi, che è proprio il caso reale.
+     diversi, che è proprio il caso reale. **Lo garantisce il DB, non la disciplina del codice**:
+     quattro trigger in `0008`, `BEFORE INSERT` e `BEFORE UPDATE OF alias` su `account_aliases`,
+     `BEFORE INSERT` e `BEFORE UPDATE OF name` su `accounts`; ciascuno ha `WHEN EXISTS` sulla
+     tabella opposta con il confronto `=` di default (BINARY, nessun `COLLATE`) e fa
+     `RAISE(ABORT, ...)` con un testo fisso che contiene `ADR-0039 p.2`. Motivo: la sezione di
+     scrittura di ADR-0038 p.6 chiude la finestra fra processi concorrenti, i trigger chiudono ogni
+     altra via (SQL a mano, restore di un file scritto altrove, un percorso dimenticato). Esito
+     applicativo: l'`IntegrityError` con quel testo diventa **409 a messaggio fisso** nei due
+     importer, in `POST /transactions` (con `reason: "account_alias_conflict"`; **non** entra nel
+     ramo del duplicato `#n`) e nel merge, sempre con rollback e nessuna scrittura. Costo: due
+     confronti per ogni insert di conto o di alias, tabelle di poche righe; nel merge la
+     cancellazione della sorgente precede l'inserimento dell'alias (p.6). Un test canary, come
+     `test_fts_triggers.py`, verifica che i trigger esistano dopo `upgrade` e non dopo `downgrade`.
   3. **Risoluzione raw → canonico**: una funzione unica in `app/ingestion/reconciliation.py`
      restituisce il nome del conto a cui l'alias punta, oppure il nome ricevuto se non è un alias.
      La chiamano entrambi gli importer e `POST /transactions` **prima** di
@@ -1834,19 +1934,31 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      manuale salvata sul canonico non verrebbe riconosciuta da un import che porta il nome alias, e
      l'invariante scritto in `transactions.py:177` ("l'importer deve poter continuare a trovarla con
      `.in_()`") si romperebbe. Effetto: dopo un merge i conti uniti contano come un conto solo anche
-     per il dedup. Il dedup interno al singolo file resta sull'hash raw. Gemella trovata più
+     per il dedup. Anche dentro il singolo file il confronto usa la famiglia: una riga importata
+     aggiunge all'insieme degli hash già visti il solo hash del suo **nome raw**, e una riga
+     successiva è duplicata se **un** hash della sua famiglia è nell'insieme. Due righe dello
+     stesso file che differiscono solo per due nomi dello stesso conto unito contano quindi come
+     una (stesso trade-off di ADR-0005; registro dei rinvii del piano `data-ops`, R-18). Gemella trovata più
      `allow_duplicate` → `#n` sull'hash base **della gemella trovata**; il corollario di ADR-0028
      p.4 resta: l'importer confronta sempre hash base, mai il suffisso.
   6. **Merge** `POST /accounts/{id}/merge` con body `{target_id, confirm}`: 400 senza `confirm` o con
-     `target_id` uguale all'id; 404 se uno dei due conti manca. Con lock e backup preventivo di
-     ADR-0038, in una sola transazione: (a) `UPDATE transactions SET account = <nome del target>`
-     sulle righe della sorgente; (b) gli alias che puntavano alla sorgente passano al target (catena
-     A→B→C: nessun alias resta orfano); (c) il nome della sorgente diventa alias del target; (d) la
-     sorgente si cancella. Il `display_name` del target resta; quello della sorgente si perde, e il
-     dialog lo dice prima della conferma. Una guardia difensiva rifiuta con 409 un alias che
-     coinciderebbe con un conto esistente. `hash_dedup` non si tocca: l'insieme degli hash è
+     `target_id` uguale all'id; 404 se uno dei due conti manca. Dentro la sezione di scrittura di
+     ADR-0038 p.6, con backup preventivo, in una sola transazione, **in quest'ordine**: (a)
+     `UPDATE transactions SET account = <nome del target>` sulle righe della sorgente; (b) gli
+     alias che puntavano alla sorgente passano al target (catena A→B→C: nessun alias resta
+     orfano); (d) la sorgente si cancella; (c) il nome della sorgente diventa alias del target. La
+     cancellazione (d) **precede** l'inserimento (c): con il trigger del p.2 l'ordine inverso
+     fallirebbe, perché il nome della sorgente è ancora un `accounts.name`. Il `display_name` del
+     target resta; quello della sorgente si perde, e il dialog lo dice prima della conferma. Le
+     guardie difensive restano e rifiutano con 409 prima del backup; l'`IntegrityError` del
+     trigger del p.2 dà lo stesso 409 a messaggio fisso. `hash_dedup` non si tocca: l'insieme degli hash è
      identico prima e dopo (test). I trigger FTS aggiornano l'indice, quindi la ricerca trova il
-     nome nuovo. Replica rigenerata. Risposta: conteggi e `backup_timestamp`.
+     nome nuovo. Replica rigenerata. Risposta: `{target_id, transactions_moved, aliases_moved,
+     alias_added, backup_timestamp}`, dove `alias_added` è il **nome** della sorgente diventato
+     alias (stringa): a merge riuscito l'alias si aggiunge sempre, quindi un bool o un conteggio
+     sarebbero costanti. È un nome di conto, già visibile in `GET /accounts`, mai un path
+     (ADR-0038 p.8-9); unica eccezione dichiarata a "solo conteggi" di ADR-0038 p.8. Il tipo lo
+     fissa un test sul body intero con `==` (nessun endpoint usa `response_model`).
   7. **Unica scrittura di `transactions.account` dopo l'import**: rettifica ADR-0019 p.3, che limita
      le modifiche post-import a `comment`/`tag`/`category_id`. `PUT /transactions/{id}` resta
      identico; il merge è un'operazione separata, massiva, confermata e preceduta da backup.
@@ -1854,7 +1966,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      quel nome, altrimenti **409** con il numero di transazioni, e la UI propone il merge. Gli alias
      del conto si cancellano con lui nella stessa transazione (cancellazione esplicita nel router,
      `CASCADE` come cintura) e il dialog li elenca: un import successivo con uno di quei nomi creerà
-     un conto nuovo. Backup preventivo e lock come sopra.
+     un conto nuovo. Backup preventivo e sezione di scrittura (ADR-0038 p.6) come sopra.
   9. **Rinomina**: quella visibile è `display_name` (`PATCH /accounts/{id}`, invariato). Il nome
      canonico non si modifica mai direttamente: si cambia unendo il conto in uno che ha già il nome
      voluto. Nessun endpoint dedicato.
@@ -1863,8 +1975,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
       conto arrivano da un endpoint nuovo, `GET /accounts/overview`.
   11. **Nessun tool AI nuovo**: il registry resta read-only (ADR-0023 p.4) e `get_accounts` non
       cambia.
-- Conseguenze: una revision Alembic (tabella nuova, rischio nullo); un backup a `0007` restaurato
-  la riceve vuota (ADR-0034 p.4). I doppioni reali si sistemano dalla UI senza toccare l'hash, e
+- Conseguenze: una revision Alembic (tabella e quattro trigger, rischio basso: la tabella nasce
+  vuota e i trigger non toccano dati esistenti); un backup a `0007` restaurato la riceve vuota
+  (ADR-0034 p.4) con i trigger. I doppioni reali si sistemano dalla UI senza toccare l'hash, e
   l'idempotenza degli import regge anche dopo un merge: due test obbligatori lo fissano (dopo un
   merge il re-import dello stesso mese importa 0 righe; un import futuro con il nome vecchio non
   ricrea il conto). Costi accettati: `transactions.account` e il nome nell'hash possono divergere

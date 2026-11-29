@@ -66,6 +66,24 @@ class Account(Base):
     display_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+class AccountAlias(Base):
+    """Alias di un conto unito (data-ops, ADR-0039, revision 0008).
+
+    `alias` e' un nome raw che oggi risolve al conto `account_id`: il confronto e'
+    esatto e sensibile alle maiuscole, come l'unicita' di `accounts.name`. Un alias non
+    coincide mai con un `accounts.name` (invariante garantita dal service layer, non
+    dallo schema). `ON DELETE CASCADE` e' solo una cintura: le cancellazioni le fa il
+    codice applicativo esplicitamente."""
+    __tablename__ = "account_aliases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    alias: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class ImportBatch(Base):
     """Audit di ogni import (idempotenza, tracciabilità)."""
     __tablename__ = "import_batches"

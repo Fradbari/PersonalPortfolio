@@ -147,7 +147,10 @@ def test_empty_folder_id_skips_drive_g2(tmp_path, monkeypatch):
     assert "upload" not in calls and "drive_ret" not in calls
     assert body["drive_uploaded"] is False
     assert body["drive_error"] == outcome_message("folder_id_missing")
-    assert os.path.exists(body["db_path"]) and os.path.exists(body["xlsx_path"])
+    assert "db_path" not in body and "xlsx_path" not in body  # regola 7 estesa (ADR-0038 p.9)
+    backup_dir = tmp_path / "backups"
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.db")
+    assert os.path.exists(backup_dir / f"portfolio_backup_{body['timestamp']}.xlsx")
     assert local_ret == [1]
     last = client.get("/backup/last").json()["last"]
     assert last["drive_outcome"] == "folder_id_missing"
@@ -187,7 +190,7 @@ def test_auth_missing_message_is_outcome_message_and_leaks_nothing(tmp_path, mon
 
 def test_concurrent_run_backup_keeps_state_consistent(tmp_path, monkeypatch):
     client, _e = _build_test_app(tmp_path, monkeypatch)
-    fake_result = SimpleNamespace(db_path="x.db", xlsx_path="x.xlsx", row_count=1)
+    fake_result = SimpleNamespace(db_path="x.db", xlsx_path="x.xlsx", row_count=1, timestamp="20260101_000000")
     monkeypatch.setattr(backup_router, "create_backup", lambda *a, **k: fake_result)
     monkeypatch.setattr(backup_router, "apply_local_retention", lambda *a, **k: [])
     errors = []
@@ -215,7 +218,7 @@ def test_concurrent_run_backup_keeps_state_consistent(tmp_path, monkeypatch):
 @pytest.mark.parametrize("target", ["get_effective", "apply_local_retention"])
 def test_post_local_failure_still_recorded(tmp_path, monkeypatch, target):
     client, _e = _build_test_app(tmp_path, monkeypatch)
-    fake_result = SimpleNamespace(db_path="x.db", xlsx_path="x.xlsx", row_count=1)
+    fake_result = SimpleNamespace(db_path="x.db", xlsx_path="x.xlsx", row_count=1, timestamp="20260101_000000")
     monkeypatch.setattr(backup_router, "create_backup", lambda *a, **k: fake_result)
 
     def boom(*_a, **_k):
