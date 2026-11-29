@@ -23,14 +23,17 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import date, datetime
 from typing import Any, Callable
 
 from app.ai.provider import (
     AIAnswer,
     AIProvider,
+    AIProviderDeadline,
     AIProviderError,
     AIProviderNotConfigured,
+    AIProviderUnavailable,
     ChatTurn,
     ToolCall,
 )
@@ -42,6 +45,23 @@ from app.services import clock
 from app.services.settings import WHITELIST, get_effective
 
 logger = logging.getLogger(__name__)
+
+# Scadenza globale per domanda (ADR-0040 p.10), misurata con un orologio monotono dall'ingresso
+# di `answer()`. Ragione del valore: 5 iterazioni + la chiamata finale da 30 s sono 180 s nel caso
+# peggiore; 150 s lasciano intera una domanda sana (qualche secondo per chiamata) e tagliano quella
+# che ha davanti un provider fermo. La pagina ha il suo limite di attesa (`ASK_WAIT_LIMIT_MS` in
+# `frontend/src/lib/ask.ts`) = questa scadenza + 30 s di margine: se cambi uno, rivaluta l'altro.
+ASK_DEADLINE_SECONDS = 150
+# Residuo minimo per far partire una chiamata: sotto, un timeout cosi' corto fallirebbe solo
+# per la rete e produrrebbe un errore meno chiaro della scadenza dichiarata.
+MIN_CALL_SECONDS = 1.0
+
+# Messaggio fisso degli errori dell'adapter non classificati: MAI il testo dell'eccezione
+# (puo' citare la richiesta o la chiave); il dettaglio tecnico resta solo nel log (classe e
+# codice di stato).
+_GENERIC_ERROR_MESSAGE = "chiamata al provider Gemini fallita o risposta in forma inattesa"
+_UNAVAILABLE_ERROR_MESSAGE = "provider Gemini non disponibile o sovraccarico"
+_DEADLINE_ERROR_MESSAGE = "scadenza globale per domanda esaurita"
 
 SYSTEM_PROMPT = (
     "Sei un assistente per l'analisi delle finanze personali dell'utente. Rispondi "
@@ -103,6 +123,30 @@ def _summarize_result(result: Any) -> str:
     return str(result)[:200]
 
 
+def _status_code(exc: BaseException) -> int | None:
+    status = getattr(exc, "status_code", None)
+    return status if isinstance(status, int) and not isinstance(status, bool) else None
+
+
+def _classify_provider_exception(exc: BaseException) -> AIProviderError:
+    """Traduce un'eccezione della chiamata al provider in un errore di dominio con messaggio
+    fisso (ADR-0040 p.10). Funzione unica per loop e chiamata finale. Si classifica per
+    `status_code` e per NOME della classe, senza importare i moduli privati dell'SDK
+    (`google.genai._gaos...`): `InternalServerError` (500/503/504), `RateLimitError` (429),
+    `BadRequestError` (400), `AuthenticationError` (401) portano lo stato; `APITimeoutError` e
+    `APIConnectionError` no. Nel log solo nome della classe e stato: mai il messaggio
+    dell'eccezione, mai la domanda."""
+    status = _status_code(exc)
+    name = type(exc).__name__
+    logger.warning("Chiamata al provider AI fallita (%s, status %s)", name, status)
+    unavailable = (
+        status is not None and (status in (408, 429) or status >= 500)
+    ) or name in ("APITimeoutError", "APIConnectionError")
+    if unavailable:
+        return AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE)
+    return AIProviderError(_GENERIC_ERROR_MESSAGE)
+
+
 class GeminiProvider(AIProvider):
     MAX_ITERATIONS = 5
     REQUEST_TIMEOUT_SECONDS = 30
@@ -122,7 +166,11 @@ class GeminiProvider(AIProvider):
         "Prova a restringere la domanda: un mese, una categoria o un conto."
     )
 
-    def __init__(self, client_factory: Callable[[], Any] | None = None):
+    def __init__(
+        self,
+        client_factory: Callable[[], Any] | None = None,
+        clock: Callable[[], float] | None = None,
+    ):
         # Validazione config specifica di questo adapter (AI_PROVIDER e' gia'
         # verificato da get_provider() prima di arrivare qui, ma questo
         # costruttore resta la fonte di verita' se istanziato direttamente).
@@ -132,13 +180,28 @@ class GeminiProvider(AIProvider):
         # Seam per i test (Task 3 design note): un fake client puo' essere
         # iniettato senza toccare la logica del loop, che resta quella vera.
         self._client_factory = client_factory or self._build_default_client
+        # Orologio monotono iniettabile (secondi, float): i test lo sostituiscono con uno finto
+        # e non dormono mai. NB: il parametro `clock` ombreggia il modulo `clock` solo qui.
+        self._clock: Callable[[], float] = clock or time.monotonic
         self._date_fields = _date_fields_by_tool()
 
     @staticmethod
     def _build_default_client():
         from google import genai  # import lazy, mai a livello di modulo
+        from google.genai import types
 
-        return genai.Client(api_key=settings.ai_api_key)
+        # Un solo tentativo per chiamata (ADR-0040 p.10). Senza `retry_options` l'SDK ritenta da
+        # solo (4 tentativi su 408/409/429/5xx): con il provider sovraccarico una domanda dura
+        # minuti. `attempts` da solo non scende sotto 2 richieste; un codice di stato che non
+        # arriva mai (999) in `http_status_codes` da' esattamente 1 richiesta. Verificato in
+        # container con un server finto, `google-genai==2.12.1`: RIVALUTARE a ogni aggiornamento
+        # dell'SDK. I timeout non sono mai ritentati.
+        return genai.Client(
+            api_key=settings.ai_api_key,
+            http_options=types.HttpOptions(
+                retry_options=types.HttpRetryOptions(attempts=1, http_status_codes=[999])
+            ),
+        )
 
     @staticmethod
     def _drop_empty_assistant_turns(history: list[ChatTurn]) -> list[ChatTurn]:
@@ -167,7 +230,17 @@ class GeminiProvider(AIProvider):
             for turn in history
         ]
 
+    def _call_timeout(self, deadline: float) -> float | None:
+        """Timeout (secondi) della prossima chiamata: `min(REQUEST_TIMEOUT_SECONDS, residuo)`,
+        oppure None se il residuo e' sotto `MIN_CALL_SECONDS` (la chiamata non deve partire)."""
+        remaining = deadline - self._clock()
+        if remaining < MIN_CALL_SECONDS:
+            return None
+        return min(self.REQUEST_TIMEOUT_SECONDS, remaining)
+
     def answer(self, question: str, session, history: list[ChatTurn] | None = None) -> AIAnswer:
+        # La scadenza globale si fissa all'ingresso (ADR-0040 p.10), prima di qualsiasi lavoro.
+        deadline = self._clock() + ASK_DEADLINE_SECONDS
         client = self._client_factory()
         gemini_tools = [{"type": "function", **decl} for decl in tool_declarations()]
 
@@ -202,12 +275,18 @@ class GeminiProvider(AIProvider):
         last_text = ""
 
         for iteration in range(1, self.MAX_ITERATIONS + 1):
+            call_timeout = self._call_timeout(deadline)
+            if call_timeout is None:
+                # Scadenza esaurita prima di una chiamata del loop: errore di dominio distinto,
+                # nessun turno salvato (il router persiste solo dopo `answer()`).
+                logger.warning("Scadenza globale per domanda esaurita all'iterazione %d", iteration)
+                raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE)
             create_kwargs: dict[str, Any] = {
                 "model": self._model,
                 "input": current_input,
                 "tools": gemini_tools,
                 "system_instruction": system,
-                "timeout": self.REQUEST_TIMEOUT_SECONDS,
+                "timeout": call_timeout,
             }
             if previous_interaction_id is not None:
                 create_kwargs["previous_interaction_id"] = previous_interaction_id
@@ -229,7 +308,18 @@ class GeminiProvider(AIProvider):
                 ]
                 call_specs = [(step.name, step.id, dict(step.arguments or {})) for step in function_call_steps]
             except Exception as exc:  # noqa: BLE001 - qualunque errore di rete/SDK o di forma della risposta diventa un errore di dominio
-                raise AIProviderError(f"chiamata al provider Gemini fallita o risposta in forma inattesa: {exc}") from exc
+                # Messaggio fisso, senza il testo dell'eccezione (ADR-0040 p.10); nessun secondo
+                # giro: l'errore classificato vale subito. `from None`: niente catena verso
+                # l'eccezione originale (il suo messaggio non deve riaffiorare da nessuna parte).
+                classified = _classify_provider_exception(exc)
+                # Timeout della chiamata con `timeout` accorciato dal residuo: la causa e' la scadenza
+                # globale, non il provider (504, non 503). Un timeout col valore pieno resta Unavailable.
+                if (
+                    type(exc).__name__ == "APITimeoutError"
+                    and call_timeout < self.REQUEST_TIMEOUT_SECONDS
+                ):
+                    raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE) from None
+                raise classified from None
 
             if output_text:
                 last_text = output_text
@@ -257,7 +347,7 @@ class GeminiProvider(AIProvider):
                 # dell'ultima iterazione: il modello risponde con i dati gia' raccolti.
                 # `truncated` resta True in ogni caso: la traccia dei tool e' incompleta.
                 return self._force_final_answer(
-                    client, system, function_result_input, interaction, tool_calls
+                    client, system, function_result_input, interaction, tool_calls, deadline
                 )
 
             current_input = function_result_input
@@ -275,6 +365,7 @@ class GeminiProvider(AIProvider):
         function_result_input: list[dict],
         interaction: Any,
         tool_calls: list[ToolCall],
+        deadline: float,
     ) -> AIAnswer:
         """Chiamata finale al cap delle iterazioni (ADR-0040 p.1).
 
@@ -284,12 +375,20 @@ class GeminiProvider(AIProvider):
         (non si esegue, non entra in `tool_calls`). Un errore di QUESTA chiamata non e'
         un `AIProviderError`: i tool sono gia' stati eseguiti e la traccia e' valida, si
         risponde con `FALLBACK_TEXT`. Nel log solo il nome della classe dell'eccezione:
-        mai il messaggio (puo' citare la richiesta), mai la domanda, mai testo del modello."""
+        mai il messaggio (puo' citare la richiesta), mai la domanda, mai testo del modello.
+        Con residuo sotto `MIN_CALL_SECONDS` la chiamata non parte e si risponde con
+        `FALLBACK_TEXT` (ADR-0040 p.10): la risposta non e' mai vuota."""
+        call_timeout = self._call_timeout(deadline)
+        if call_timeout is None:
+            # Scadenza esaurita: nessuna chiamata finale, la garanzia "mai vuota" resta con il
+            # testo di ripiego (ADR-0040 p.10).
+            logger.warning("Scadenza globale esaurita prima della chiamata finale: risposta di ripiego")
+            return AIAnswer(text=self.FALLBACK_TEXT, tool_calls=tool_calls, truncated=True)
         final_kwargs: dict[str, Any] = {
             "model": self._model,
             "input": function_result_input,
             "system_instruction": system + "\n\n" + self.FINAL_ANSWER_INSTRUCTION,
-            "timeout": self.REQUEST_TIMEOUT_SECONDS,
+            "timeout": call_timeout,
         }
         previous_interaction_id = getattr(interaction, "id", None)
         if previous_interaction_id is not None:
@@ -303,7 +402,9 @@ class GeminiProvider(AIProvider):
                 text = output_text
         except Exception as exc:  # noqa: BLE001 - errore di rete/SDK o forma inattesa della sola chiamata finale: si degrada al testo di ripiego
             logger.warning(
-                "Chiamata finale al provider AI fallita (%s): risposta di ripiego", type(exc).__name__
+                "Chiamata finale al provider AI fallita (%s, status %s): risposta di ripiego",
+                type(exc).__name__,
+                _status_code(exc),
             )
         return AIAnswer(text=text, tool_calls=tool_calls, truncated=True)
 

@@ -11,6 +11,8 @@ DB resta reale in ogni test.
 
 Mappatura errori (ADR-0023 p.8, mai un 500 non gestito, mai un crash dell'app):
 - `AIProviderNotConfigured` (config assente/incompleta) -> 400, messaggio esplicito.
+- `AIProviderUnavailable` (provider sovraccarico/non raggiungibile) -> 503, messaggio fisso;
+  `AIProviderDeadline` (scadenza globale per domanda) -> 504, messaggio fisso (ADR-0040 p.10).
 - `AIProviderError` (tutto il resto: errore di trasporto, risposta inattesa) -> 502.
 `AIProviderNotConfigured` puo' emergere in due punti distinti: alla risoluzione
 della dependency (`get_ai_provider()`, che chiama `get_provider()` — succede
@@ -30,8 +32,10 @@ from sqlalchemy.orm import Session
 
 from app.ai.provider import (
     AIProvider,
+    AIProviderDeadline,
     AIProviderError,
     AIProviderNotConfigured,
+    AIProviderUnavailable,
     ChatTurn,
     get_provider,
 )
@@ -44,11 +48,21 @@ router = APIRouter(tags=["ai"])
 
 _TITLE_MAX = 80
 _NOT_CONFIGURED_MESSAGE = "layer AI non configurato: imposta AI_PROVIDER, AI_API_KEY, AI_MODEL in .env"
+# Messaggi fissi (ADR-0040 p.10): niente testo d'eccezione verso l'utente.
+_UNAVAILABLE_MESSAGE = "Servizio AI momentaneamente non disponibile, riprova tra poco."
+_DEADLINE_MESSAGE = (
+    "La domanda ha superato il tempo massimo di attesa: riprova, anche con una richiesta più stretta."
+)
 
 
 def _raise_http_for(exc: AIProviderError) -> NoReturn:
+    # L'ordine rispetta la gerarchia: le sottoclassi specifiche prima del ramo generico.
     if isinstance(exc, AIProviderNotConfigured):
         raise HTTPException(status_code=400, detail=_NOT_CONFIGURED_MESSAGE) from exc
+    if isinstance(exc, AIProviderUnavailable):
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE_MESSAGE) from exc
+    if isinstance(exc, AIProviderDeadline):
+        raise HTTPException(status_code=504, detail=_DEADLINE_MESSAGE) from exc
     raise HTTPException(status_code=502, detail=redact(str(exc))) from exc
 
 

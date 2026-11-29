@@ -43,6 +43,17 @@ class AIProviderNotConfigured(AIProviderError):
     crash dell'app (ADR-0018 p.3, ADR-0023 p.8)."""
 
 
+class AIProviderUnavailable(AIProviderError):
+    """Provider non disponibile o sovraccarico (stato 408/429/5xx, timeout, connessione).
+    Il router lo mappa a 503 con un messaggio fisso (ADR-0040 p.10). Nessun testo
+    d'eccezione dentro: il dettaglio tecnico resta solo nel log del server."""
+
+
+class AIProviderDeadline(AIProviderError):
+    """Scadenza globale per domanda esaurita (ADR-0040 p.10). Il router lo mappa a 504
+    con un messaggio fisso, distinto da quello del provider non disponibile."""
+
+
 @dataclass
 class ChatTurn:
     role: str  # "user" | "assistant"
