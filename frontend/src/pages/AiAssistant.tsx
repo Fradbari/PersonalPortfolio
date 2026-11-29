@@ -110,8 +110,10 @@ function formatDate(iso: string): string {
 
 function ToolTrace({ tools }: { tools: ToolCall[] }) {
   return (
-    <div className="mt-3">
-      <p className="text-sm font-medium text-muted-foreground">Tool utilizzati ({tools.length})</p>
+    <details className="mt-3">
+      <summary className="cursor-pointer rounded text-sm font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        Strumenti usati ({tools.length})
+      </summary>
       <ul className="mt-2 space-y-2">
         {tools.map((tc, i) => (
           <li key={i} className="rounded border px-3 py-2 text-xs">
@@ -126,7 +128,7 @@ function ToolTrace({ tools }: { tools: ToolCall[] }) {
           <li className="text-xs text-muted-foreground">Nessun tool chiamato.</li>
         ) : null}
       </ul>
-    </div>
+    </details>
   )
 }
 
