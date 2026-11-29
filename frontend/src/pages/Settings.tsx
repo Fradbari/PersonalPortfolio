@@ -37,7 +37,21 @@ interface EditableValues {
   backup_on_startup: boolean
   ai_history_max_turns: number
   timezone: string
+  ai_model: string
 }
+
+// Risposta di GET /ai/models (ADR-0040 p.11): sempre 200, lista vuota + messaggio
+// fisso se il provider non e' configurato o non risponde.
+interface AiModelsResponse {
+  models: string[]
+  message: string | null
+}
+
+const AI_MODELS_UNAVAILABLE_MESSAGE = 'Elenco dei modelli non disponibile in questo momento.'
+
+// Il server risponde 422 con un messaggio fisso per campo: quello del nome del
+// modello inizia cosi' (backend/app/services/settings.py), l'altro e' del fuso orario.
+const AI_MODEL_ERROR_PREFIX = 'Nome del modello non valido'
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
   { value: 'light', label: 'Chiaro' },
@@ -73,6 +87,10 @@ function SettingMeta({ item }: { item: SettingsItem | undefined }) {
       Si applica: {item.applies_when} · Fonte: {sourceLabel(item.source)}
     </p>
   )
+}
+
+function aiModelSourceLabel(source: SettingSource): string {
+  return source === 'db' ? 'scelto qui' : "da variabile d'ambiente o predefinito"
 }
 
 function parseNumberInput(raw: string): number {
@@ -122,6 +140,18 @@ export function Settings() {
     backup_on_startup: false,
     ai_history_max_turns: 6,
     timezone: '',
+    ai_model: '',
+  })
+
+  // Elenco dei modelli del provider: query dedicata, mai bloccante e mai in rosso
+  // (se fallisce o e' vuota si ripiega sul campo di testo libero). Nessun
+  // ritentativo e nessun refetch al focus: ogni richiesta interroga il provider.
+  const modelsQuery = useQuery<AiModelsResponse>({
+    queryKey: ['ai-models'],
+    queryFn: () => api.get<AiModelsResponse>('/ai/models'),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   })
 
   // Idrata il form una sola volta al primo caricamento riuscito: un refetch
@@ -136,6 +166,7 @@ export function Settings() {
       backup_on_startup: Boolean(findSetting(data, 'backup_on_startup')?.value ?? false),
       ai_history_max_turns: Number(findSetting(data, 'ai_history_max_turns')?.value ?? 0),
       timezone: String(findSetting(data, 'timezone')?.value ?? ''),
+      ai_model: String(findSetting(data, 'ai_model')?.value ?? ''),
     })
     hydrated.current = true
   }, [data])
@@ -148,13 +179,30 @@ export function Settings() {
   if (isLoading) return <p>Caricamento...</p>
   if (error) return <p className="text-destructive">Errore: {(error as Error).message}</p>
 
-  // Un 422 da PUT /settings riguarda il solo campo `timezone` (il server rifiuta
-  // un fuso non valido con un messaggio fisso): compare accanto al campo, non
-  // una seconda volta nel paragrafo generico sotto il pulsante.
-  const timezoneError =
+  // Un 422 da PUT /settings riguarda `timezone` o `ai_model` (il server rifiuta
+  // un valore non valido con un messaggio fisso per campo): compare accanto al
+  // campo, non una seconda volta nel paragrafo generico sotto il pulsante.
+  const unprocessableMessage =
     saveMutation.error instanceof ApiError && saveMutation.error.status === 422
       ? saveMutation.error.message
       : null
+  const aiModelError =
+    unprocessableMessage && unprocessableMessage.startsWith(AI_MODEL_ERROR_PREFIX)
+      ? unprocessableMessage
+      : null
+  const timezoneError = unprocessableMessage && !aiModelError ? unprocessableMessage : null
+
+  const modelItem = findSetting(data, 'ai_model')
+  const availableModels = modelsQuery.data?.models ?? []
+  const useModelSelect = !modelsQuery.isError && availableModels.length > 0
+  // Il valore effettivo sta sempre nel menu, anche se il provider non lo elenca.
+  const modelOptions =
+    modelItem && !availableModels.includes(String(modelItem.value))
+      ? [String(modelItem.value), ...availableModels]
+      : availableModels
+  const modelsMessage = modelsQuery.isError
+    ? AI_MODELS_UNAVAILABLE_MESSAGE
+    : (modelsQuery.data?.message ?? null)
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -164,7 +212,11 @@ export function Settings() {
       return
     }
     setValidationError(null)
-    saveMutation.mutate({ ...values, timezone: values.timezone.trim() })
+    saveMutation.mutate({
+      ...values,
+      timezone: values.timezone.trim(),
+      ai_model: values.ai_model.trim(),
+    })
   }
 
   return (
@@ -263,6 +315,56 @@ export function Settings() {
           </label>
           <p className="mt-1 text-xs text-muted-foreground">0 = nessuna memoria</p>
           <SettingMeta item={findSetting(data, 'ai_history_max_turns')} />
+
+          <label className="mt-4 block text-sm">
+            Modello
+            {useModelSelect ? (
+              <select
+                id="ai_model"
+                value={values.ai_model}
+                onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
+                aria-invalid={aiModelError ? true : undefined}
+                aria-describedby={aiModelError ? 'ai-model-error' : undefined}
+                className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+              >
+                {values.ai_model && !modelOptions.includes(values.ai_model) ? (
+                  <option value={values.ai_model}>{values.ai_model}</option>
+                ) : null}
+                {modelOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                id="ai_model"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={64}
+                value={values.ai_model}
+                onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
+                aria-invalid={aiModelError ? true : undefined}
+                aria-describedby={aiModelError ? 'ai-model-error' : undefined}
+                className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+              />
+            )}
+          </label>
+          {!useModelSelect && modelsMessage ? (
+            <p className="mt-1 text-xs text-muted-foreground">{modelsMessage}</p>
+          ) : null}
+          {aiModelError ? (
+            <p id="ai-model-error" role="alert" className="mt-1 text-xs text-destructive">
+              {aiModelError}
+            </p>
+          ) : null}
+          {modelItem ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Modello in uso: {String(modelItem.value)} ({aiModelSourceLabel(modelItem.source)}) · Si
+              applica: {modelItem.applies_when}
+            </p>
+          ) : null}
         </section>
 
         <section className="rounded-lg border bg-card p-4">
