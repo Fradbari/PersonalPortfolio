@@ -12,7 +12,9 @@ previous_interaction_id, timeout, ...) -> Interaction`; `Interaction` ha `.id`,
 `.output_text`, `.steps`; uno step `function_call` ha `.type == "function_call"`,
 `.name`, `.arguments` (dict), `.id`. Se una futura versione dell'SDK diverge da
 questa forma, il loop qui sotto fallira' in modo esplicito (AttributeError
-incapsulato in AIProviderError) — non silenziosamente.
+incapsulato in AIProviderError) — non silenziosamente. Vale per le chiamate del loop
+(1-5): la sola chiamata finale forzata al cap delle iterazioni non solleva, degrada a
+`FALLBACK_TEXT` con un warning (ADR-0040 p.1).
 
 Nessun import del SDK a livello di modulo (import lazy in `_build_default_client`):
 il modulo resta importabile, e l'app non crasha, anche se `google-genai` non e'
@@ -20,6 +22,7 @@ installato o non configurato (ADR-0018 p.3)."""
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime
 from typing import Any, Callable
 
@@ -37,6 +40,8 @@ from app.config import settings
 # a runtime, cosi' i test possono sostituire `clock._utcnow` (l'orologio) e avere effetto.
 from app.services import clock
 from app.services.settings import get_effective
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
     "Sei un assistente per l'analisi delle finanze personali dell'utente. Rispondi "
@@ -99,6 +104,21 @@ class GeminiProvider(AIProvider):
     MAX_ITERATIONS = 5
     REQUEST_TIMEOUT_SECONDS = 30
 
+    # Risposta finale forzata al cap delle iterazioni (ADR-0040 p.1). L'istruzione si accoda
+    # al prompt di sistema (che porta gia' la riga della data): niente nomi di fuso o orari.
+    FINAL_ANSWER_INSTRUCTION = (
+        "Hai raggiunto il numero massimo di richieste ai tool e non puoi chiamarne altri. "
+        "Rispondi ora alla domanda dell'utente usando solo i dati già raccolti nei risultati "
+        "dei tool, senza chiedere altri tool. Se i dati raccolti non bastano per rispondere "
+        "in modo completo, dillo chiaramente e indica cosa manca."
+    )
+    # Testo onesto quando la chiamata finale fallisce o torna senza testo: e' persistito come
+    # messaggio assistant e rientra nella cronologia, quindi dice cosa e' successo davvero.
+    FALLBACK_TEXT = (
+        "Non sono riuscito a completare l'analisi entro il limite di passaggi. "
+        "Prova a restringere la domanda: un mese, una categoria o un conto."
+    )
+
     def __init__(self, client_factory: Callable[[], Any] | None = None):
         # Validazione config specifica di questo adapter (AI_PROVIDER e' gia'
         # verificato da get_provider() prima di arrivare qui, ma questo
@@ -119,10 +139,12 @@ class GeminiProvider(AIProvider):
 
     @staticmethod
     def _drop_empty_assistant_turns(history: list[ChatTurn]) -> list[ChatTurn]:
-        """Scarta i turni assistant con testo vuoto/solo spazi (cap iterazioni senza
-        testo, blocco safety) insieme allo user_input del turno corrispondente, cosi'
-        l'alternanza user/model non si spezza e l'Interactions API non riceve mai un
-        `model_output` vuoto. Va applicato PRIMA del troncamento al cap dei turni."""
+        """Scarta i turni assistant con testo vuoto/solo spazi insieme allo user_input del
+        turno corrispondente, cosi' l'alternanza user/model non si spezza e l'Interactions
+        API non riceve mai un `model_output` vuoto. Turni vuoti restano possibili per i
+        blocchi safety e per le righe persistite prima di T3 (ADR-0040 p.1): il cap delle
+        iterazioni non ne produce piu', chiude sempre con un testo non vuoto (almeno
+        `FALLBACK_TEXT`). Va applicato PRIMA del troncamento al cap dei turni."""
         kept: list[ChatTurn] = []
         for turn in history:
             if turn.role != "user" and not (turn.content or "").strip():
@@ -219,9 +241,14 @@ class GeminiProvider(AIProvider):
                 )
 
             if iteration == self.MAX_ITERATIONS:
-                # Cap raggiunto: risposta migliore disponibile, mai un ciclo aperto
-                # (decisione utente, MAX_ITERATIONS = 5; ADR-0023 p.7).
-                return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True)
+                # Cap raggiunto (MAX_ITERATIONS = 5; ADR-0023 p.7, ADR-0040 p.1): mai un
+                # ciclo aperto e non piu' il testo parziale dell'iterazione precedente (quasi
+                # sempre vuoto). Una sola chiamata finale SENZA tool, con i risultati
+                # dell'ultima iterazione: il modello risponde con i dati gia' raccolti.
+                # `truncated` resta True in ogni caso: la traccia dei tool e' incompleta.
+                return self._force_final_answer(
+                    client, system, function_result_input, interaction, tool_calls
+                )
 
             current_input = function_result_input
             previous_interaction_id = getattr(interaction, "id", None)
@@ -230,6 +257,45 @@ class GeminiProvider(AIProvider):
         # sempre prima che il for esca naturalmente) — difesa in profondita' contro
         # un futuro refactor che spezzasse il cap in modo silenzioso.
         return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True)
+
+    def _force_final_answer(
+        self,
+        client: Any,
+        system: str,
+        function_result_input: list[dict],
+        interaction: Any,
+        tool_calls: list[ToolCall],
+    ) -> AIAnswer:
+        """Chiamata finale al cap delle iterazioni (ADR-0040 p.1).
+
+        `system` e' la STESSA stringa delle chiamate del loop (data calcolata una volta
+        sola) con in coda `FINAL_ANSWER_INSTRUCTION`. Nessuna chiave `tools`: il modello
+        non puo' chiedere altri tool, e se emette comunque un `function_call` lo si ignora
+        (non si esegue, non entra in `tool_calls`). Un errore di QUESTA chiamata non e'
+        un `AIProviderError`: i tool sono gia' stati eseguiti e la traccia e' valida, si
+        risponde con `FALLBACK_TEXT`. Nel log solo il nome della classe dell'eccezione:
+        mai il messaggio (puo' citare la richiesta), mai la domanda, mai testo del modello."""
+        final_kwargs: dict[str, Any] = {
+            "model": self._model,
+            "input": function_result_input,
+            "system_instruction": system + "\n\n" + self.FINAL_ANSWER_INSTRUCTION,
+            "timeout": self.REQUEST_TIMEOUT_SECONDS,
+        }
+        previous_interaction_id = getattr(interaction, "id", None)
+        if previous_interaction_id is not None:
+            final_kwargs["previous_interaction_id"] = previous_interaction_id
+
+        text = self.FALLBACK_TEXT
+        try:
+            final_interaction = client.interactions.create(**final_kwargs)
+            output_text = getattr(final_interaction, "output_text", None)
+            if isinstance(output_text, str) and output_text.strip():
+                text = output_text
+        except Exception as exc:  # noqa: BLE001 - errore di rete/SDK o forma inattesa della sola chiamata finale: si degrada al testo di ripiego
+            logger.warning(
+                "Chiamata finale al provider AI fallita (%s): risposta di ripiego", type(exc).__name__
+            )
+        return AIAnswer(text=text, tool_calls=tool_calls, truncated=True)
 
     def _execute_tool(self, name: str, raw_args: dict, session) -> tuple[Any, str]:
         if name not in TOOLS:
