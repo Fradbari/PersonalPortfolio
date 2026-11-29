@@ -68,6 +68,13 @@ class AIProvider(ABC):
         precedente (ADR-0032); None/vuota = domanda senza memoria."""
         ...
 
+    def list_models(self) -> list[str]:
+        """Nomi dei modelli selezionabili dall'utente (ADR-0040 p.11). NON astratto: un
+        metodo astratto in piu' romperebbe ogni adapter e fake esistente. Il default e' la
+        lista vuota ("questo provider non sa elencarli"); un adapter che lo sa fare lo
+        ridefinisce e, in caso di errore, solleva `AIProviderUnavailable` senza testo."""
+        return []
+
 
 def get_provider() -> AIProvider:
     """Dispatch su `settings.ai_provider`. Oggi supporta solo `"gemini"`.

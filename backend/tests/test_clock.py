@@ -206,9 +206,10 @@ def test_timezone_whitelist_entry_shape():
     assert spec["validate"] is validate_timezone
 
 
-def test_only_timezone_declares_a_validate_entry():
-    # Le altre sei chiavi non hanno `validate` e non cambiano comportamento.
-    assert [key for key, spec in WHITELIST.items() if "validate" in spec] == ["timezone"]
+def test_only_timezone_and_ai_model_declare_a_validate_entry():
+    # Le altre sei chiavi non hanno `validate` e non cambiano comportamento. `ai_model`
+    # (T8d, ADR-0040 p.11) valida il formato del nome: seconda eccezione dichiarata.
+    assert [key for key, spec in WHITELIST.items() if "validate" in spec] == ["timezone", "ai_model"]
 
 
 def test_timezone_default_when_nothing_set():

@@ -22,10 +22,11 @@ via di fuga verso un 500 grezzo indipendentemente da dove l'eccezione origina)."
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timedelta
 from typing import NoReturn
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -45,6 +46,7 @@ from app.drive import redact
 from app.models import ChatMessage, ChatSession
 
 router = APIRouter(tags=["ai"])
+logger = logging.getLogger(__name__)
 
 _TITLE_MAX = 80
 _NOT_CONFIGURED_MESSAGE = "layer AI non configurato: imposta AI_PROVIDER, AI_API_KEY, AI_MODEL in .env"
@@ -81,6 +83,52 @@ def get_ai_provider() -> AIProvider:
         return get_provider()
     except AIProviderError as exc:
         _raise_http_for(exc)
+
+
+# Messaggi fissi di `GET /ai/models` (ADR-0040 p.11): mai testo d'eccezione, mai la chiave.
+_MODELS_NOT_CONFIGURED_MESSAGE = "Provider AI non configurato."
+_MODELS_UNAVAILABLE_MESSAGE = "Elenco dei modelli non disponibile in questo momento."
+
+
+def _resolve_provider_for_models(request: Request) -> tuple[AIProvider | None, str | None]:
+    """Dependency di `GET /ai/models`: come `get_ai_provider`, ma uno stato "non configurato" non
+    e' un errore HTTP (la pagina impostazioni deve poter mostrare il campo di testo libero) e
+    diventa un messaggio fisso con 200. Restituisce `(provider, None)` oppure `(None, messaggio)`.
+
+    Rispetta `app.dependency_overrides[get_ai_provider]` (i test iniettano un fake cosi'): senza
+    override chiama `get_provider()` direttamente, senza il wrapper che traduce in 400/503. Un
+    override che solleva `HTTPException` 400 (il caso "non configurato" del wrapper) vale come
+    non configurato; ogni altro errore del provider vale come elenco non disponibile."""
+    override = request.app.dependency_overrides.get(get_ai_provider)
+    try:
+        return (override() if override is not None else get_provider()), None
+    except AIProviderNotConfigured:
+        return None, _MODELS_NOT_CONFIGURED_MESSAGE
+    except HTTPException as exc:
+        if exc.status_code == 400:
+            return None, _MODELS_NOT_CONFIGURED_MESSAGE
+        return None, _MODELS_UNAVAILABLE_MESSAGE
+    except Exception as exc:  # noqa: BLE001 - mai un 500 da questo endpoint
+        logger.warning("Risoluzione del provider AI fallita per l'elenco modelli (%s)", type(exc).__name__)
+        return None, _MODELS_UNAVAILABLE_MESSAGE
+
+
+@router.get("/ai/models")
+def list_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_resolve_provider_for_models)):
+    """Modelli selezionabili per la chat (ADR-0040 p.11). Sempre 200: lista vuota + messaggio
+    fisso se il provider non e' configurato o non risponde. Sola lettura: nessuna scrittura sul
+    DB, nessun tool. Nel log solo il nome della classe dell'eccezione, mai il suo testo."""
+    provider, message = resolved
+    if provider is None:
+        return {"models": [], "message": message}
+    try:
+        models = provider.list_models()
+    except AIProviderNotConfigured:
+        return {"models": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
+    except Exception as exc:  # noqa: BLE001 - AIProviderUnavailable o qualunque altro errore: stesso messaggio fisso
+        logger.warning("Elenco dei modelli AI fallito (%s)", type(exc).__name__)
+        return {"models": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
+    return {"models": list(models), "message": None}
 
 
 class QueryRequest(BaseModel):

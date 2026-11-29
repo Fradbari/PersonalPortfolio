@@ -42,6 +42,7 @@ from app.config import settings
 # Modulo (non `from ... import local_now`): `clock.user_tz`/`clock.local_now` si risolvono
 # a runtime, cosi' i test possono sostituire `clock._utcnow` (l'orologio) e avere effetto.
 from app.services import clock
+from app.services import settings as settings_service
 from app.services.settings import WHITELIST, get_effective
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,15 @@ MIN_CALL_SECONDS = 1.0
 _GENERIC_ERROR_MESSAGE = "chiamata al provider Gemini fallita o risposta in forma inattesa"
 _UNAVAILABLE_ERROR_MESSAGE = "provider Gemini non disponibile o sovraccarico"
 _DEADLINE_ERROR_MESSAGE = "scadenza globale per domanda esaurita"
+
+# Elenco dei modelli (ADR-0040 p.11): parti di nome che escludono un modello dal menu perche' non
+# e' un modello di testo per la chat (immagini, voce, audio, live, embedding, ...).
+_MODEL_EXCLUDED_PARTS = (
+    "image", "tts", "audio", "live", "embedding", "omni", "robotics", "computer-use",
+)
+# Timeout della richiesta dell'elenco (millisecondi, unita' di `HttpOptions.timeout`): una
+# richiesta per pagina, mai ritentata (il client e' a tentativo singolo).
+_LIST_MODELS_TIMEOUT_MS = 10_000
 
 SYSTEM_PROMPT = (
     "Sei un assistente per l'analisi delle finanze personali dell'utente. Rispondi "
@@ -230,6 +240,48 @@ class GeminiProvider(AIProvider):
             for turn in history
         ]
 
+    def _effective_model(self, session) -> str:
+        """Modello da usare per QUESTA domanda (ADR-0040 p.11): precedenza DB > `AI_MODEL`
+        (`get_effective("ai_model")`), riletta a ogni domanda cosi' un cambio da `/impostazioni`
+        vale dalla successiva senza ricreare il provider. Con `session=None` nessuna
+        `SessionLocal` dall'adapter (stessa regola di `ai_history_max_turns` e del fuso): si usa
+        `settings.ai_model`. Valore vuoto/non testuale (es. riga DB vuota) -> ripiego su `self._model`."""
+        if session is None:
+            value: Any = settings.ai_model
+        else:
+            value = settings_service.get_effective("ai_model", session)[0]
+        if isinstance(value, str) and value.strip():
+            return value
+        return self._model
+
+    def list_models(self) -> list[str]:
+        """Modelli Gemini selezionabili (ADR-0040 p.11): `client.models.list()` (stesso client a
+        tentativo singolo di `answer()`), solo quelli che supportano `generateContent` quando
+        l'attributo `supported_actions` c'e'; prefisso `models/` tolto, solo nomi `gemini-` senza
+        le famiglie non testuali (`_MODEL_EXCLUDED_PARTS`), ordinati e senza doppioni. Errore di
+        qualunque tipo -> `AIProviderUnavailable` senza testo (classificazione unica,
+        `_classify_provider_exception`: nel log solo classe e stato). Nessuna scrittura."""
+        try:
+            client = self._client_factory()
+            names: set[str] = set()
+            for model in client.models.list(config={"http_options": {"timeout": _LIST_MODELS_TIMEOUT_MS}}):
+                actions = getattr(model, "supported_actions", None)
+                if actions is not None and "generateContent" not in actions:
+                    continue
+                name = getattr(model, "name", None)
+                if not isinstance(name, str):
+                    continue
+                name = name.removeprefix("models/")
+                if not name.startswith("gemini-"):
+                    continue
+                if any(part in name for part in _MODEL_EXCLUDED_PARTS):
+                    continue
+                names.add(name)
+            return sorted(names)
+        except Exception as exc:  # noqa: BLE001 - qualunque errore diventa "non disponibile", senza testo
+            _classify_provider_exception(exc)  # solo per il log (classe e stato)
+            raise AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE) from None
+
     def _call_timeout(self, deadline: float) -> float | None:
         """Timeout (secondi) della prossima chiamata: `min(REQUEST_TIMEOUT_SECONDS, residuo)`,
         oppure None se il residuo e' sotto `MIN_CALL_SECONDS` (la chiamata non deve partire)."""
@@ -242,7 +294,10 @@ class GeminiProvider(AIProvider):
         # La scadenza globale si fissa all'ingresso (ADR-0040 p.10), prima di qualsiasi lavoro.
         deadline = self._clock() + ASK_DEADLINE_SECONDS
         client = self._client_factory()
-        gemini_tools = [{"type": "function", **decl} for decl in tool_declarations()]
+        # Modello riletto a ogni domanda (ADR-0040 p.11), UNA volta: lo stesso valore per tutte le
+        # chiamate della domanda (loop e chiamata finale), anche se l'utente lo cambia nel mezzo.
+        model = self._effective_model(session)
+        gemini_tools =[{"type": "function", **decl} for decl in tool_declarations()]
 
         # La data si calcola UNA volta, prima del loop, e la stessa stringa va a ogni
         # chiamata: una domanda a cavallo della mezzanotte non deve vedere due "oggi"
@@ -282,7 +337,7 @@ class GeminiProvider(AIProvider):
                 logger.warning("Scadenza globale per domanda esaurita all'iterazione %d", iteration)
                 raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE)
             create_kwargs: dict[str, Any] = {
-                "model": self._model,
+                "model": model,
                 "input": current_input,
                 "tools": gemini_tools,
                 "system_instruction": system,
@@ -347,7 +402,7 @@ class GeminiProvider(AIProvider):
                 # dell'ultima iterazione: il modello risponde con i dati gia' raccolti.
                 # `truncated` resta True in ogni caso: la traccia dei tool e' incompleta.
                 return self._force_final_answer(
-                    client, system, function_result_input, interaction, tool_calls, deadline
+                    client, system, function_result_input, interaction, tool_calls, deadline, model
                 )
 
             current_input = function_result_input
@@ -366,6 +421,7 @@ class GeminiProvider(AIProvider):
         interaction: Any,
         tool_calls: list[ToolCall],
         deadline: float,
+        model: str,
     ) -> AIAnswer:
         """Chiamata finale al cap delle iterazioni (ADR-0040 p.1).
 
@@ -385,7 +441,7 @@ class GeminiProvider(AIProvider):
             logger.warning("Scadenza globale esaurita prima della chiamata finale: risposta di ripiego")
             return AIAnswer(text=self.FALLBACK_TEXT, tool_calls=tool_calls, truncated=True)
         final_kwargs: dict[str, Any] = {
-            "model": self._model,
+            "model": model,
             "input": function_result_input,
             "system_instruction": system + "\n\n" + self.FINAL_ANSWER_INSTRUCTION,
             "timeout": call_timeout,
