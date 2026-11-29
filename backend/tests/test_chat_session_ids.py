@@ -650,7 +650,7 @@ _ORPHAN_CREATED_AT = "2025-12-31 23:59:58"
 
 
 def _head_revision() -> str:
-    """Head della catena (oggi 0007): i test restano validi quando la head avanza."""
+    """Head della catena (oggi 0008): i test restano validi quando la head avanza."""
     return ScriptDirectory.from_config(_alembic_config()).get_current_head()
 
 
