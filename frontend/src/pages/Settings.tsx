@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { useTheme, type Theme } from '@/components/theme-provider'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 
 type SettingSource = 'db' | 'env' | 'default'
 
@@ -36,6 +36,7 @@ interface EditableValues {
   backup_retention: number
   backup_on_startup: boolean
   ai_history_max_turns: number
+  timezone: string
 }
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
@@ -120,6 +121,7 @@ export function Settings() {
     backup_retention: 30,
     backup_on_startup: false,
     ai_history_max_turns: 6,
+    timezone: '',
   })
 
   // Idrata il form una sola volta al primo caricamento riuscito: un refetch
@@ -133,6 +135,7 @@ export function Settings() {
       backup_retention: Number(findSetting(data, 'backup_retention')?.value ?? 0),
       backup_on_startup: Boolean(findSetting(data, 'backup_on_startup')?.value ?? false),
       ai_history_max_turns: Number(findSetting(data, 'ai_history_max_turns')?.value ?? 0),
+      timezone: String(findSetting(data, 'timezone')?.value ?? ''),
     })
     hydrated.current = true
   }, [data])
@@ -145,6 +148,14 @@ export function Settings() {
   if (isLoading) return <p>Caricamento...</p>
   if (error) return <p className="text-destructive">Errore: {(error as Error).message}</p>
 
+  // Un 422 da PUT /settings riguarda il solo campo `timezone` (il server rifiuta
+  // un fuso non valido con un messaggio fisso): compare accanto al campo, non
+  // una seconda volta nel paragrafo generico sotto il pulsante.
+  const timezoneError =
+    saveMutation.error instanceof ApiError && saveMutation.error.status === 422
+      ? saveMutation.error.message
+      : null
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     const validationMessage = validatePositiveInts(values)
@@ -153,7 +164,7 @@ export function Settings() {
       return
     }
     setValidationError(null)
-    saveMutation.mutate(values)
+    saveMutation.mutate({ ...values, timezone: values.timezone.trim() })
   }
 
   return (
@@ -254,6 +265,33 @@ export function Settings() {
           <SettingMeta item={findSetting(data, 'ai_history_max_turns')} />
         </section>
 
+        <section className="rounded-lg border bg-card p-4">
+          <h3 className="mb-3 font-semibold">Data e ora</h3>
+          <label className="block text-sm">
+            Fuso orario
+            <input
+              type="text"
+              id="timezone"
+              autoComplete="off"
+              spellCheck={false}
+              value={values.timezone}
+              onChange={(e) => setValues((v) => ({ ...v, timezone: e.target.value }))}
+              aria-invalid={timezoneError ? true : undefined}
+              aria-describedby={timezoneError ? 'timezone-error' : undefined}
+              className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Nome IANA, per esempio Europe/Rome. Vale dalla domanda successiva e per la finestra della dashboard.
+          </p>
+          {timezoneError ? (
+            <p id="timezone-error" role="alert" className="mt-1 text-xs text-destructive">
+              {timezoneError}
+            </p>
+          ) : null}
+          <SettingMeta item={findSetting(data, 'timezone')} />
+        </section>
+
         <div>
           <Button type="submit" disabled={saveMutation.isPending}>
             Salva impostazioni
@@ -262,7 +300,7 @@ export function Settings() {
             <span className="ml-3 text-sm text-success">Impostazioni salvate.</span>
           ) : null}
           {validationError ? <p className="mt-2 text-destructive">{validationError}</p> : null}
-          {saveMutation.error ? (
+          {saveMutation.error && !timezoneError ? (
             <p className="mt-2 text-destructive">{(saveMutation.error as Error).message}</p>
           ) : null}
         </div>
