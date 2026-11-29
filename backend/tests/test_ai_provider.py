@@ -369,3 +369,176 @@ def test_gemini_module_does_not_import_sdk_at_module_level():
 
 def test_max_iterations_is_five():
     assert GeminiProvider.MAX_ITERATIONS == 5
+
+
+# --- T2 (ADR-0040 p.8): data corrente nel prompt di sistema ----------------------
+#
+# Orologio fermo sostituendo `clock._utcnow` (l'unico punto sostituibile, vedi
+# test_clock.py); il fuso viene dalla chiave `timezone` di `/settings`. Il client Gemini
+# resta il solito fake: l'unica cosa osservata e' la `system_instruction` di ogni chiamata.
+
+from datetime import date, timezone  # noqa: E402 - blocco T2, import accanto ai test che li usano
+
+from app.ai.providers.gemini import SYSTEM_PROMPT, current_date_line  # noqa: E402
+from app.services import clock  # noqa: E402
+from app.services import settings as settings_service  # noqa: E402
+from app.services.settings import set_values  # noqa: E402
+
+
+def _utc(*args: int) -> datetime:
+    return datetime(*args, tzinfo=timezone.utc)
+
+
+def _freeze_clock(monkeypatch, instant: datetime) -> None:
+    monkeypatch.setattr(clock, "_utcnow", lambda: instant)
+
+
+def _system_instructions(fake_client) -> list[str]:
+    return [call["system_instruction"] for call in fake_client.interactions.calls]
+
+
+def test_system_instruction_is_the_constant_prompt_followed_by_the_date_line(monkeypatch):
+    _configure_valid_settings(monkeypatch)
+    _freeze_clock(monkeypatch, _utc(2026, 11, 30, 12, 0))
+    fake_client = _FakeClient([_text_interaction("ok")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    provider.answer("che giorno e' oggi?", session=None)
+
+    system = fake_client.interactions.calls[0]["system_instruction"]
+    assert system.startswith(SYSTEM_PROMPT)
+    assert current_date_line(date(2026, 11, 30)) in system
+    # Solo prompt, riga vuota, riga della data: nessun'altra riga aggiunta.
+    assert system == SYSTEM_PROMPT + "\n\n" + "Oggi è lunedì 2026-11-30."
+    # `SYSTEM_PROMPT` resta una costante: la data non e' mai scritta dentro.
+    assert "Oggi è" not in SYSTEM_PROMPT
+
+
+def test_date_line_uses_the_default_timezone_across_the_italian_midnight(monkeypatch):
+    # 23:30 UTC del 30 novembre = 00:30 del 1 dicembre a Roma (CET, UTC+1).
+    _configure_valid_settings(monkeypatch)
+    _freeze_clock(monkeypatch, _utc(2026, 11, 30, 23, 30))
+    fake_client = _FakeClient([_text_interaction("ok")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    provider.answer("ciao", session=None)
+
+    assert _system_instructions(fake_client)[0].endswith("Oggi è martedì 2026-12-01.")
+
+
+def test_date_line_takes_the_timezone_from_the_session_settings(monkeypatch):
+    # 03:30 UTC del 1 dicembre: a Roma e' gia' il 1 dicembre (martedi'), a New York
+    # (EST, UTC-5) e' ancora il 30 novembre alle 22:30 (lunedi').
+    _configure_valid_settings(monkeypatch)
+    _freeze_clock(monkeypatch, _utc(2026, 12, 1, 3, 30))
+    Session = _build_test_session()
+    fake_client = _FakeClient([_text_interaction("ok")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    with Session() as session:
+        set_values(session, {"timezone": "America/New_York"})
+        provider.answer("ciao", session)
+    provider.answer("ciao", session=None)  # controllo: con il fuso di default il giorno e' un altro
+
+    from_session, from_default = _system_instructions(fake_client)
+    assert from_session.endswith("Oggi è lunedì 2026-11-30.")
+    assert from_default.endswith("Oggi è martedì 2026-12-01.")
+
+
+@pytest.mark.parametrize(
+    "day, expected",
+    [
+        (date(2026, 11, 30), "Oggi è lunedì 2026-11-30."),
+        (date(2026, 12, 1), "Oggi è martedì 2026-12-01."),
+        (date(2026, 12, 2), "Oggi è mercoledì 2026-12-02."),
+        (date(2026, 12, 3), "Oggi è giovedì 2026-12-03."),
+        (date(2026, 12, 4), "Oggi è venerdì 2026-12-04."),
+        (date(2026, 12, 5), "Oggi è sabato 2026-12-05."),
+        (date(2026, 12, 6), "Oggi è domenica 2026-12-06."),
+    ],
+    ids=["lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica"],
+)
+def test_current_date_line_names_each_weekday_in_italian(day, expected):
+    assert current_date_line(day) == expected
+
+
+def test_date_is_computed_once_per_question_even_if_the_clock_crosses_midnight(monkeypatch):
+    # La prima lettura e' un secondo prima della mezzanotte italiana (22:59:59 UTC = 23:59:59
+    # del 30 a Roma), le successive un secondo dopo. Il loop fa 4 chiamate al provider:
+    # se la data fosse ricalcolata a ogni giro, la quarta vedrebbe il 1 dicembre.
+    _configure_valid_settings(monkeypatch)
+    readings: list[int] = []
+
+    def _clock_crossing_midnight() -> datetime:
+        readings.append(1)
+        if len(readings) == 1:
+            return _utc(2026, 11, 30, 22, 59, 59)
+        return _utc(2026, 11, 30, 23, 0, 1)
+
+    monkeypatch.setattr(clock, "_utcnow", _clock_crossing_midnight)
+    Session = _build_test_session()
+    responses = [
+        _function_call_interaction("get_accounts", {}, call_id="call-1", interaction_id="interaction-1"),
+        _function_call_interaction("get_accounts", {}, call_id="call-2", interaction_id="interaction-2"),
+        _function_call_interaction("get_accounts", {}, call_id="call-3", interaction_id="interaction-3"),
+        _text_interaction("fatto", interaction_id="interaction-4"),
+    ]
+    fake_client = _FakeClient(responses)
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    with Session() as session:
+        result = provider.answer("quanti conti ho?", session)
+
+    assert result.text == "fatto"
+    instructions = _system_instructions(fake_client)
+    assert len(instructions) == 4
+    assert len(set(instructions)) == 1
+    assert all("2026-11-30" in system for system in instructions)
+    assert instructions[0].endswith("Oggi è lunedì 2026-11-30.")
+    # Controllo del setup: da qui in poi l'orologio di prova segna davvero il 1 dicembre.
+    assert clock.local_now(clock.default_tz()).date() == date(2026, 12, 1)
+
+
+def test_answer_without_session_never_opens_a_session_local(monkeypatch):
+    _configure_valid_settings(monkeypatch)
+
+    def _no_session_local():
+        raise AssertionError("answer(session=None) non deve aprire una SessionLocal")
+
+    monkeypatch.setattr(settings_service, "SessionLocal", _no_session_local)
+    fake_client = _FakeClient([_text_interaction("risposta senza db")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    result = provider.answer("ciao", session=None)
+
+    assert result.text == "risposta senza db"
+    assert len(fake_client.interactions.calls) == 1
+
+
+def test_only_date_and_weekday_reach_the_provider_not_the_timezone_name(monkeypatch):
+    # Dopo `SYSTEM_PROMPT` non deve comparire il nome del fuso (ne' "Europe", ne' "America",
+    # ne' un "/" di un nome IANA): verso il provider escono solo giorno e data. Verificato su
+    # ogni chiamata del loop, con un fuso impostato nella sessione e senza sessione.
+    _configure_valid_settings(monkeypatch)
+    _freeze_clock(monkeypatch, _utc(2026, 12, 1, 3, 30))
+    Session = _build_test_session()
+    responses = [
+        _function_call_interaction("get_accounts", {}, call_id="call-1", interaction_id="interaction-1"),
+        _text_interaction("ok", interaction_id="interaction-2"),
+    ]
+    fake_client = _FakeClient(responses)
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    with Session() as session:
+        set_values(session, {"timezone": "America/New_York"})
+        provider.answer("quanti conti ho?", session)
+    provider.answer("ciao", session=None)
+
+    instructions = _system_instructions(fake_client)
+    assert len(instructions) == 3
+    for system in instructions:
+        assert system.startswith(SYSTEM_PROMPT)
+        tail = system[len(SYSTEM_PROMPT):]
+        assert "Europe" not in tail
+        assert "America" not in tail
+        assert "/" not in tail
