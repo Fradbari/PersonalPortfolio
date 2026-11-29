@@ -107,7 +107,15 @@ di questo piano.
    frase oltre i 200 s; `prefers-reduced-motion`; **nessun** pulsante Annulla. L'attesa resta
    visibile fuori dalla conversazione di partenza e dopo un cambio pagina (stato dalla cache delle
    mutation, indicatore nella sidebar); una sola domanda in corso in tutta l'app; una risposta che
-   arriva su un'altra pagina non porta via l'utente da quella pagina.
+   arriva su un'altra pagina non porta via l'utente da quella pagina. **Rettifica D1 (2026-11-29,
+   T8b)**: regola "ogni domanda finisce con un esito visibile" (risposta, errore o avviso di mancata
+   risposta, mai in silenzio); limite di attesa lato pagina `ASK_WAIT_LIMIT_MS` = 240 s, cioè
+   (5 + 1) × 30 s di `gemini.py:107-108` più 60 s di margine, taglio della pagina e non garanzia sul
+   server (l'SDK ritenta da solo: il massimo teorico supera i 180 s); allo scadere avviso, testo nella
+   textarea, "Chiedi" attivo, indicatore spento, **ancora nessun Annulla**; risposta tardiva che
+   aggiorna la conversazione senza navigare; risposta 200 con turno assente mostrata dai dati
+   ricevuti con una nota; esito visibile anche a pagina smontata; la frase dei 200 s non dice più
+   "puoi riprovare".
 5. Markdown: **rinviato**, evoluzione citata (Registro, R-01). Il testo assistant resta
    `whitespace-pre-wrap`.
 6. Traccia dei tool sotto la risposta, in un `<details>` chiuso di default.
@@ -484,6 +492,91 @@ ADR-0040 p.6. File: `frontend/src/pages/AiAssistant.tsx`. `ToolTrace` sotto la r
 Verifica: `cd frontend && npm run build && npm run lint` puliti;
 `git diff --stat master -- frontend/package.json frontend/package-lock.json` vuoto.
 
+### T8b — Limite di attesa ed esito sempre visibile [react-ui-agent]
+
+ADR-0040 p.4 (rettifica del 2026-11-29), difetto D1 (R-46); riapre R-39 e R-37. Regola: **ogni
+domanda finisce con un esito visibile**: una risposta, un errore oppure un avviso esplicito di mancata
+risposta; la domanda non sparisce mai in silenzio. File: `frontend/src/lib/ask.ts` (nuovo) e
+`frontend/src/pages/AiAssistant.tsx`. Nient'altro sotto `frontend/src` (`Sidebar.tsx` non cambia:
+l'indicatore segue lo stato `pending`, che il limite chiude); nessuna dipendenza nuova; testi in
+italiano; colori solo dai token del tema. Non si esporta nulla di non-componente da
+`AiAssistant.tsx` (regola oxlint `only-export-components`).
+
+**`frontend/src/lib/ask.ts`** (nessun import dall'app; solo sintassi cancellabile, cioè niente
+`enum` né parameter property, così Node lo carica per il test di scratch):
+- `export const ASK_WAIT_LIMIT_MS = 240_000`, con commento: derivato da
+  `backend/app/ai/providers/gemini.py:107-108`, (`MAX_ITERATIONS` 5 + la chiamata finale forzata) ×
+  `REQUEST_TIMEOUT_SECONDS` 30 s = 180 s, più 60 s di margine; taglio della pagina, non garanzia sul
+  server (l'SDK ritenta da solo, il massimo teorico è più alto: ADR-0040, rettifica del p.4).
+- `export class AskTimeoutError extends Error` (`name = 'AskTimeoutError'`).
+- `export function postWithLimit<T>(request: Promise<T>, limitMs: number, onLate: (data: T) => void): Promise<T>`:
+  se `request` si chiude entro `limitMs` la promessa restituita fa lo stesso (stesso valore o stesso
+  errore); altrimenti rifiuta con `AskTimeoutError` e **non** annulla `request` (nessun abort: la
+  risposta tardiva serve). Il timer è un `setTimeout` creato qui, fuori da React, quindi sopravvive
+  allo smontaggio della pagina; si cancella appena `request` si chiude o scatta. Se `request` si
+  chiude dopo il limite: esito positivo → `onLate(data)`, una volta sola; esito negativo → ignorato.
+  Su `request` c'è sempre un gestore in ogni ramo: nessun rifiuto non gestito.
+
+**`frontend/src/pages/AiAssistant.tsx`**:
+1. `fetchDetail(id)` di modulo (``api.get<SessionDetail>(`/ai/sessions/${id}`)``), usata da `detailQuery`
+   e dal prefetch del punto 3.
+2. `mutationFn`: `postWithLimit(api.post<QueryResponse>('/ai/query', ...), ASK_WAIT_LIMIT_MS, (data) => { void settleAnswer(vars, data) })`.
+   Opzioni della mutazione: `gcTime: Infinity` (la domanda finita resta in cache fino al
+   ricaricamento della pagina: serve all'esito a pagina smontata).
+3. `settleAnswer(vars, data)`: attende `Promise.all` di (a) invalidazione di `['ai','sessions']` con
+   `exact: true` e (b) `queryClient.prefetchQuery({ queryKey: ['ai','sessions', data.session_id], queryFn: () => fetchDetail(data.session_id) })`;
+   poi registra la risposta nello store del punto 4. `onSuccess` delle opzioni = `settleAnswer`.
+   Per ogni domanda ne gira **una sola** fra `onSuccess` (risposta nel limite) e `onLate` (risposta
+   dopo il limite). Il prefetch riempie la cache del dettaglio prima che l'URL passi a `session_id`:
+   chiude R-37 (niente "Caricamento..." vuoto a fine attesa). Se il prefetch si rivela incompatibile
+   con la regola "solo cache" delle opzioni, si lascia R-37 scartata e lo si dice nel report.
+   Il callback di `mutate(...)` di `handleSubmit` (URL) resta com'è.
+4. Store di modulo (non esportato) con l'ultima risposta ricevuta, `{ submittedAt, q, from, data }`,
+   letto con `useSyncExternalStore`: `recordAnswer` ignora una risposta con `submittedAt` minore di
+   quella già registrata; `clearAnswer()` si chiama in `handleSubmit`. Si scrive solo dopo il
+   prefetch del punto 3, mai prima (altrimenti il blocco del punto 5 lampeggia a ogni risposta).
+5. Blocco "risposta non nella conversazione" (req. d): se esiste una risposta registrata con
+   `data.session_id === sessionId`, `detailQuery.isFetching` è falso e nei messaggi caricati non c'è
+   una coppia adiacente `user` con `content === q` seguito da `assistant` con `content === data.answer`
+   (il router salva la domanda verbatim, `routers/ai.py:153`), si mostra dopo i messaggi e prima della
+   bolla di attesa: bolla della domanda, bolla della risposta (con avviso `truncated` e `ToolTrace`
+   dai dati ricevuti) e una nota con `role="status"` e token `warning`: "Questa risposta è arrivata ma
+   non risulta nella conversazione salvata: è mostrata dai dati ricevuti e potrebbe non ricomparire
+   se ricarichi la pagina." Il markup della bolla risposta si estrae in un componente locale
+   `AssistantBubble` usato anche da `messages.map`. Con una domanda salvata normalmente il blocco non
+   compare mai (nessun doppione).
+6. Effetto sugli errori: sparisce il seed di `seenFailures`. Un `Set<number>` **di modulo**,
+   `shownFailures`, tiene i `submittedAt` degli errori già mostrati; l'effetto su `failedList`
+   gestisce ogni errore non ancora nel set, anche al primo run (errore arrivato a pagina smontata:
+   si vede al ritorno, una volta sola). Il ramo 404 resta com'è. `AskTimeoutError` →
+   `setAskWarning(...)` (punto 7); ogni altro errore → `setAskError` come oggi. In entrambi i casi il
+   testo torna nella textarea se è vuota.
+7. Nuovo stato `askWarning`, reso sotto il form, accanto a `askError`, con `role="status"` e classi
+   `border-warning bg-warning/10 text-warning-foreground`: "Nessuna risposta entro N minuti (N da
+   `ASK_WAIT_LIMIT_MS`). La domanda potrebbe essere stata elaborata comunque: se è così, la trovi
+   nella conversazione. Il testo è tornato nel campo e puoi rifarla." Si azzera in `handleSubmit` e in
+   `newConversation`. Nessun pulsante Annulla, nessuna frase che dica che il server si è fermato.
+8. `waitPhrase(seconds)`, soglia dei 200 s: "Attesa più lunga del previsto. Dopo N minuti la pagina
+   smette di aspettare e potrai rifare la domanda." (N da `ASK_WAIT_LIMIT_MS`). Le altre soglie
+   restano. Nessun "puoi riprovare".
+
+Test: niente test runner (R-06). Test di scratch, **non** nel repo, lanciato dal controllore:
+`<scratch>/ask-harness.mjs` importa `frontend/src/lib/ask.ts` con `node` e prova `postWithLimit` con
+limite di 50 ms: chiusura positiva nel limite; chiusura negativa nel limite (stesso errore);
+richiesta che non si chiude (`AskTimeoutError` a limite); chiusura positiva tardiva (`onLate` una
+volta, valore giusto); chiusura negativa tardiva (ignorata, zero `unhandledRejection`, `onLate` mai
+chiamata); nessun timer attivo dopo ogni caso.
+
+Verifica: `cd frontend && npm run build && npm run lint` puliti (solo il warning noto);
+`node <scratch>/ask-harness.mjs` verde; `git grep -n "ASK_WAIT_LIMIT_MS" -- frontend/src` → una
+definizione in `lib/ask.ts` e gli usi in `AiAssistant.tsx`; `git grep -n -i "puoi riprovare" -- frontend/src`
+vuoto; `git grep -n "Annulla" -- frontend/src/pages/AiAssistant.tsx` → solo il pulsante dell'AlertDialog
+di "Azzera storico"; `git grep -n "mutationKey: \['ai', 'query'\]" -- frontend/src` → ancora quattro;
+`git diff --stat <BASE> -- frontend/package.json frontend/package-lock.json` vuoto; grep dei colori
+sulle righe aggiunte vuoto. Review del task con il tool `Agent`, `model: "opus"`, mirata ai requisiti
+a-f dell'ordine dell'utente, ai timer ripuliti allo smontaggio e a nessun doppio esito per la stessa
+domanda.
+
 ### CP — checkpoint umano
 
 Sullo stack `pp-aiux` (8001), mai sullo stack di produzione; override con `AI_PROVIDER` vuoto, DB
@@ -527,6 +620,23 @@ scratch vuoto. Nessun payload XSS: il markdown è rinviato e il testo resta grez
      zero.
 
    A fine passo: proxy fermato, dev server riportato su `PP_PROXY_TARGET=http://localhost:8001`.
+4b. **Limite di attesa ed esito sempre visibile (T8b)**, sempre senza Gemini. Il proxy ha una terza
+   modalità, `--mode hang`: trattiene `POST /ai/query` e non risponde mai. Con il limite a 240 s:
+   - `hang`, domanda dalla sessione A: a 240 s la bolla sparisce; sotto il form compare l'avviso
+     "Nessuna risposta entro 4 minuti…"; il testo è tornato nella textarea; "Chiedi" è attivo;
+     l'indicatore nella sidebar è spento; nessun pulsante Annulla; console senza errori. Alla frase
+     dei 200 s: niente "puoi riprovare", c'è "Dopo 4 minuti la pagina smette di aspettare…";
+   - `hang`, con passaggio a `/transazioni` **prima** dei 240 s: a 240 s l'indicatore si spegne;
+     ritorno su `/assistente-ai`: l'avviso è visibile e il testo è nella textarea; lasciare e
+     rientrare ancora: l'avviso non si ripresenta;
+   - `canned --delay 250 --session-id <A>` (risposta dopo il limite): a 240 s l'avviso; a 250 s la
+     risposta arriva: l'URL non cambia, nessun errore in console, la conversazione A si ricarica; il
+     turno non è salvato (il proxy non persiste), quindi sotto i messaggi compare il blocco con la
+     risposta e la nota "non risulta nella conversazione salvata"; nessun doppione;
+   - `canned --delay 20 --session-id <A>` (D1 in piccolo): la risposta compare nel blocco con la
+     nota, mai lo schermo vuoto; nuova domanda → il blocco precedente sparisce;
+   - da "Nuova conversazione" con `canned --delay 20 --session-id <A>`: a fine attesa passaggio a
+     `?sessione=<A>` senza "Caricamento..." vuoto (R-37).
 5. Light e dark; 375 px; emulazione di `prefers-reduced-motion` → nessuna animazione (bolla e
    indicatore della sidebar compresi).
 6. **Passo separato: Gemini reale, solo dopo l'ok esplicito dell'utente**, chiesto prima della copia
@@ -753,12 +863,13 @@ Ogni voce ha un solo esito: **chiusa** (con il commit), **aperta** assegnata a u
 | R-34 | review T5, Minor (copertura) | Nessun test vede da dove `panels_summary` prende il fuso: sostituire `user_tz(session)` con `default_tz()` o con UTC fisso lasciava tutto verde (il test di non regressione sta alle 12:00Z, dove UTC e Roma coincidono) | `backend/tests/test_insights_tz_regression.py` | — | chiusa nel commit di T5: nuovo `backend/tests/test_insights_tz_behaviour.py` (3 test, orologio a 2026-11-30T23:30Z, letterali a mano); mutazioni `default_tz()` e UTC fisso verificate rosse, ripristinate | chiusa |
 | R-35 | review T5, Minor (copertura) | Nessun test fissa lo `stamp` della probe Drive nel fuso di default | `backend/app/drive.py:207` | — | scartata: il fuso di default per la probe è scelta dell'utente (R-07) e il nome file vive pochi secondi; `git grep "datetime.now()" -- backend/app` vuoto basta come guardia | scartata |
 | R-36 | review T5, Minor | Il docstring di `resolve_window_start` contiene ancora la stringa `datetime.utcnow()` | `backend/app/services/insights.py:192` | — | scartata: è un divieto ("nessuna `datetime.utcnow()` qui dentro"), non un uso; il piano limita T5 a una riga di `insights.py` e il criterio di completamento cerca `datetime.now()` | scartata |
-| R-37 | review T6 (opus), Important I2 | Prima domanda di una conversazione nuova (`from === null`): fra la fine dell'attesa e la GET del dettaglio la vista mostra "Caricamento..." vuota (l'URL passa a `session_id` solo nel callback di `mutate`, dopo l'`await invalidate`; la query `['ai','sessions',id]` non è in cache) | `frontend/src/pages/AiAssistant.tsx` (`onSuccess` delle opzioni di `useMutation`) | — | scartata in T6: comportamento preesistente (il codice di prima mostrava la stessa vista per la durata della GET), non una regressione; il rimedio (`queryClient.prefetchQuery` del dettaglio nelle opzioni) è una scrittura di cache oltre la lettera di "solo le invalidazioni" (T6) e il prompt di EXEC 2 impone STOP sugli scostamenti. Da riaprire come task piccolo se l'utente lo vuole | scartata |
+| R-37 | review T6 (opus), Important I2 | Prima domanda di una conversazione nuova (`from === null`): fra la fine dell'attesa e la GET del dettaglio la vista mostra "Caricamento..." vuota (l'URL passa a `session_id` solo nel callback di `mutate`, dopo l'`await invalidate`; la query `['ai','sessions',id]` non è in cache) | `frontend/src/pages/AiAssistant.tsx` (`onSuccess` delle opzioni di `useMutation`) | T8b | riaperta il 2026-11-29 (ordine dell'utente, req. g: si chiude se T8b tocca le stesse righe, e le tocca: `settleAnswer` con il prefetch del dettaglio; verifica: `git grep -n "prefetchQuery" -- frontend/src` e CP passo 4b ultimo punto). Scartata in T6: comportamento preesistente (il codice di prima mostrava la stessa vista per la durata della GET), non una regressione; il rimedio (`queryClient.prefetchQuery` del dettaglio nelle opzioni) è una scrittura di cache oltre la lettera di "solo le invalidazioni" (T6) e il prompt di EXEC 2 impone STOP sugli scostamenti. Da riaprire come task piccolo se l'utente lo vuole | aperta |
 | R-38 | re-review fix T6, Minor | `askError` non è legato alla conversazione: dopo un errore, il click su un'altra conversazione dalla lista (o sul `Link` del banner) non lo azzera | `frontend/src/pages/AiAssistant.tsx` (click sulla lista sessioni, `Link` del banner) | — | scartata: preesistente (`queryMutation.error` non si azzerava al cambio conversazione); `newConversation` ora lo azzera. Rimedio, se voluto: `setAskError(null)` accanto ai `setNotice(null)` dei click | scartata |
-| R-39 | re-review fix T6, Minor | Un errore che arriva a pagina smontata non lascia traccia al rimontaggio (è nel seed di `seenFailures`, quindi "vecchio"): testo perso, nessun messaggio | `frontend/src/pages/AiAssistant.tsx` (effetto su `failedList`) | — | scartata: scelta del piano ("il testo torna solo se la pagina è montata"); un messaggio al rimontaggio richiederebbe un marcatore fuori dalla cache di TanStack Query | scartata |
+| R-39 | re-review fix T6, Minor | Un errore che arriva a pagina smontata non lascia traccia al rimontaggio (è nel seed di `seenFailures`, quindi "vecchio"): testo perso, nessun messaggio | `frontend/src/pages/AiAssistant.tsx` (effetto su `failedList`) | T8b | riaperta il 2026-11-29: la regola "ogni domanda finisce con un esito visibile" (D1, req. f) la rovescia; il marcatore è un `Set` di modulo (`shownFailures`) e `gcTime: Infinity` sulla mutazione. Prima: scartata, scelta del piano ("il testo torna solo se la pagina è montata") | aperta |
 | R-40 | re-review fix T6, Minor | Finestra di ~un frame fra il primo render e la sottoscrizione di `useMutationState` (un errore o un cambio di stato in quel frame non viene visto) e un render intermedio con bolla sparita e textarea vuota prima del ripristino del testo | `frontend/src/pages/AiAssistant.tsx` | — | scartata: nessun `lazy`/`Suspense` in `frontend/src`, finestra irrilevante; il difetto della bolla ferma c'era già prima | scartata |
 | R-41 | review T6 (opus), Minor M2 e M3 | Il banner "in un'altra conversazione" non ha link con `pending.from === null`; `role="status"` su ogni avviso di troncamento storico crea più live region | `frontend/src/pages/AiAssistant.tsx` | — | scartata: entrambi prescritti dal piano (T6: link "se `from` non è `null`"; avviso con `role="status"`) | scartata |
 | R-42 | review T7, Minor 1 | Dopo un 422 il messaggio e `aria-invalid` restano finché l'utente non preme Salva di nuovo, anche se ha già corretto il testo | `frontend/src/pages/Settings.tsx` (campo `timezone`) | — | scartata: il brief non chiede il reset; il messaggio sparisce al salvataggio successivo. Rimedio, se voluto: `if (timezoneError) saveMutation.reset()` nell'`onChange` | scartata |
 | R-43 | review T7, Minor 2 | Qualsiasi 422 da `PUT /settings` è attribuito al fuso; un 422 di validazione FastAPI (`detail` lista) comparirebbe come "Errore HTTP 422" sotto il campo | `frontend/src/pages/Settings.tsx` (`timezoneError`) | — | scartata: non raggiungibile dalla UI (i numeri sono validati prima dell'invio e `set_values` solleva `ValueError` solo da `validate_timezone`); nessun rimedio ora | scartata |
 | R-44 | review T7, Minor 3 | Salvando `" Europe/Rome "` il server riceve il valore tagliato ma il campo mostra ancora gli spazi accanto a "Impostazioni salvate." | `frontend/src/pages/Settings.tsx` | — | scartata: solo estetico; il refetch non reidrata il form per scelta (modifiche non salvate). Rimedio, se voluto: `setValues` con trim in `onSuccess` | scartata |
 | R-45 | review T7, Minor 4 | Con l'errore visibile, il `<p>` dell'errore sta tra il testo d'aiuto e `SettingMeta`, mentre il brief dice "subito sotto" il campo per l'errore e "subito dopo" l'aiuto per `SettingMeta` | `frontend/src/pages/Settings.tsx` | — | scartata: le due indicazioni del brief coincidono tranne in questo stato; nessun impatto funzionale | scartata |
+| R-46 | CP EXEC 2 (utente), difetto D1, 2026-11-29 | A fine attesa (proxy `canned`, 210 s, 200 con turno non persistito) la domanda è sparita: nessuna risposta, nessun avviso. Regola dell'utente: ogni domanda finisce con un esito visibile (risposta, errore o avviso di mancata risposta). In più la pagina non ha un limite di attesa proprio | `frontend/src/pages/AiAssistant.tsx` (`handleSubmit`, `waitPhrase`, effetto su `failedList`) | T8b | requisiti a-g dell'ordine dell'utente; `git grep -n "ASK_WAIT_LIMIT_MS" -- frontend/src`; `git grep -n -i "puoi riprovare" -- frontend/src` vuoto; CP passo 4b; review `opus` del diff di T8b | aperta |

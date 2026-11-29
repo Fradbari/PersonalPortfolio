@@ -2094,6 +2094,42 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
     mezzanotte (ADR-0030 p.3); fra la mezzanotte italiana e quella UTC del primo giorno del mese la
     finestra di default dei pannelli segue il calendario dell'utente invece di quello UTC. Le
     "due dipendenze frontend nuove" delle conseguenze originali non ci sono più.
+- **Rettifica del p.4 (2026-11-29, dopo il checkpoint di EXEC 2; l'ADR resta `Proposed`)**. Difetto
+  D1, trovato dall'utente al CP con il proxy di ritardo: a fine attesa (risposta 200 il cui turno non
+  risulta nella conversazione ricaricata) la domanda è sparita, senza risposta e senza avviso. Causa
+  verificata sul codice: la textarea si svuota all'invio, la bolla di attesa sparisce a mutazione
+  chiusa e la pagina mostra solo ciò che sta nella conversazione ricaricata; in più la pagina non ha
+  un limite di attesa proprio. Regola, valida sempre: **ogni domanda finisce con un esito visibile**,
+  cioè una risposta, un errore oppure un avviso esplicito di mancata risposta; non sparisce mai in
+  silenzio. Sostituisce la frase dei 200 s del "p.4 esteso" e il Registro R-39 (errore a pagina
+  smontata). Decisioni:
+  - **Limite di attesa lato pagina**: una costante, `ASK_WAIT_LIMIT_MS` = 240 s, in
+    `frontend/src/lib/ask.ts`. Derivata da `gemini.py:107-108`: (`MAX_ITERATIONS` 5 + la chiamata
+    finale del p.1) × `REQUEST_TIMEOUT_SECONDS` 30 s = 180 s, più 60 s di margine. È un taglio della
+    pagina, non una garanzia sul server. Fatto verificato: `google-genai==2.12.1` ritenta da solo
+    (3 ritentativi con backoff su timeout di rete e su 408/409/429/5XX; `app/` non imposta
+    `retry_options`), quindi il massimo teorico del server supera i 180 s (circa 12 minuti con ogni
+    chiamata in timeout per 4 volte). Nessun valore finito lo copre: per questo l'arrivo tardivo
+    (sotto) è parte del progetto, e il limite si alza o i ritentativi si riducono solo per decisione
+    dell'utente.
+  - **Allo scadere**: l'attesa finisce; un avviso dice che non è arrivata risposta e che la domanda
+    potrebbe essere stata elaborata comunque (in quel caso sta nella conversazione); il testo torna
+    nella textarea e "Chiedi" si riattiva; l'indicatore nella sidebar sparisce. **Nessun pulsante
+    Annulla** e nessuna frase che affermi che il server si è fermato: non lo sappiamo e la richiesta
+    non si interrompe.
+  - **Risposta tardiva** (dopo il limite): la conversazione si aggiorna, senza navigazione forzata e
+    senza errori in console; un errore tardivo si ignora.
+  - **Risposta 200 con turno assente** dalla conversazione ricaricata (nel limite o dopo): la
+    risposta si mostra comunque, dai dati ricevuti, con una nota; mai lo schermo vuoto. Vale per la
+    conversazione a cui la risposta appartiene (`session_id`).
+  - **Pagina smontata**: l'esito si vede al ritorno su `/assistente-ai`. Un errore o un avviso di
+    mancata risposta arrivato a pagina smontata si mostra una volta sola al rimontaggio (rovescia
+    R-39); una risposta tardiva o 200 con turno assente si vede aprendo la sua conversazione.
+  - **Frase dei 200 s**: non dice più "puoi riprovare" (con "Chiedi" spento sarebbe incoerente); dice
+    che a 4 minuti la pagina smette di aspettare e che si potrà rifare la domanda.
+  - **Conseguenze**: nessuno schema, nessuna dipendenza, nessun cambio di backend. Costo accettato:
+    le domande finite restano nella cache delle mutation fino al ricaricamento della pagina
+    (`gcTime` infinito), per poter mostrare l'esito a pagina smontata; sono poche e piccole.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 
