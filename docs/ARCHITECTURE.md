@@ -609,19 +609,20 @@ STATO
   `account_aliases` vuota con i 4 trigger; RestartCount 0). Backup preventivo (via POST /backup,
   `drive_uploaded` true) in data/archive/portfolio-pre-0008-20261129.db (+ .xlsx, a 0007): non ruota
   con la retention, non cancellarlo.
-- IMMAGINI DI SICUREZZA: `personalportfolio-backend:pre-0008` (id b549d357…, a 0007) e
-  `personalportfolio-backend:pre-0007` (id bb8ccabe…bf31, a 0006) RESTANO. Si rimuovono solo dopo un
-  periodo di stabilità sul DB vivo, la cui durata decide l'utente: nessuno le cancella d'iniziativa,
-  non sono residui da pulire con i tag `:dataops*` (già rimossi, insieme allo stack `pp-dataops` e
-  alle scratch).
+- IMMAGINI DI SICUREZZA: `personalportfolio-backend:pre-0008` (id b549d357…, a 0007) RESTA; si
+  rimuove solo dopo un periodo di stabilità sul DB vivo, la cui durata decide l'utente: nessuno la
+  cancella d'iniziativa. `:pre-0007` RIMOSSA il 2026-11-29 su decisione dell'utente. Non sono residui
+  da pulire con i tag `:dataops*` (già rimossi, insieme allo stack `pp-dataops` e alle scratch).
   Rollback da 0008 (solo se serve): NON via POST /backup/restore (ri-applicherebbe la revision);
   container fermo, il DB a 0008 e i suoi -wal/-shm si SPOSTANO in
   data/archive/portfolio-0008-failed-<ts>.db (non si cancellano), sqlite backup API su file nuovo dal
   backup in data/archive/portfolio-pre-0008-20261129.db, ritag `:pre-0008` → `:latest`, `up -d` senza
   --build, alembic current = 0007, version 0.1.0-phase14.1.
-- L'UNIONE DEI CONTI REALI la fa l'utente dalla pagina /conti, scegliendo il verso (`principale` →
-  `Principale` o il contrario). Claude non la fa; su richiesta, solo verifica in sola lettura (2 conti,
-  1 alias, totale delle transazioni invariato).
+- CONTI UNITI dall'utente da /conti il 2026-11-29 (`principale` → `Principale`), verificato in sola
+  lettura: 2 conti (Principale 564 con alias "principale", Finance 11), totale 575, 1 riga in
+  `account_aliases`, hash_dedup distinti 575, integrity_check ok, FK check vuoto. Backup preventivo
+  dell'unione: 20261129_101403.
+- Blocco 2 `ai-chat-ux`: in attesa di una sessione PLAN sul punto aperto; non partire senza.
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
@@ -632,8 +633,7 @@ STATO
   Non provati dal vivo: cartella creata a mano → 404, rotazione del token. Resta la revoca della
   vecchia chiave SA (utente).
 - DB vivo data/portfolio.db a 0008, in caricamento mese per mese da parte dell'utente (575
-  transazioni alla lettura RO del 2026-11-25: conti `principale` 331, `Principale` 233, `Finance` 11;
-  il doppione lo unisce l'utente dalla UI /conti). Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo. I backup
+  transazioni; conti uniti il 2026-11-29: `Principale` 564, `Finance` 11). Archivio data/archive/portfolio-0003-20261023.db: non cancellarlo, non migrarlo. I backup
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);

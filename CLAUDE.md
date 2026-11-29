@@ -47,9 +47,12 @@ NON pushato); produzione a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` re
 superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
 ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi. Il DB vivo è passato a `0008` (§9 eseguita:
 backup in `data/archive/portfolio-pre-0008-20261129.db`, conteggi invariati 575/3/20/1/6, FK check
-vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008` (a `0007`) **resta**,
-come `:pre-0007`: si rimuovono solo dopo un periodo di stabilità deciso dall'utente, mai
-d'iniziativa. **L'unione dei conti reali la fa l'utente da `/conti`.** Blocchi in ordine (2 e 3 ancora
+vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008` (a `0007`) **resta**
+(si rimuove solo dopo un periodo di stabilità deciso dall'utente, mai d'iniziativa); `:pre-0007`
+**rimossa il 2026-11-29 su decisione dell'utente**. **Conti uniti dall'utente da `/conti` il
+2026-11-29** (verificato in sola lettura: 2 conti, `Principale` 564 + `Finance` 11 = 575 transazioni,
+1 alias `principale`, integrity_check ok, FK check vuoto). Blocco 2 in attesa di una sessione PLAN
+sul punto aperto. Blocchi in ordine (2 e 3 ancora
 pianificati, ADR-0040/0041 `Proposed`):
 1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
