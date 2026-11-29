@@ -2,9 +2,22 @@
 //
 // Pagina /assistente-ai (F14, ADR-0032). La sessione corrente vive SOLO
 // nell'URL (`?sessione=<id>`, pattern F12): nessun useState parallelo.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+//
+// Attesa della risposta (ADR-0040 p.2/p.4): la domanda in corso si legge dalla
+// cache delle mutazioni (`useMutationState`), non da uno stato locale, così la
+// bolla e il contatore sopravvivono allo smontaggio della pagina. Le opzioni di
+// `useMutation` toccano solo la cache di TanStack Query. Il successo, che tocca
+// l'URL, sta nel callback di `mutate(...)`, che v5 non esegue se il componente è
+// smontato (una risposta tardiva non riporta qui l'utente che ha cambiato
+// pagina). Gli errori, invece, hanno un solo percorso: un effetto che li legge
+// dalla cache delle mutazioni (`useMutationState`), valido sia se la pagina è
+// rimasta montata sia se è stata rimontata a richiesta ancora in corso (un nuovo
+// `useMutation` non eredita i callback di `mutate` né `error` del vecchio
+// observer). Gli errori già in cache al montaggio sono di una vita precedente
+// della pagina e non vengono rigestiti.
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -55,8 +68,38 @@ interface SessionDetail {
   messages: SessionMessage[]
 }
 
+// Variabili della mutazione `['ai', 'query']`: `submittedAt` è preso all'invio e
+// da lì si calcola il tempo trascorso (mai un contatore che riparte da zero).
+interface AskVars {
+  q: string
+  from: number | null
+  submittedAt: number
+}
+
 const GONE_NOTICE =
   'Conversazione non più disponibile (es. dopo un restore). Nuova conversazione avviata.'
+
+// Frase di attesa in funzione dei secondi trascorsi: cambia solo oltrepassando
+// una soglia, quindi il testo della regione `aria-live` non cambia a ogni tick.
+function waitPhrase(seconds: number): string {
+  if (seconds >= 200) {
+    return 'Il limite del server è di circa 3 minuti: se la risposta non arriva, puoi riprovare.'
+  }
+  if (seconds >= 120) return 'Può richiedere fino a circa 3 minuti.'
+  if (seconds >= 60) return 'Le domande ampie richiedono più passaggi…'
+  if (seconds >= 20) return 'Sto ancora lavorando…'
+  return 'Analisi in corso…'
+}
+
+function useElapsedSeconds(startedAt: number | null): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (startedAt === null) return undefined
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [startedAt])
+  return startedAt === null ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000))
+}
 
 function formatDate(iso: string): string {
   // Timestamp naive dal backend = UTC: senza suffisso il parser li leggerebbe come locali.
@@ -87,12 +130,40 @@ function ToolTrace({ tools }: { tools: ToolCall[] }) {
   )
 }
 
+// Bolla della domanda in corso: la domanda, il contatore dei secondi (decorativo,
+// `aria-hidden`) e la frase di attesa in una regione `aria-live` che cambia solo
+// alle soglie di `waitPhrase`.
+function PendingBubble({ pending }: { pending: AskVars }) {
+  const elapsed = useElapsedSeconds(pending.submittedAt)
+  return (
+    <>
+      <div className="rounded-lg border bg-muted p-4">
+        <p className="mb-1 text-xs font-medium text-muted-foreground">Tu</p>
+        <p className="whitespace-pre-wrap text-sm">{pending.q}</p>
+      </div>
+      <div className="flex items-center gap-3 rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+        <span
+          aria-hidden="true"
+          className="h-2 w-2 shrink-0 rounded-full bg-current motion-safe:animate-pulse"
+        />
+        <p aria-live="polite" className="flex-1">
+          {waitPhrase(elapsed)}
+        </p>
+        <span aria-hidden="true" className="shrink-0 tabular-nums">
+          {elapsed} s
+        </span>
+      </div>
+    </>
+  )
+}
+
 export function AiAssistant() {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const [question, setQuestion] = useState('')
-  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // Errore (non 404) dell'ultima domanda, mostrato sotto il form.
+  const [askError, setAskError] = useState<string | null>(null)
 
   const rawSession = searchParams.get('sessione')
   const parsed = rawSession !== null ? Number(rawSession) : NaN
@@ -158,32 +229,79 @@ export function AiAssistant() {
     void queryClient.invalidateQueries({ queryKey: ['ai', 'sessions'] })
   }, [detailGone, setSearchParams, queryClient])
 
+  // Nelle opzioni solo operazioni sulla cache di TanStack Query (girano anche a
+  // componente smontato). L'URL del successo sta nel callback di `mutate`; lo
+  // stato della pagina per gli errori, nell'effetto su `failedList` più sotto.
   const queryMutation = useMutation({
-    mutationFn: ({ q, from }: { q: string; from: number | null }) =>
+    mutationKey: ['ai', 'query'],
+    mutationFn: ({ q, from }: AskVars) =>
       api.post<QueryResponse>('/ai/query', {
         question: q,
         ...(from !== null ? { session_id: from } : {}),
       }),
-    onSuccess: async (data, vars) => {
-      if (currentSession.current === vars.from) {
-        setNotice(null)
-        setQuestion('')
-        setSession(data.session_id)
-      }
+    onSuccess: async (data) => {
       await invalidate(data.session_id)
     },
     onError: (err, vars) => {
       if (err instanceof ApiError && err.status === 404) {
         if (vars.from !== null) dropDetail(vars.from)
-        if (currentSession.current === vars.from) {
-          setNotice(GONE_NOTICE)
-          setSession(null, true)
-        }
         void invalidate(null)
       }
     },
-    onSettled: () => setPendingQuestion(null),
   })
+
+  // Domanda in corso in tutta l'app (anche se avviata prima di uno smontaggio).
+  const pendingList = useMutationState({
+    filters: { mutationKey: ['ai', 'query'], status: 'pending' },
+    select: (m) => m.state.variables as AskVars,
+  })
+  const pending: AskVars | null = pendingList[0] ?? null
+
+  // Domande fallite ancora in cache (gcTime): unica fonte degli errori, anche per
+  // una richiesta avviata prima di uno smontaggio, i cui callback di `mutate`
+  // non girano più. `submittedAt` identifica la domanda (una alla volta:
+  // `handleSubmit` non invia se ce n'è già una `pending`).
+  const failedList = useMutationState({
+    filters: { mutationKey: ['ai', 'query'], status: 'error' },
+    select: (m) => ({ vars: m.state.variables as AskVars, error: m.state.error }),
+  })
+
+  // `submittedAt` degli errori già gestiti. Al primo run dell'effetto (ref ancora
+  // `null`) si registrano gli errori già presenti: sono di una vita precedente
+  // della pagina e non devono ripristinare il testo né mostrare messaggi. Il ref
+  // sopravvive al doppio run di StrictMode, quindi il secondo run non rigestisce
+  // nulla; un vero rimontaggio crea un ref nuovo.
+  const seenFailures = useRef<Set<number> | null>(null)
+  useEffect(() => {
+    if (seenFailures.current === null) {
+      seenFailures.current = new Set(failedList.map((f) => f.vars.submittedAt))
+      return
+    }
+    const seen = seenFailures.current
+    for (const { vars: v, error } of failedList) {
+      if (seen.has(v.submittedAt)) continue
+      seen.add(v.submittedAt)
+      // Il testo torna nella textarea solo se nel frattempo è rimasta vuota.
+      setQuestion((cur) => (cur === '' ? v.q : cur))
+      if (error instanceof ApiError && error.status === 404) {
+        // Conversazione sparita: avviso + fuori dall'URL, solo se è ancora quella
+        // visualizzata (dropDetail e invalidate sono in `onError` di useMutation).
+        if (currentSession.current === v.from) {
+          setNotice(GONE_NOTICE)
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev)
+              next.delete('sessione')
+              return next
+            },
+            { replace: true },
+          )
+        }
+      } else {
+        setAskError(error instanceof Error ? error.message : 'Errore sconosciuto')
+      }
+    }
+  }, [failedList, setSearchParams])
 
   const deleteOne = useMutation({
     mutationFn: (id: number) => api.delete<void>(`/ai/sessions/${id}`),
@@ -209,24 +327,32 @@ export function AiAssistant() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     const q = question.trim()
-    if (!q || queryMutation.isPending) return
-    setPendingQuestion(q)
-    queryMutation.mutate({ q, from: sessionId })
+    if (!q || pending !== null) return
+    const vars: AskVars = { q, from: sessionId, submittedAt: Date.now() }
+    // La textarea si svuota subito; l'errore non passa da qui ma dall'effetto su
+    // `failedList` (vale anche se la pagina viene smontata e rimontata prima
+    // della risposta), che rimette il testo solo se la textarea è rimasta vuota.
+    setQuestion('')
+    setAskError(null)
+    queryMutation.mutate(vars, {
+      onSuccess: (data, v) => {
+        if (currentSession.current === v.from) {
+          setNotice(null)
+          setSession(data.session_id)
+        }
+      },
+    })
   }
 
   const newConversation = () => {
     setNotice(null)
+    setAskError(null)
     setQuestion('')
     setSession(null)
   }
 
   const sessions = sessionsQuery.data?.sessions ?? []
   const messages = detailQuery.data?.messages ?? []
-  const mutationError =
-    queryMutation.error &&
-    !(queryMutation.error instanceof ApiError && queryMutation.error.status === 404)
-      ? (queryMutation.error as Error).message
-      : null
 
   return (
     <div>
@@ -323,6 +449,21 @@ export function AiAssistant() {
             </p>
           ) : null}
 
+          {pending !== null && pending.from !== sessionId ? (
+            <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border bg-muted px-3 py-2 text-sm">
+              <span>Una domanda è in corso in un'altra conversazione.</span>
+              {pending.from !== null ? (
+                <Link
+                  to={`/assistente-ai?sessione=${pending.from}`}
+                  onClick={() => setNotice(null)}
+                  className="font-medium underline"
+                >
+                  Vai alla conversazione
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="space-y-4">
             {detailQuery.isLoading ? <p className="text-sm">Caricamento...</p> : null}
             {detailError && !detailGone ? (
@@ -338,9 +479,11 @@ export function AiAssistant() {
               ) : (
                 <div key={m.id} className="rounded-lg border bg-card p-4">
                   {m.truncated ? (
-                    <p className="mb-3 rounded border border-warning bg-warning/10 px-3 py-2 text-xs text-warning-foreground">
-                      Attenzione: la risposta potrebbe essere parziale (dati troncati durante
-                      l'elaborazione).
+                    <p
+                      role="status"
+                      className="mb-3 rounded border border-warning bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+                    >
+                      Risposta parziale: raggiunto il limite di passaggi di analisi. Prova a restringere la domanda.
                     </p>
                   ) : null}
                   <h3 className="mb-2 font-semibold">Risposta</h3>
@@ -350,11 +493,8 @@ export function AiAssistant() {
               ),
             )}
 
-            {pendingQuestion && queryMutation.variables?.from === sessionId ? (
-              <div className="rounded-lg border bg-muted p-4">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">Tu</p>
-                <p className="whitespace-pre-wrap text-sm">{pendingQuestion}</p>
-              </div>
+            {pending !== null && pending.from === sessionId ? (
+              <PendingBubble key={pending.submittedAt} pending={pending} />
             ) : null}
           </div>
 
@@ -367,13 +507,13 @@ export function AiAssistant() {
               className="w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
             />
             <div className="mt-3 flex justify-end">
-              <Button type="submit" disabled={!question.trim() || queryMutation.isPending}>
-                {queryMutation.isPending ? 'Sto pensando...' : 'Chiedi'}
+              <Button type="submit" disabled={!question.trim() || pending !== null}>
+                Chiedi
               </Button>
             </div>
           </form>
 
-          {mutationError ? <p className="mt-3 text-destructive">{mutationError}</p> : null}
+          {askError ? <p className="mt-3 text-destructive">{askError}</p> : null}
         </section>
       </div>
     </div>
