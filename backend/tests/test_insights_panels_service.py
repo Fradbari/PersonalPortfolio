@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base
 from app.models import Transaction
+from app.services import clock
 from app.services.insights import (
     previous_year_month,
     resolve_window_start,
@@ -461,7 +462,7 @@ def test_panels_summary_months_default_truncates_not_pads():
     # 2 mesi popolati dentro la finestra di 12 mesi -> l'output ne contiene 2,
     # MAI un array di 12 elementi con zeri di riempimento.
     Session = _build_test_session()
-    now = datetime.utcnow()
+    now = clock.local_now(clock.default_tz())
     this_month = datetime(now.year, now.month, 15)
     six_months_back = resolve_window_start(months=6, now=now) + timedelta(days=10)
 
@@ -492,7 +493,7 @@ def test_panels_summary_month_over_month_ignores_the_months_window():
     # transazione di 2 anni fa resta fuori da kpi/cash_flow (finestra a 12 mesi)
     # ma deve comunque comparire come current_month in month_over_month.
     Session = _build_test_session()
-    now = datetime.utcnow()
+    now = clock.local_now(clock.default_tz())
     old_date = datetime(now.year - 2, now.month, 5)
 
     with Session() as session:

@@ -10,7 +10,6 @@ import socket
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime
 
 import httplib2
 from google.auth.exceptions import RefreshError, TransportError
@@ -22,6 +21,7 @@ from googleapiclient.http import MediaFileUpload
 
 from app.backup import BACKUP_PREFIX
 from app.config import settings
+from app.services import clock
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +204,7 @@ def run_gdrive_probe(token_path: str, folder_id: str) -> ProbeResult:
                 state["orphans"] += 1
 
         stage = "write"
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = clock.local_now(clock.default_tz()).strftime("%Y%m%d_%H%M%S")
         payload = f"portfolio gdrive probe {stamp}".encode()
         tmp = tempfile.mkdtemp()
         try:

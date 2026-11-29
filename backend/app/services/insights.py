@@ -24,6 +24,7 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Category, Transaction
+from app.services import clock
 
 
 def category_clause(category: str | None) -> ColumnElement[bool] | None:
@@ -377,7 +378,8 @@ def panels_summary(
     `GET /insights` (filtro inclusivo, applicato solo se non `None`). `months`
     **sostituisce `date_from` solo quando il chiamante non lo passa
     esplicitamente**: finestra scorrevole di `months` mesi calendario che
-    termina nel mese corrente (`resolve_window_start`). Se `date_from` è dato,
+    termina nel mese corrente (nel fuso dell'utente, `clock.user_tz`; calcolo in
+    `resolve_window_start`). Se `date_from` è dato,
     `months` non ha alcun effetto — stessa relazione "default-solo-se-assente"
     già in uso fra `date_from`/`date_to` in `GET /insights`. `date_to` non
     riceve mai un default da `months`: resta illimitato come in `GET /insights`.
@@ -393,7 +395,7 @@ def panels_summary(
     resolved_date_from = (
         date_from
         if date_from is not None
-        else resolve_window_start(months=months, now=datetime.utcnow())
+        else resolve_window_start(months=months, now=clock.local_now(clock.user_tz(session)))
     )
 
     trend = monthly_trend(session, date_from=resolved_date_from, date_to=date_to, account=account)
