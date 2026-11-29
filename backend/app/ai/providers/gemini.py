@@ -39,7 +39,7 @@ from app.config import settings
 # Modulo (non `from ... import local_now`): `clock.user_tz`/`clock.local_now` si risolvono
 # a runtime, cosi' i test possono sostituire `clock._utcnow` (l'orologio) e avere effetto.
 from app.services import clock
-from app.services.settings import get_effective
+from app.services.settings import WHITELIST, get_effective
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +179,14 @@ class GeminiProvider(AIProvider):
         if history:
             history = self._drop_empty_assistant_turns(history)
         if history:
-            max_turns = get_effective("ai_history_max_turns", session)[0]
+            # Con `session=None` nessuna `SessionLocal` dall'adapter: si usa il default letterale
+            # della chiave, stessa regola di `clock.user_tz(None)` (get_effective(None) aprirebbe
+            # una sessione propria, voluto per avvio/dry-run ma non qui). Il router passa sempre
+            # una sessione: il ramo `None` serve a test e script.
+            if session is None:
+                max_turns = WHITELIST["ai_history_max_turns"]["default"]
+            else:
+                max_turns = get_effective("ai_history_max_turns", session)[0]
             if max_turns <= 0:
                 window: list[ChatTurn] = []
             else:

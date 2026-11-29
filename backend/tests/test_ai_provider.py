@@ -882,3 +882,69 @@ def test_cap_final_response_with_text_and_function_call_keeps_the_text_and_runs_
     assert len(result.tool_calls) == _CAP
     assert len(executions) == _CAP  # i `_CAP` giri del loop; nessuna esecuzione dalla finale
     assert len(fake_client.interactions.calls) == _CAP + 1  # e nessuna chiamata dopo la finale
+
+
+# --- R-18: con `session=None` e history non vuota nessuna SessionLocal dall'adapter ----
+#
+# Il cap `ai_history_max_turns` si legge con `get_effective(..., session)`, che con `None`
+# aprirebbe una `SessionLocal()` propria. L'adapter usa invece il default letterale della
+# chiave (stessa regola di `clock.user_tz(None)`): il router passa sempre una sessione, il
+# ramo `None` serve a test e script.
+
+from app.ai.provider import ChatTurn  # noqa: E402 - blocco R-18, import accanto ai test che lo usano
+
+
+def _history_pairs(pairs: int) -> list[ChatTurn]:
+    turns: list[ChatTurn] = []
+    for i in range(1, pairs + 1):
+        turns.append(ChatTurn(role="user", content=f"q{i}"))
+        turns.append(ChatTurn(role="assistant", content=f"a{i}"))
+    return turns
+
+
+def _fail_on_session_local(monkeypatch) -> None:
+    def _no_session_local():
+        raise AssertionError("answer(session=None) non deve aprire una SessionLocal")
+
+    monkeypatch.setattr(settings_service, "SessionLocal", _no_session_local)
+
+
+def test_history_with_session_none_uses_the_default_cap_without_opening_a_session_local(monkeypatch):
+    _configure_valid_settings(monkeypatch)
+    _fail_on_session_local(monkeypatch)
+    fake_client = _FakeClient([_text_interaction("risposta con history")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+
+    result = provider.answer("nuova", session=None, history=_history_pairs(1))
+
+    assert result.text == "risposta con history"
+    steps = fake_client.interactions.calls[0]["input"]
+    # Un turno user + uno assistant (la finestra di default li include) e poi la domanda.
+    assert [(step["type"], step["content"][0]["text"]) for step in steps] == [
+        ("user_input", "q1"),
+        ("model_output", "a1"),
+        ("user_input", "nuova"),
+    ]
+    assert "previous_interaction_id" not in fake_client.interactions.calls[0]
+
+
+def test_history_longer_than_the_default_cap_is_truncated_with_session_none(monkeypatch):
+    # Il default della chiave e' 6 turni (coppie): finestra = ultimi 2 * 6 elementi.
+    assert settings_service.WHITELIST["ai_history_max_turns"]["default"] == 6
+    _configure_valid_settings(monkeypatch)
+    _fail_on_session_local(monkeypatch)
+    fake_client = _FakeClient([_text_interaction("ok")])
+    provider = GeminiProvider(client_factory=lambda: fake_client)
+    history = _history_pairs(8)  # 16 elementi
+    assert len(history) == 16
+
+    provider.answer("nuova", session=None, history=history)
+
+    steps = fake_client.interactions.calls[0]["input"]
+    assert len(steps) == 2 * 6 + 1
+    texts = [step["content"][0]["text"] for step in steps]
+    assert texts == [text for i in range(3, 9) for text in (f"q{i}", f"a{i}")] + ["nuova"]
+    # Le prime due coppie sono fuori dalla finestra, in particolare il primo turno.
+    for dropped in ("q1", "a1", "q2", "a2"):
+        assert dropped not in texts
+    assert [step["type"] for step in steps[:-1]] == ["user_input", "model_output"] * 6
