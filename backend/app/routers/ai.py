@@ -231,6 +231,9 @@ def query(
         "tools_used": tools_used,
         "truncated": answer.truncated,
         "session_id": chat_id,
+        # Modello che ha risposto (ADR-0040 p.12): non persistito, assente per i provider che non
+        # lo sanno dire.
+        "model": answer.model,
     }
 
 

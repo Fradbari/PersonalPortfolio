@@ -37,6 +37,7 @@ from app.ai.provider import (
     ChatTurn,
     ToolCall,
 )
+from app.ai.models import AUTO_CHAIN, AUTO_MODEL, MODEL_ALLOWLIST
 from app.ai.tools import TOOLS, tool_declarations
 from app.config import settings
 # Modulo (non `from ... import local_now`): `clock.user_tz`/`clock.local_now` si risolvono
@@ -155,6 +156,17 @@ def _classify_provider_exception(exc: BaseException) -> AIProviderError:
     if unavailable:
         return AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE)
     return AIProviderError(_GENERIC_ERROR_MESSAGE)
+
+
+def _is_fallback_error(exc: BaseException) -> bool:
+    """Errore che, sulla PRIMA chiamata di una domanda con `ai_model = auto`, autorizza il passaggio
+    al modello successivo della catena (ADR-0040 p.12): 429, 404 ("modello non trovato") e 5xx
+    escluso 504. Mai per 504 e timeout (consumano il budget), 400/401/403, errori di connessione o
+    forma inattesa della risposta (nessuno stato)."""
+    status = _status_code(exc)
+    if status is None:
+        return False
+    return status in (404, 429) or (status >= 500 and status != 504)
 
 
 class GeminiProvider(AIProvider):
@@ -277,7 +289,8 @@ class GeminiProvider(AIProvider):
                 if any(part in name for part in _MODEL_EXCLUDED_PARTS):
                     continue
                 names.add(name)
-            return sorted(names)
+            # Solo i modelli dell'allowlist (ADR-0040 p.12: riga gratuita + sonda a due passaggi).
+            return sorted(names & set(MODEL_ALLOWLIST))
         except Exception as exc:  # noqa: BLE001 - qualunque errore diventa "non disponibile", senza testo
             _classify_provider_exception(exc)  # solo per il log (classe e stato)
             raise AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE) from None
@@ -296,7 +309,11 @@ class GeminiProvider(AIProvider):
         client = self._client_factory()
         # Modello riletto a ogni domanda (ADR-0040 p.11), UNA volta: lo stesso valore per tutte le
         # chiamate della domanda (loop e chiamata finale), anche se l'utente lo cambia nel mezzo.
-        model = self._effective_model(session)
+        # Con `auto` (ADR-0040 p.12) la catena e' fissa; il passaggio al modello successivo vale solo
+        # sulla prima chiamata (vedi il loop). Con un modello esplicito la catena ha un solo elemento.
+        configured_model = self._effective_model(session)
+        chain: tuple[str, ...] = AUTO_CHAIN if configured_model == AUTO_MODEL else (configured_model,)
+        model_index = 0
         gemini_tools =[{"type": "function", **decl} for decl in tool_declarations()]
 
         # La data si calcola UNA volta, prima del loop, e la stessa stringa va a ogni
@@ -330,57 +347,79 @@ class GeminiProvider(AIProvider):
         last_text = ""
 
         for iteration in range(1, self.MAX_ITERATIONS + 1):
-            call_timeout = self._call_timeout(deadline)
-            if call_timeout is None:
-                # Scadenza esaurita prima di una chiamata del loop: errore di dominio distinto,
-                # nessun turno salvato (il router persiste solo dopo `answer()`).
-                logger.warning("Scadenza globale per domanda esaurita all'iterazione %d", iteration)
-                raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE)
-            create_kwargs: dict[str, Any] = {
-                "model": model,
-                "input": current_input,
-                "tools": gemini_tools,
-                "system_instruction": system,
-                "timeout": call_timeout,
-            }
-            if previous_interaction_id is not None:
-                create_kwargs["previous_interaction_id"] = previous_interaction_id
+            # Il `while` rigira solo sulla PRIMA chiamata della domanda con una catena `auto`
+            # (ADR-0040 p.12): un modello successivo, un solo tentativo ciascuno, stessa scadenza
+            # globale. Da qualunque altra chiamata (o con modello esplicito) esce al primo giro.
+            while True:
+                model = chain[model_index]
+                call_timeout = self._call_timeout(deadline)
+                if call_timeout is None:
+                    # Scadenza esaurita prima di una chiamata del loop: errore di dominio distinto,
+                    # nessun turno salvato (il router persiste solo dopo `answer()`).
+                    logger.warning("Scadenza globale per domanda esaurita all'iterazione %d", iteration)
+                    raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE)
+                create_kwargs: dict[str, Any] = {
+                    "model": model,
+                    "input": current_input,
+                    "tools": gemini_tools,
+                    "system_instruction": system,
+                    "timeout": call_timeout,
+                }
+                if previous_interaction_id is not None:
+                    create_kwargs["previous_interaction_id"] = previous_interaction_id
 
-            try:
-                # L'intera lettura della risposta (chiamata di rete + accesso alla
-                # forma di `interaction`/`step`) e' nello stesso try: sia un
-                # fallimento HTTP/SDK sia una futura divergenza di forma dell'SDK
-                # (AttributeError/TypeError su un campo mancante o diverso) devono
-                # diventare `AIProviderError`, mai propagare grezzi fuori da
-                # `answer()` (vedi docstring di modulo). L'esecuzione dei tool
-                # (`_execute_tool`, sotto) resta fuori da questo blocco: ha una
-                # propria gestione errori in-band, non deve rientrare qui.
-                interaction = client.interactions.create(**create_kwargs)
-                output_text = getattr(interaction, "output_text", None)
-                steps = getattr(interaction, "steps", None) or []
-                function_call_steps = [
-                    step for step in steps if getattr(step, "type", None) == "function_call"
-                ]
-                call_specs = [(step.name, step.id, dict(step.arguments or {})) for step in function_call_steps]
-            except Exception as exc:  # noqa: BLE001 - qualunque errore di rete/SDK o di forma della risposta diventa un errore di dominio
-                # Messaggio fisso, senza il testo dell'eccezione (ADR-0040 p.10); nessun secondo
-                # giro: l'errore classificato vale subito. `from None`: niente catena verso
-                # l'eccezione originale (il suo messaggio non deve riaffiorare da nessuna parte).
-                classified = _classify_provider_exception(exc)
-                # Timeout della chiamata con `timeout` accorciato dal residuo: la causa e' la scadenza
-                # globale, non il provider (504, non 503). Un timeout col valore pieno resta Unavailable.
-                if (
-                    type(exc).__name__ == "APITimeoutError"
-                    and call_timeout < self.REQUEST_TIMEOUT_SECONDS
-                ):
-                    raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE) from None
-                raise classified from None
+                try:
+                    # L'intera lettura della risposta (chiamata di rete + accesso alla
+                    # forma di `interaction`/`step`) e' nello stesso try: sia un
+                    # fallimento HTTP/SDK sia una futura divergenza di forma dell'SDK
+                    # (AttributeError/TypeError su un campo mancante o diverso) devono
+                    # diventare `AIProviderError`, mai propagare grezzi fuori da
+                    # `answer()` (vedi docstring di modulo). L'esecuzione dei tool
+                    # (`_execute_tool`, sotto) resta fuori da questo blocco: ha una
+                    # propria gestione errori in-band, non deve rientrare qui.
+                    interaction = client.interactions.create(**create_kwargs)
+                    output_text = getattr(interaction, "output_text", None)
+                    steps = getattr(interaction, "steps", None) or []
+                    function_call_steps = [
+                        step for step in steps if getattr(step, "type", None) == "function_call"
+                    ]
+                    call_specs = [(step.name, step.id, dict(step.arguments or {})) for step in function_call_steps]
+                except Exception as exc:  # noqa: BLE001 - qualunque errore di rete/SDK o di forma della risposta diventa un errore di dominio
+                    # Timeout della chiamata con `timeout` accorciato dal residuo: la causa e' la scadenza
+                    # globale, non il provider (504, non 503). Un timeout col valore pieno resta Unavailable.
+                    # Il passaggio al modello successivo NON vale per i timeout (ADR-0040 p.12).
+                    deadline_timeout = (
+                        type(exc).__name__ == "APITimeoutError"
+                        and call_timeout < self.REQUEST_TIMEOUT_SECONDS
+                    )
+                    if (
+                        iteration == 1
+                        and model_index + 1 < len(chain)
+                        and _is_fallback_error(exc)
+                    ):
+                        # Solo classe, stato e nome del modello nel log: mai messaggio, domanda o chiave.
+                        logger.warning(
+                            "Modello %s non disponibile (%s, status %s): passo al successivo della catena",
+                            model,
+                            type(exc).__name__,
+                            _status_code(exc),
+                        )
+                        model_index += 1
+                        continue
+                    # Messaggio fisso, senza il testo dell'eccezione (ADR-0040 p.10); nessun secondo
+                    # giro sullo stesso modello: l'errore classificato vale subito. `from None`: niente
+                    # catena verso l'eccezione originale (il suo messaggio non deve riaffiorare).
+                    classified = _classify_provider_exception(exc)
+                    if deadline_timeout:
+                        raise AIProviderDeadline(_DEADLINE_ERROR_MESSAGE) from None
+                    raise classified from None
+                break
 
             if output_text:
                 last_text = output_text
 
             if not function_call_steps:
-                return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=False)
+                return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=False, model=model)
 
             function_result_input: list[dict] = []
             for name, call_id, raw_args in call_specs:
@@ -411,7 +450,7 @@ class GeminiProvider(AIProvider):
         # Irraggiungibile (il ramo `iteration == MAX_ITERATIONS` sopra ritorna
         # sempre prima che il for esca naturalmente) — difesa in profondita' contro
         # un futuro refactor che spezzasse il cap in modo silenzioso.
-        return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True)
+        return AIAnswer(text=last_text, tool_calls=tool_calls, truncated=True, model=chain[model_index])
 
     def _force_final_answer(
         self,
@@ -439,7 +478,7 @@ class GeminiProvider(AIProvider):
             # Scadenza esaurita: nessuna chiamata finale, la garanzia "mai vuota" resta con il
             # testo di ripiego (ADR-0040 p.10).
             logger.warning("Scadenza globale esaurita prima della chiamata finale: risposta di ripiego")
-            return AIAnswer(text=self.FALLBACK_TEXT, tool_calls=tool_calls, truncated=True)
+            return AIAnswer(text=self.FALLBACK_TEXT, tool_calls=tool_calls, truncated=True, model=model)
         final_kwargs: dict[str, Any] = {
             "model": model,
             "input": function_result_input,
@@ -462,7 +501,7 @@ class GeminiProvider(AIProvider):
                 type(exc).__name__,
                 _status_code(exc),
             )
-        return AIAnswer(text=text, tool_calls=tool_calls, truncated=True)
+        return AIAnswer(text=text, tool_calls=tool_calls, truncated=True, model=model)
 
     def _execute_tool(self, name: str, raw_args: dict, session) -> tuple[Any, str]:
         if name not in TOOLS:

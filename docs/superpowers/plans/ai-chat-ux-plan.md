@@ -813,7 +813,10 @@ una costante, nessuno schema), decisione dell'utente.
   accettano nomi arbitrari (`test_validate_ai_model_accepts_valid_names`,
   `test_put_valid_ai_model_returns_200_and_source_db`) passano ai nomi dell'allowlist e ad `auto`
   (costo se sbagliata: nessuno, descrivevano uno stato superato da questa decisione); il test sul formato
-  non valido resta; `test_ai_models_endpoint.py` adegua l'attesa all'intersezione.
+  non valido resta; in `test_ai_models_endpoint.py` l'helper `_gemini` sostituisce l'allowlist con un
+  elenco largo (che include anche i nomi da scartare: i filtri sui nomi restano provati); in
+  `test_ai_sessions.py` l'insieme delle chiavi della risposta di `POST /ai/query` diventa cinque (si
+  aggiunge `model`). Tre file di test esistenti toccati in tutto, ciascuno per una riga o un helper.
 
 Verifica: suite backend con `<scratch>/cp-pytest.sh` → 0 failed, 2 skipped; `alembic heads` `0008`;
 `npm run build`, `npx oxlint` (solo l'avviso noto); `git diff --stat <BASE> -- frontend/package.json

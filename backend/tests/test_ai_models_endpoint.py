@@ -54,9 +54,25 @@ class _Client:
         self.models = models
 
 
-def _gemini(monkeypatch, models: _Models) -> GeminiProvider:
+# T8e (ADR-0040 p.12), eccezione dichiarata: `list_models` interseca con `MODEL_ALLOWLIST`. Questi
+# test verificano i filtri sui NOMI (prefisso, famiglie non testuali, doppioni, ordine) con nomi
+# inventati, quindi l'allowlist e' sostituita da un elenco largo che include anche i nomi da
+# scartare: provano che i filtri agiscono a prescindere dall'allowlist. L'intersezione con
+# l'allowlist vera e' in `test_ai_model_allowlist.py`.
+_BROAD_ALLOWLIST = (
+    "gemini-3.5-flash", "gemini-2.5-pro", "gemini-3.1-flash-lite", "gemini-1.5-pro",
+    "gemini-3.5-flash-image", "gemini-2.5-flash-preview-tts", "gemini-2.5-flash-native-audio-latest",
+    "gemini-live-2.5-flash", "gemini-embedding-001", "gemini-omni-flash",
+    "gemini-robotics-er-1.5-preview", "gemini-2.5-computer-use-preview", "gemini-tts-x",
+    "gemini-a", "gemini-b", "gemini-c", "gemini-d", "gemini-x", "gemini-ok",
+)
+
+
+def _gemini(monkeypatch, models: _Models, allow: tuple[str, ...] | None = _BROAD_ALLOWLIST) -> GeminiProvider:
     monkeypatch.setattr(gemini_module.settings, "ai_api_key", _SENTINEL_KEY)
     monkeypatch.setattr(gemini_module.settings, "ai_model", "gemini-3.1-flash-lite")
+    if allow is not None:
+        monkeypatch.setattr(gemini_module, "MODEL_ALLOWLIST", allow)
     return GeminiProvider(client_factory=lambda: _Client(models))
 
 

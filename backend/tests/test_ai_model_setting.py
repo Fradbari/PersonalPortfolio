@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.ai.provider as provider_module
 import app.ai.providers.gemini as gemini_module
+from app.ai.models import MODEL_ALLOWLIST
 from app.ai.providers.gemini import GeminiProvider
 from app.db import Base, get_session
 from app.models import Settings
@@ -87,7 +88,9 @@ def test_ai_model_whitelist_entry_shape():
     assert spec["validate"] is validate_ai_model
 
 
-@pytest.mark.parametrize("name", ["a", "gemini-3.1-flash-lite", "Gemini-2.5-Pro", "9", "a" * 64])
+# T8e (ADR-0040 p.12), eccezione dichiarata: la scrittura accetta solo `auto` e i nomi dell'allowlist
+# (prima: qualunque nome ben formato; il rifiuto dei nomi fuori elenco e' in test_ai_model_allowlist.py).
+@pytest.mark.parametrize("name", ["auto", *MODEL_ALLOWLIST])
 def test_validate_ai_model_accepts_valid_names(name):
     assert validate_ai_model(name) == name
 
@@ -270,7 +273,7 @@ def test_get_settings_lists_ai_model_from_env_first(monkeypatch):
     assert item["applies_when"] == "immediato, dalla domanda successiva"
 
 
-@pytest.mark.parametrize("name", ["gemini-3.1-flash-lite", "gemini-2.5-pro", "a" * 64])
+@pytest.mark.parametrize("name", ["auto", *MODEL_ALLOWLIST])  # T8e: eccezione dichiarata (era: nomi arbitrari)
 def test_put_valid_ai_model_returns_200_and_source_db(monkeypatch, name):
     client, counting, provider_calls = _build_settings_app(monkeypatch)
 

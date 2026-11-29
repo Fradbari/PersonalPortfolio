@@ -64,7 +64,8 @@ def test_first_question_creates_session_and_two_messages(env):
     resp = client.post("/ai/query", json={"question": f"  {long_q}  "})
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"answer", "tools_used", "truncated", "session_id"}
+    # T8e (ADR-0040 p.12), eccezione dichiarata: si aggiunge `model` (non persistito).
+    assert set(body) == {"answer", "tools_used", "truncated", "session_id", "model"}
     with Session() as s:
         chat = s.get(ChatSession, body["session_id"])
         assert chat.title == "x" * 80 + "…"

@@ -30,6 +30,9 @@ class AIAnswer:
     text: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     truncated: bool = False
+    # Modello che ha risposto (ADR-0040 p.12): non persistito. Default None: i fake dei test e gli
+    # adapter che non lo sanno dire restano validi.
+    model: str | None = None
 
 
 class AIProviderError(Exception):
