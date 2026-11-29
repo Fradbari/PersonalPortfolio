@@ -81,9 +81,10 @@ def update_settings(body: dict[str, Any] = Body(...), session: Session = Depends
     try:
         set_values(session, body)
     except ValueError as exc:
-        # Difensivo: a questo punto le chiavi sono gia' validate sopra, quindi un
-        # ValueError qui puo' venire solo da una coercizione di tipo fallita
-        # (es. valore non convertibile a int), non da una chiave illegale.
+        # A questo punto le chiavi sono gia' validate sopra, quindi un ValueError
+        # qui non viene da una chiave illegale ma da una coercizione di tipo fallita
+        # (es. valore non convertibile a int) o dalla `validate` di una chiave
+        # (oggi `timezone`, ADR-0040 p.9): il messaggio e' fisso e non ripete il valore.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return _settings_payload(session)
