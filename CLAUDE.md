@@ -42,21 +42,24 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: Blocco 1 `data-ops` ESEGUITO sul branch `data-ops`, NON mergiato (2026-11-28);
-produzione ancora a `0007`.** Base: `master` `103d239`. T1-T14, CP1 e CP2 superati, review finale
-Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"` / `app.version`
-`0.1.0-phase14.2`; ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi sul branch. Merge, push,
-numero della revision (R-11, R-12) e passaggio del DB vivo a `0008` **solo su ok dell'utente**
-(piano §9). Blocchi in ordine (2 e 3 ancora pianificati, ADR-0040/0041 `Proposed`):
-1. **`data-ops`** — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
-   mese, merge ed eliminazione conti con `account_aliases` (una revision, attesa `0008`), debiti 7, 12,
+**Fase corrente: Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29,
+NON pushato); produzione a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
+superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
+ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi. Il DB vivo è passato a `0008` (§9 eseguita:
+backup in `data/archive/portfolio-pre-0008-20261129.db`, conteggi invariati 575/3/20/1/6, FK check
+vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008` (a `0007`) **resta**,
+come `:pre-0007`: si rimuovono solo dopo un periodo di stabilità deciso dall'utente, mai
+d'iniziativa. **L'unione dei conti reali la fa l'utente da `/conti`.** Blocchi in ordine (2 e 3 ancora
+pianificati, ADR-0040/0041 `Proposed`):
+1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
+   mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
    15 (ADR-0038, ADR-0039): [docs/superpowers/plans/data-ops-plan.md](docs/superpowers/plans/data-ops-plan.md);
 2. **`ai-chat-ux`** — chat AI a livello minimo, nessuno schema, dopo il merge di 1 (ADR-0040):
    [docs/superpowers/plans/ai-chat-ux-plan.md](docs/superpowers/plans/ai-chat-ux-plan.md);
 3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Dopo il merge del Blocco 1 si passa al Blocco 2. F7 resta parcheggiata.
+Prossimo: Blocco 2, solo su istruzione dell'utente. F7 resta parcheggiata.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
 (2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano

@@ -891,7 +891,7 @@ STOP finale: niente merge, push, rebuild o DB vivo senza ok esplicito. Dubbi →
 ## 12. Esito (2026-11-28, EXEC 4)
 
 **Stato**: T1-T14 completati sul branch `data-ops` (base `master` `103d239`), CP1 e CP2 superati,
-**non mergiato e non pushato**. Produzione ancora a `0007` / `0.1.0-phase14.1`.
+poi **mergiato il 2026-11-29 (`fb913e5`), non pushato**; produzione a `0008` / `0.1.0-phase14.2` (vedi in fondo). Lo stato qui sotto è quello di EXEC 4.
 
 - **CP2** (prove dell'utente su `http://localhost:8001`, 2026-11-28): OK unione conti (564
   transazioni, alias `principale`), anteprima + eliminazione di aprile 2026 (47 → 0), azzeramento con
@@ -914,9 +914,19 @@ STOP finale: niente merge, push, rebuild o DB vivo senza ok esplicito. Dubbi →
   assegnate al passo di merge, verifiche di tutte le voci `chiusa` rieseguite · 10 id dell'immagine di
   produzione invariato (`sha256:b549d357…bb9f4`).
 - **R-29**: letti in sola lettura 9 file (backup, archivi, replica), nessuno a `0008`.
-- **Resta, solo su ok dell'utente**: numero della revision al merge (R-11, R-12, R-35, R-40), merge
-  `--no-ff`, passo post-merge sul DB vivo (§9), pulizia di immagini `:dataops*`, stack `pp-dataops` e
-  scratch, ADR-0040/0041 restano `Proposed` (Blocchi 2 e 3).
+- **Merge e post-merge (2026-11-29, EXEC 5, su ok dell'utente)**: revision resta `0008` (R-11, R-35
+  docstring; R-12, R-40 senza modifiche; commit `8f58225`, registro senza voci aperte); merge `--no-ff`
+  `fb913e5` su `master`, 692 + 2 skip, `alembic heads` = `0008`, `git grep -i patrimon` vuoto. DB vivo
+  passato a `0008` con §9 passi 0-5: `foreign_key_check` vuoto e `integrity_check` ok prima e dopo,
+  conteggi invariati (575 transazioni, 3 conti, 20 categorie, 1 chat_session, 6 chat_messages),
+  `account_aliases` vuota con 4 trigger, `RestartCount` 0, `/health` ok, `0.1.0-phase14.2`. Backup
+  preventivo `data/archive/portfolio-pre-0008-20261129.{db,xlsx}` (a `0007`, `drive_uploaded` true);
+  `:pre-0008` = `b549d357…` (immagine di prima), `:pre-0007` intatto. Verifica visiva dell'utente su
+  `/conti` e `/backup-restore` ok. Pulizia: stack `pp-dataops` (`down -v`), immagini
+  `personal-portfolio-backend:dataops` e `:dataops-arm64`, le due directory di scratch (sotto la temp
+  dell'utente, fuori da repo e OneDrive) rimossi.
+- **Resta**: push (solo su richiesta); unione dei conti reali (l'utente, da `/conti`); rimozione di
+  `:pre-0008`/`:pre-0007` (decide l'utente); Blocchi 2 e 3 (ADR-0040/0041 `Proposed`).
 
 ## Registro dei rinvii
 
