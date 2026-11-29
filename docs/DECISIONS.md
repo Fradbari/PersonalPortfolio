@@ -2197,6 +2197,42 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
     `test_clock.py` che solo `timezone` abbia una voce `validate` (ora anche `ai_model`, che valida
     il formato del nome). Il test sulle `SPA_ROUTES`
     ispeziona le route registrate: copre `GET /ai/models` senza modifiche e si rilancia come prova.
+  - **p.12 — Elenco dei modelli ristretto al piano gratuito e opzione `auto`** (rettifica di p.11,
+    2026-11-29; l'ADR resta `Proposed`). L'elenco completo di p.11 mostra modelli che la chiave
+    gratuita non regge o che il formato dell'adapter non supporta, e con un modello sovraccarico
+    l'utente deve cambiarlo a mano.
+    1. **Elenco selezionabile** = costante `MODEL_ALLOWLIST` dell'adapter ∩ `client.models.list()`.
+       Un modello entra solo se (a) ha la riga "Free of charge" sulla pagina prezzi ufficiale,
+       letta il 2026-11-29, e (b) supera una sonda dal vivo a due passaggi sullo stack di prova
+       (chiamata con un tool finto, poi il risultato rimandato nella forma esatta dell'adapter; una
+       prova per modello, più una seconda ai soli inconclusivi). Sempre esclusi: famiglia 2.5, alias
+       `-latest`, Pro, `gemini-4-*`, `customtools`, modelli non di testo. Esito della sonda:
+       ammessi `gemini-3.5-flash-lite` e `gemini-3-flash-preview`; `gemini-3.1-flash-lite`,
+       `gemini-3.6-flash` e `gemini-3.8-flash` risultano sovraccarichi (503/timeout, non errori di
+       formato) e restano fuori finché una nuova sonda non li ammette. Il default di produzione
+       (`gemini-3.1-flash-lite`) **non cambia** e, per il punto 4, continua a funzionare. Con
+       `models.list` non raggiungibile resta il messaggio fisso di p.11.
+    2. **`ai_model = "auto"`**: catena ordinata (costante, sottoinsieme dell'allowlist): preview e
+       poi un Flash-Lite in fondo (quota giornaliera più alta); con i soli due modelli provati,
+       `gemini-3-flash-preview` → `gemini-3.5-flash-lite`. Si passa al modello successivo **solo
+       sulla prima chiamata della domanda** e **solo per** 503 (5xx diverso da 504), 429 o "modello
+       non trovato"; **mai** per 504, timeout, 400/401/403 o forma inattesa. Dopo la prima risposta
+       riuscita tutto il loop resta su quel modello (`previous_interaction_id`). Un solo tentativo
+       per modello (p.10 vale per modello) e **un'unica scadenza globale di 150 s** per l'intera
+       catena. Catena esaurita: i messaggi fissi 503/504 di p.10. Nel log solo classe d'errore,
+       stato e nome del modello.
+    3. `POST /ai/query` aggiunge `"model"` (il modello che ha risposto): non persistito, nessuno
+       schema. La chat mostra una piccola etichetta "Modello: …".
+    4. **Validazione di `ai_model`** (solo in scrittura): `auto` sempre accettato; gli altri valori
+       devono avere la forma di p.11 **e** appartenere all'allowlist. Un valore già salvato fuori
+       elenco resta in uso com'è e il menu lo mostra come voce "in uso".
+    5. `/impostazioni`: prima voce "Automatico", poi l'elenco filtrato; regole di invio invariate
+       (solo se non vuoto e cambiato).
+  - **Conseguenze di p.12**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto,
+    nessun tool nuovo (il modello resta di sola lettura). Eccezione dichiarata a due test esistenti
+    (`test_ai_model_setting.py`: i casi che accettavano nomi arbitrari passano ai nomi dell'allowlist
+    e ad `auto`); `test_clock.py` non si tocca. Costo accettato: il default di produzione sta fuori
+    dall'elenco proposto finché non viene ri-provato.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 
