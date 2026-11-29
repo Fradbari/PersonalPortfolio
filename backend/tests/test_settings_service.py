@@ -22,7 +22,7 @@ def _build_test_session_maker():
 # --- WHITELIST / BLACKLIST shape ---------------------------------------------
 
 
-def test_whitelist_has_exactly_the_six_expected_keys():
+def test_whitelist_has_exactly_the_seven_expected_keys():
     assert set(WHITELIST.keys()) == {
         "theme",
         "metabase_url",
@@ -30,6 +30,7 @@ def test_whitelist_has_exactly_the_six_expected_keys():
         "import_min_year",
         "backup_retention",
         "backup_on_startup",
+        "timezone",
     }
 
 

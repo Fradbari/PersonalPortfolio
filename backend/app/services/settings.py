@@ -5,10 +5,14 @@ in lettura, non nello schema. Questo modulo non conosce l'HTTP: router e UI
 (`GET`/`PUT /settings`, T3) e riaggancio dei consumer esistenti (`import_min_year`,
 `backup_retention`, `backup_on_startup`, T4/T5) sono fuori scope.
 
-Precedenza di lettura (`get_effective`): DB > env > default (ADR-0027 p.3). Le tre
+Precedenza di lettura (`get_effective`): DB > env > default (ADR-0027 p.3). Le quattro
 chiavi senza equivalente in `app.config` (`theme`, `metabase_url`,
-`ai_history_max_turns`) usano un default letterale; le altre tre usano il valore
-gia' esistente su `app.config.settings` come bootstrap env.
+`ai_history_max_turns`, `timezone`) usano un default letterale; le altre tre usano il
+valore gia' esistente su `app.config.settings` come bootstrap env.
+
+Voce `validate` (opzionale): callable che `set_values` applica al valore grezzo di una
+chiave prima di scrivere; solleva `ValueError` se non e' accettabile (oggi solo `timezone`,
+ADR-0040 p.9). Le altre chiavi non la dichiarano e non cambiano comportamento.
 
 Nota: `ai_history_max_turns` entra in whitelist ora ma non ha ancora nessun
 consumatore — verra' letto dall'adapter AI solo con la persistenza chat di F14.
@@ -23,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.config import settings as app_settings
 from app.db import SessionLocal
 from app.models import Settings
+from app.services.clock import DEFAULT_TZ, validate_timezone
 
 WHITELIST: dict[str, dict[str, Any]] = {
     "theme": {
@@ -60,6 +65,13 @@ WHITELIST: dict[str, dict[str, Any]] = {
         "default": None,
         "env_attr": "backup_on_startup",
         "applies_when": "solo al boot successivo",
+    },
+    "timezone": {
+        "type": str,
+        "default": DEFAULT_TZ,  # "Europe/Rome"
+        "env_attr": None,
+        "applies_when": "immediato, dalla domanda successiva",
+        "validate": validate_timezone,
     },
 }
 
@@ -125,10 +137,19 @@ def get_effective(key: str, session: Session | None = None) -> tuple[Any, str]:
 
 def set_values(session: Session, mapping: dict[str, Any]) -> None:
     """Scrive `mapping` (solo chiavi whitelist) in una singola transazione: se una
-    sola chiave non e' whitelist, non scrive nulla."""
+    sola chiave non e' whitelist, o un suo valore non supera la `validate` della chiave,
+    non scrive nulla."""
     for key in mapping:
         if key not in WHITELIST:
             raise ValueError(f"chiave non in whitelist: {key}")
+
+    # Validazione di TUTTE le chiavi prima di toccare la sessione: un valore non valido
+    # (ValueError, messaggio fisso senza il valore) non lascia nulla di scritto, qualunque
+    # sia la posizione della chiave nel mapping.
+    for key, value in mapping.items():
+        validate = WHITELIST[key].get("validate")
+        if validate is not None:
+            validate(value)
 
     try:
         now = datetime.utcnow()
