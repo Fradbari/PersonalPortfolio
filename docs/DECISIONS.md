@@ -2227,7 +2227,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
        devono avere la forma di p.11 **e** appartenere all'allowlist. Un valore già salvato fuori
        elenco resta in uso com'è e il menu lo mostra come voce "in uso".
     5. `/impostazioni`: prima voce "Automatico", poi l'elenco filtrato; regole di invio invariate
-       (solo se non vuoto e cambiato).
+       (solo se non vuoto e cambiato). Il menu è sempre un menu (nessun campo di testo libero):
+       con `GET /ai/models` non disponibile offre solo "Automatico" e il valore in uso, accanto al
+       messaggio fisso. Catena `auto` esaurita da errori di ripiego (anche un 404 in coda) = messaggio
+       fisso 503.
   - **Conseguenze di p.12**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto,
     nessun tool nuovo (il modello resta di sola lettura). Eccezione dichiarata a due test esistenti
     (`test_ai_model_setting.py`: i casi che accettavano nomi arbitrari passano ai nomi dell'allowlist
