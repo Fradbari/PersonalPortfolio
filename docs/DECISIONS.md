@@ -826,6 +826,14 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   successiva. Default `Europe/Rome`, nessuna variabile d'ambiente. Lo spec di una chiave guadagna una
   voce opzionale `validate` (funzione che solleva `ValueError`, quindi 422 dal router), usata solo da
   `timezone`; le altre chiavi non cambiano.
+- Nota proposta 2026-11-29 (ADR-0040, seconda rettifica, Proposed; vale con la sua accettazione):
+  **ottava chiave in whitelist**, `ai_model` | immediato, dalla domanda successiva. Precedenza DB >
+  variabile `AI_MODEL` > default `gemini-3.1-flash-lite` (`env_attr: "ai_model"`, quindi `source`
+  vale `env` sia con la variabile impostata sia col default di `config.py`); `validate` sul formato
+  del nome. `/settings` resta l'unico punto di configurazione: il campo "Modello" sta nella sezione
+  AI di `/impostazioni`. Il nuovo `GET /ai/models` è una **lettura di sola consultazione** (nomi dei
+  modelli che la chiave può usare), non un pannello di impostazioni e non espone secret. La blacklist
+  non cambia (regola 7 di `CLAUDE.md`).
 
 ## ADR-0028 — Inserimento manuale (F11): `POST /transactions`, `source='manual'`, duplicato consapevole con ordinale `#n` (specializza ADR-0005/ADR-0013)
 
@@ -2130,6 +2138,63 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   - **Conseguenze**: nessuno schema, nessuna dipendenza, nessun cambio di backend. Costo accettato:
     le domande finite restano nella cache delle mutation fino al ricaricamento della pagina
     (`gcTime` infinito), per poter mostrare l'esito a pagina smontata; sono poche e piccole.
+- **Seconda rettifica (2026-11-29, dopo la prova dell'utente dal browser; l'ADR resta `Proposed`)**.
+  Fatto: la domanda "quanto ho speso a settembre 2026?" su `localhost:5173` non ha avuto risposta e a
+  208 s la pagina ha avvisato che avrebbe smesso di aspettare; la dashboard di Google (piano gratuito,
+  ultima ora) mostrava 22 richieste e circa 10 errori 503/504. Non è un difetto di configurazione dello
+  stack (chiave AI presente, Drive spento di proposito): il provider era sovraccarico e l'app l'ha
+  fatto pesare sull'utente. Il sovraccarico intermittente del piano gratuito è una condizione normale,
+  non un'eccezione. Due decisioni.
+  - **p.10 — Tempi del server** (sostituisce il calcolo "240 s" e la frase sui "circa 12 minuti" della
+    rettifica del p.4; riassegna R-57/R-58/R-59). Il server deve fallire in fretta e con un messaggio
+    chiaro quando Google non risponde:
+    1. **Un solo tentativo per chiamata.** Il client Gemini non ritenta da solo. Fatto verificato
+       dentro il container con un server finto locale (`google-genai==2.12.1`, nessuna chiamata a
+       Google): `HttpRetryOptions(attempts=N)` da solo non dà un tentativo (N=0 e 1 fanno 2 richieste,
+       2 ne fa 3); con `http_status_codes=[999]` (un codice che non arriva mai) fa **esattamente 1
+       richiesta**, per ogni N, sia su `interactions.create` sia su `models.list`. I timeout non sono
+       mai ritentati. L'artificio va spiegato in un commento del codice.
+    2. **Scadenza globale per domanda**: una costante (150 s) misurata con un orologio monotono
+       dall'inizio di `answer()`. Ogni chiamata usa `timeout = min(30 s, residuo)`, chiamata finale
+       compresa. Ragione del valore: 5 iterazioni + la finale da 30 s sono 180 s nel caso peggiore; 150 s
+       lasciano una domanda sana (qualche secondo per chiamata) intera e tagliano quella che ha
+       davanti un provider fermo. Con residuo sotto 1 s: se manca la chiamata finale si risponde con
+       `FALLBACK_TEXT` (la garanzia "mai vuota" resta); in qualsiasi altro punto del loop si solleva un
+       errore di dominio distinto (`AIProviderDeadline`), che non lascia mezzo turno salvato (il router
+       persiste solo a risposta ottenuta).
+    3. **Tempo massimo del server**: 150 s più l'esecuzione dei tool (SQL in sola lettura, millisecondi).
+       **Limite di pagina**: `ASK_WAIT_LIMIT_MS` = 180 s (150 s di scadenza + 30 s di margine per
+       persistenza e rete). Resta un taglio della pagina, con gli stessi comportamenti del p.4
+       (arrivo tardivo, avviso senza affermare che il server si è fermato). La frase di attesa lunga
+       scatta 30 s prima del limite (150 s), non più a 200 s.
+    4. **Messaggi fissi all'utente, senza testo d'eccezione**: provider non disponibile o sovraccarico
+       (stato 408/429/5xx, timeout, connessione) → 503 "Servizio AI momentaneamente non disponibile,
+       riprova tra poco."; scadenza globale → 504 con un testo distinto ("La domanda ha superato il
+       tempo massimo di attesa: riprova, anche con una richiesta più stretta."); ogni altro errore
+       dell'adapter → messaggio fisso generico, senza il testo dell'eccezione. Il dettaglio tecnico
+       resta solo nel log del server (nome della classe e codice di stato, mai il messaggio, mai la
+       domanda). Il percorso `AIProviderError` generico del router resta com'era, per i provider
+       diversi da Gemini e per i test esistenti.
+    - **Costo accettato**: un 503 passeggero non è più assorbito da un secondo tentativo, si vede
+      subito e l'utente riprova; in cambio non ci sono più attese di minuti per un provider fermo.
+  - **p.11 — Modello Gemini selezionabile**. Il modello (`gemini-3.1-flash-lite`) è una scelta
+    dell'utente: con il provider sovraccarico serve poterlo cambiare senza toccare `.env`.
+    1. Chiave `ai_model` in whitelist (ADR-0027, nota del 2026-11-29): precedenza DB > `AI_MODEL` >
+       default (che **non cambia**), letta a **ogni domanda**; nessuno schema. Scrittura: solo nomi
+       di formato valido (lettere, cifre, punto, trattino, lunghezza limitata), altrimenti 422;
+       nessuna chiamata al provider in scrittura.
+    2. `GET /ai/models` (path inglese, nessuna collisione con le route SPA, ADR-0033): i nomi dei
+       modelli che la chiave può usare con l'API dell'app, chiesti al provider (solo nomi, prefisso
+       `models/` tolto, filtro sui modelli di testo). Provider non configurato o irraggiungibile →
+       lista vuota con messaggio fisso, mai 500; nessuna chiave né testo d'eccezione nella risposta.
+    3. `/impostazioni`, sezione AI: campo "Modello" con la lista di `GET /ai/models` e digitazione
+       libera se la lista è vuota; mostra il modello in uso e la sua provenienza (`env` copre sia la
+       variabile sia il default).
+    4. Nessun tool nuovo nel registry: il modello resta di sola lettura sui dati.
+  - **Conseguenze**: nessuno schema, nessuna dipendenza; una chiave in più in whitelist (otto);
+    un endpoint di sola lettura in più. I test esistenti restano, con **un'eccezione dichiarata**:
+    l'elenco delle chiavi in `test_settings_service.py` (sette → otto). Il test sulle `SPA_ROUTES`
+    ispeziona le route registrate: copre `GET /ai/models` senza modifiche e si rilancia come prova.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

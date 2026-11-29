@@ -577,6 +577,143 @@ sulle righe aggiunte vuoto. Review del task con il tool `Agent`, `model: "opus"`
 a-f dell'ordine dell'utente, ai timer ripuliti allo smontaggio e a nessun doppio esito per la stessa
 domanda.
 
+### T8c — Tempi e messaggi del server [ai-agent, con la parte frontend di react-ui-agent]
+
+ADR-0040 p.10 (seconda rettifica del 2026-11-29); chiude R-58 e R-59. Fatto di partenza: prova
+dell'utente dal browser, nessuna risposta, 22 richieste e ~10 errori 503/504 sulla dashboard Google.
+File backend: `backend/app/ai/provider.py`, `backend/app/ai/providers/gemini.py`,
+`backend/app/routers/ai.py`; test nuovi in `backend/tests/test_ai_timing.py` (file nuovo; i test
+esistenti non si toccano). File frontend: `frontend/src/lib/ask.ts` e `frontend/src/pages/AiAssistant.tsx`
+(solo costante e soglia della frase). Nessuna dipendenza, nessuno schema.
+
+**Backend**
+1. `provider.py`: due sottoclassi di `AIProviderError`, `AIProviderUnavailable` (provider non
+   disponibile o sovraccarico) e `AIProviderDeadline` (scadenza globale). Nessun testo d'eccezione dentro.
+2. `gemini.py`, `_build_default_client`: `genai.Client(api_key=..., http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1, http_status_codes=[999])))`,
+   con commento che spiega l'artificio: senza `retry_options` l'SDK fa 4 tentativi su 408/409/429/5xx;
+   `attempts` da solo non scende sotto 2 richieste; un codice che non arriva mai dà esattamente 1
+   richiesta (verificato in container con server finto, `google-genai==2.12.1`; rivalutare a ogni
+   aggiornamento dell'SDK). Il test unitario sul client costruito (`http_options.retry_options`) usa
+   l'import lazy e una chiave finta; nessuna rete.
+3. `gemini.py`, costanti con la ragione in commento: `ASK_DEADLINE_SECONDS = 150`,
+   `MIN_CALL_SECONDS = 1.0`. Orologio iniettabile (`clock` come argomento del costruttore, default
+   `time.monotonic`) così i test non dormono. All'ingresso di `answer()` si fissa la scadenza; a ogni
+   chiamata (loop e finale) `residuo = scadenza - clock()`; `timeout = min(REQUEST_TIMEOUT_SECONDS, residuo)`.
+   - Residuo `< MIN_CALL_SECONDS` prima di una chiamata del loop → `AIProviderDeadline` (nessun turno
+     salvato: il router persiste solo dopo `answer()`).
+   - Residuo `< MIN_CALL_SECONDS` prima della chiamata finale (`_force_final_answer`) → niente
+     chiamata, `FALLBACK_TEXT`, `truncated=True`: la garanzia "mai vuota" resta.
+   - Dopo una chiamata del loop andata male e con residuo esaurito vale lo stesso errore tipizzato di
+     sotto, non un secondo giro.
+4. Classificazione dell'eccezione (stessa funzione per loop e finale, senza importare i moduli privati
+   `_gaos`): `AIProviderUnavailable` se l'eccezione ha `status_code` in `{408, 429}` o `>= 500`, oppure
+   il nome della sua classe è `APITimeoutError` o `APIConnectionError`; altrimenti `AIProviderError`
+   generico con messaggio fisso `"chiamata al provider Gemini fallita o risposta in forma inattesa"`
+   **senza** il testo dell'eccezione. Classi viste in container: `InternalServerError` (500/503/504),
+   `RateLimitError` (429), `BadRequestError` (400), `AuthenticationError` (401), `APITimeoutError`,
+   `APIConnectionError`. Nel log: nome della classe e `status_code`, mai il messaggio, mai la domanda.
+   La chiamata finale resta un caso a parte: un suo errore degrada sempre a `FALLBACK_TEXT`.
+5. `routers/ai.py`, `_raise_http_for`: `AIProviderNotConfigured` → 400 come oggi;
+   `AIProviderUnavailable` → 503 `"Servizio AI momentaneamente non disponibile, riprova tra poco."`;
+   `AIProviderDeadline` → 504 `"La domanda ha superato il tempo massimo di attesa: riprova, anche con una richiesta più stretta."`;
+   ogni altro `AIProviderError` → 502 con `redact(str(exc))` come oggi (resta per i fake dei test
+   esistenti e per i provider futuri). L'ordine dei rami rispetta la gerarchia (`NotConfigured` per primo).
+
+**Frontend** (stessa task, nessun file oltre i due indicati)
+6. `ask.ts`: `ASK_WAIT_LIMIT_MS = 180_000`, commento col calcolo: scadenza globale del server 150 s
+   (`ASK_DEADLINE_SECONDS`, `gemini.py`) + 30 s di margine per esecuzione tool, persistenza e rete;
+   taglio della pagina, non garanzia sul server; sostituisce il calcolo dei 240 s.
+7. `AiAssistant.tsx`, `waitPhrase`: la soglia della frase di attesa lunga passa da 200 s a
+   `ASK_WAIT_LIMIT_MS/1000 - 30` (150 s) e il testo dice "Dopo N minuti" con N dalla costante (3);
+   `ASK_TIMEOUT_WARNING` deriva già dalla costante ("Nessuna risposta entro 3 minuti…"). Un errore 503
+   o 504 si mostra con il suo `detail` come ogni altro errore del server (nessun testo cablato in
+   pagina). Le soglie 20/60/120 non cambiano.
+
+**Test** (`test_ai_timing.py`, provider finto e orologio finto, zero `sleep`):
+- 503 al primo tentativo → una sola chiamata al client finto, `AIProviderUnavailable` in pochi
+  secondi di tempo finto; ripetuto con 429, con timeout (nome di classe `APITimeoutError`) e con
+  connessione (`APIConnectionError`); un 400 e un 401 danno `AIProviderError` generico, non
+  `Unavailable`;
+- chiamate lente (l'orologio finto avanza di 30 s a ogni chiamata) → la domanda finisce entro la
+  scadenza globale con `AIProviderDeadline`, e il `timeout` passato a ogni chiamata è
+  `min(30, residuo)` (si legge dai kwargs del client finto); nessuna chiamata parte con residuo sotto
+  `MIN_CALL_SECONDS`;
+- al cap delle iterazioni con la scadenza esaurita → risposta non vuota (`FALLBACK_TEXT`), nessuna
+  chiamata finale; al cap con tempo residuo e chiamata finale in errore → `FALLBACK_TEXT` come oggi;
+- router: 503, 504, 502 generico e 400; nessun testo d'eccezione né sentinella della chiave in
+  nessun `detail`; dopo ogni errore `chat_sessions` e `chat_messages` restano come prima;
+- il client costruito da `_build_default_client` ha `retry_options` con `http_status_codes == [999]`.
+
+Verifica: `<scratch>/cp-pytest.sh` → 0 failed, 2 skipped (conteggio base + i nuovi);
+`alembic heads` una riga, `0008`; `cd frontend && npm run build && npm run lint` puliti (solo il
+warning noto); `bash <scratch>/run-harness.sh` ancora verde; `git grep -n "ASK_WAIT_LIMIT_MS" -- frontend/src`
+→ una definizione e gli usi; `git grep -n "240" -- frontend/src/lib/ask.ts frontend/src/pages/AiAssistant.tsx` senza
+riferimenti al vecchio limite; `git diff --stat <BASE> -- frontend/package.json frontend/package-lock.json` vuoto.
+Review di T8c e T8d insieme, a fine T8d (vedi sotto).
+
+### T8d — Modello Gemini selezionabile [ai-agent + react-ui-agent]
+
+ADR-0040 p.11 e ADR-0027 (nota del 2026-11-29); chiude R-60. Una sola task con due metà: backend
+(ai-agent) poi frontend (react-ui-agent). File backend: `backend/app/services/settings.py`,
+`backend/app/ai/provider.py`, `backend/app/ai/providers/gemini.py`, `backend/app/routers/ai.py`; test
+nuovi in `backend/tests/test_ai_model_setting.py` e `backend/tests/test_ai_models_endpoint.py`; unica
+modifica a un test esistente: l'elenco delle chiavi in `backend/tests/test_settings_service.py`
+(sette → otto, eccezione dichiarata). File frontend: la pagina di `/impostazioni` (sezione AI) e,
+solo se serve, `frontend/src/lib/` per il tipo della risposta. Nessuna dipendenza, nessuno schema.
+
+**Backend**
+1. `settings.py`: voce `ai_model` nella whitelist: `type: str`, `default: None` (inutilizzato come per
+   `import_min_year`), `env_attr: "ai_model"`, `applies_when` "immediato, dalla domanda successiva",
+   `validate` = funzione che accetta solo `^[A-Za-z0-9][A-Za-z0-9.\-]{0,63}$` (lettere, cifre, punto,
+   trattino; 1-64 caratteri) e solleva `ValueError` con messaggio fisso (il router già lo mappa a 422
+   come per `timezone`). Nessuna chiamata di rete in scrittura. Il default effettivo **non cambia**
+   (`gemini-3.1-flash-lite` da `config.py`).
+2. `gemini.py`: il modello si legge a **ogni domanda** (`get_effective("ai_model", session)`, con
+   `session=None` il valore di `settings.ai_model`, come per `ai_history_max_turns`); `self._model`
+   resta come ripiego. Il controllo del costruttore (chiave e modello obbligatori) non cambia.
+3. `provider.py`: `AIProvider.list_models(self) -> list[str]` **non astratto**, default `[]` (aggiungere
+   un metodo astratto romperebbe i fake dei test esistenti). `GeminiProvider.list_models` chiede
+   `client.models.list()` (stesso client a tentativo singolo del T8c, nessun ritentativo), toglie il
+   prefisso `models/`, tiene i nomi che iniziano per `gemini-` e che non contengono `image`, `tts`,
+   `audio`, `live`, `embedding`, `omni`, `robotics`, `computer-use`, ordina e toglie i doppioni.
+   Errore di qualunque tipo → `AIProviderUnavailable` (senza testo).
+4. `routers/ai.py`: `GET /ai/models` → `{"models": [...], "message": null}`; provider non configurato
+   (`AIProviderNotConfigured`) o irraggiungibile → `{"models": [], "message": "<testo fisso>"}` con
+   200, mai 500, mai testo d'eccezione né chiave (due messaggi fissi distinti: "Provider AI non
+   configurato." e "Elenco dei modelli non disponibile in questo momento."). Nessuna scrittura sul DB,
+   nessun tool nuovo nel registry (`tools_used`, registry e `test_writer_section.py` invariati).
+
+**Frontend**
+5. Sezione AI di `/impostazioni`: campo "Modello" nello stesso pattern degli altri campi (stesso salvataggio
+   `PUT /settings`, stesso errore 422 accanto al campo, token di tema): menu a tendina alimentato da
+   `GET /ai/models` (query dedicata, nessun ritentativo automatico) con il valore effettivo
+   preselezionato anche se non è in lista; con lista vuota o errore, campo di testo libero e il messaggio
+   fisso del server sotto. Mostra "Modello in uso: <nome>" e la provenienza (`db`: "scelto qui";
+   `env`: "da variabile d'ambiente o predefinito"). Nessuna pagina nuova, nessun pannello fuori da
+   `/impostazioni` (regola 6).
+
+**Test**
+- precedenza DB > `AI_MODEL` > default; cambio del modello effettivo alla domanda successiva
+  (il client finto vede il nuovo `model` nei kwargs senza ricreare il provider);
+- `PUT /settings` con `ai_model`: nome valido → 200 e `source: db`; spazio, barra, punto e virgola,
+  stringa vuota, 65 caratteri → 422; nessuna chiamata al provider in scrittura (il fake non registra
+  chiamate);
+- `GET /ai/models` con provider finto (elenco con prefisso `models/`, voci image/tts/non-`gemini-` da
+  scartare, ordine e doppioni) e con provider assente (200, lista vuota, messaggio fisso); provider
+  che solleva `AIProviderUnavailable` e uno che solleva `Exception` generica → 200 lista vuota; nessuna
+  sentinella della chiave nella risposta;
+- `test_settings_service.py`: l'insieme delle chiavi ha ora otto elementi (**unica** modifica a un
+  test esistente); `test_settings_router.py`, `test_spa_routing.py` e `test_writer_section.py` passano
+  senza modifiche.
+
+Verifica: `<scratch>/cp-pytest.sh` → 0 failed, 2 skipped; `alembic heads` `0008`; build e lint
+frontend puliti; `git grep -n "ai_model" -- frontend/src` solo nella pagina delle impostazioni e nel
+tipo; `git diff --stat <BASE> -- frontend/package.json frontend/package-lock.json` vuoto; grep dei
+colori sulle righe aggiunte vuoto. Review di T8c+T8d con il tool `Agent`, `model: "opus"`, sul diff
+dei due task, mirata a: nessun tentativo nascosto; scadenza rispettata in tutti i rami, chiamata
+finale compresa; nessun turno salvato dopo un errore; nessun secret né testo d'eccezione nelle
+risposte; coerenza fra limite del server e limite della pagina.
+
 ### CP — checkpoint umano
 
 Sullo stack `pp-aiux` (8001), mai sullo stack di produzione; override con `AI_PROVIDER` vuoto, DB
@@ -621,15 +758,16 @@ scratch vuoto. Nessun payload XSS: il markdown è rinviato e il testo resta grez
 
    A fine passo: proxy fermato, dev server riportato su `PP_PROXY_TARGET=http://localhost:8001`.
 4b. **Limite di attesa ed esito sempre visibile (T8b)**, sempre senza Gemini. Il proxy ha una terza
-   modalità, `--mode hang`: trattiene `POST /ai/query` e non risponde mai. Con il limite a 240 s:
-   - `hang`, domanda dalla sessione A: a 240 s la bolla sparisce; sotto il form compare l'avviso
-     "Nessuna risposta entro 4 minuti…"; il testo è tornato nella textarea; "Chiedi" è attivo;
+   modalità, `--mode hang`: trattiene `POST /ai/query` e non risponde mai. Con il limite a 180 s
+   (T8c; in origine 240 s, quindi alla frase di attesa lunga scatta a 150 s e non più a 200 s):
+   - `hang`, domanda dalla sessione A: a 180 s la bolla sparisce; sotto il form compare l'avviso
+     "Nessuna risposta entro 3 minuti…"; il testo è tornato nella textarea; "Chiedi" è attivo;
      l'indicatore nella sidebar è spento; nessun pulsante Annulla; console senza errori. Alla frase
-     dei 200 s: niente "puoi riprovare", c'è "Dopo 4 minuti la pagina smette di aspettare…";
-   - `hang`, con passaggio a `/transazioni` **prima** dei 240 s: a 240 s l'indicatore si spegne;
+     dei 150 s: niente "puoi riprovare", c'è "Dopo 3 minuti la pagina smette di aspettare…";
+   - `hang`, con passaggio a `/transazioni` **prima** dei 180 s: a 180 s l'indicatore si spegne;
      ritorno su `/assistente-ai`: l'avviso è visibile e il testo è nella textarea; lasciare e
      rientrare ancora: l'avviso non si ripresenta;
-   - `canned --delay 250 --session-id <A>` (risposta dopo il limite): a 240 s l'avviso; a 250 s la
+   - `canned --delay 190 --session-id <A>` (risposta dopo il limite): a 180 s l'avviso; a 190 s la
      risposta arriva: l'URL non cambia, nessun errore in console, la conversazione A si ricarica; il
      turno non è salvato (il proxy non persiste), quindi sotto i messaggi compare il blocco con la
      risposta e la nota "non risulta nella conversazione salvata"; nessun doppione;
@@ -646,6 +784,16 @@ scratch vuoto. Nessun payload XSS: il markdown è rinviato e il testo resta grez
    fuso, e il mese giusto nella risposta); una domanda per categoria e mese (atteso `get_insights` con
    `category`); una domanda volutamente ampia (attesa una risposta non vuota, eventualmente parziale con
    l'avviso nuovo). Poi `down` e ritorno all'override senza provider.
+6b. **Scelta del modello e verifica dal vivo (T8c/T8d, ordine dell'utente del 2026-11-29)**, sullo stesso
+   stack Gemini ricostruito con T8c e T8d (porta 8001, volumi scratch, copia in sola lettura del DB).
+   Dalla lista di `GET /ai/models` si confrontano 3-4 modelli "flash", 3 prove ciascuno con una domanda
+   che dichiara un tool finto (nessuna transazione vera inviata), massimo 12 chiamate in tutto: per
+   modello successi su 3 e tempo mediano. Il migliore si imposta dal campo "Modello" di `/impostazioni`.
+   Poi al massimo 5 domande vere: "quanto ho speso a settembre 2026?"; una per categoria e mese; una
+   per una categoria di entrata (R-32); una volutamente ampia (R-25). Per ognuna: tempo, tool con
+   argomenti, `truncated`, prime 2 righe della risposta; la prima si confronta col totale calcolato
+   sulla copia del DB (devono coincidere). Se nessun modello risponde in modo affidabile: STOP, è il
+   limite del piano gratuito e non dell'app. Esito di R-25 e R-32 nel registro con il modello usato.
 
 Verifica: esito di ogni punto nel ledger (passo 6 marcato "non eseguito" senza ok); stack `pp-aiux`
 giù con `down`, proxy fermato.
@@ -884,5 +1032,6 @@ Ogni voce ha un solo esito: **chiusa** (con il commit), **aperta** assegnata a u
 | R-55 | re-review fix T8b (sonnet) e dubbio 2 dell'implementer, Minor | Il `Link` "Apri la conversazione" verso una sessione sparita porta a un'altra 404 con `GONE_NOTICE`; `goneSession` non si azzera col tasto indietro né col `Link` "Vai alla conversazione" | `frontend/src/pages/AiAssistant.tsx` | — | scartata: `goneSession` conta solo con `sessionId` nullo e una risposta ricevuta per quella sessione; la 404 è gestita con avviso | scartata |
 | R-56 | re-review fix T8b (sonnet), osservazione fuori scope | Dopo una risposta tardiva il testo resta nella textarea (req. b: torna al timeout) e "Chiedi" resta attivo mentre la nota dice "Non serve rifare la domanda": un doppione resta possibile per scelta dell'utente | `frontend/src/pages/AiAssistant.tsx` | — | scartata: il testo torna al timeout per ordine dell'utente (b) e svuotarlo al tardivo sarebbe una scrittura non richiesta; la nota dichiara che non serve | scartata |
 | R-57 | Ruling 13, rilievo dell'SDK | Il limite di 240 s è un taglio della pagina, non una garanzia sul server: l'SDK `google-genai` 2.12.1 ritenta da solo (3 retry, backoff 0,5-8 s, su timeout/rete/408/409/429/5XX; nessun `retry_options` in `backend/app/`), quindi il massimo teorico del server è ~741 s (~12 min) contro i 180 s di `gemini.py:107-108` | `backend/app/ai/providers/gemini.py`, `frontend/src/lib/ask.ts` | decisione dell'utente | scartata: nessuna modifica applicata (alzare la costante o ridurre i retry è una decisione dell'utente); la pagina non afferma mai che il server si è fermato e l'avviso dice che la domanda potrebbe essere stata elaborata comunque. Segnalata nel rapporto di fine EXEC 2. **Riaperta come R-58 il 2026-11-29** dopo il sovraccarico di Gemini visto dal vivo; la lettura del codice dell'SDK in R-58 corregge l'enunciato sui timeout | scartata |
-| R-58 | passo 6 del CP, 2026-11-29 (utente: dashboard Google; lettura del codice SDK) | **Tentativi automatici dell'SDK e tempo massimo reale di una domanda.** `google-genai` 2.12.1, percorso `client.interactions` (`_gaos`): `_translate_retry_config` senza `retry_options` dà `max_retries = 2 + 1 = 3` (quindi 4 tentativi in tutto, `google_genai.py:122,142`); strategia `attempt-count-backoff`, attese `0,5 s · 2^n` con tetto di 8 s e riduzione casuale fino al 25 %, cioè circa 0,5 + 1 + 2 = 3,5 s al massimo, oppure il valore di `Retry-After`/`retry-after-ms` se presente (`retries.py`); codici ritentati `408, 409, 429, 5XX` (`interactions.py`). Il `timeout` per chiamata (30 s, `gemini.py:108`) vale **per tentativo** (`basesdk.py:215`). Dal vivo i timeout NON risultano ritentati: il ping a 60 s è fallito a 60,1 s e la domanda 2 a 30,2 s (la conversione dell'eccezione passa dagli hook, quindi è un dato empirico, non letto in modo completo nel codice). Le 4 domande dei primi tentativi hanno generato 12 richieste lato Google. **Tempo massimo:** con soli timeout 6 chiamate × 30 s = 180 s più al più 6 × 3,5 s di attese = circa 201 s (sotto i 240 s di `ASK_WAIT_LIMIT_MS`); con risposte di stato lente e ritentate (un 504 che arriva dopo circa 30 s, visto dal vivo) 6 × (4 × 30 + 3,5) = 741 s, circa 12 min. Confronto: ADR-0040 p.4 dice "circa 3 minuti" (= 6 × 30 s, vero solo senza retry di stato lenti) e il taglio di pagina è 240 s: sono coerenti tra loro, ma il server può lavorare ben oltre. **Rimedio proposto, NON applicato:** nel client creato da `_build_default_client` passare `http_options` con `retry_options` a 1 solo tentativo di ripetizione (`attempts=1`, attesa ≤ 0,5 s: assorbe un 503 passeggero, non li moltiplica) e una scadenza globale monotona nel loop di `answer()` (circa 170 s) con `timeout=min(30, residuo)` per chiamata; la chiamata finale degrada comunque a `FALLBACK_TEXT`. Limite risultante: 170 + 30 + 0,5 = circa 200 s, sotto i 240 s e vicino ai "circa 3 minuti". In alternativa lasciare i retry e alzare `ASK_WAIT_LIMIT_MS` (decisione sul prodotto, peggiora l'attesa) | `backend/app/ai/providers/gemini.py` (`_build_default_client`, `answer`), `frontend/src/lib/ask.ts` (solo se si rivedono i limiti), ADR-0040 p.4 | **T8c [ai-agent], da aprire prima di T9** (da definire nel piano su ok dell'utente) | test con client finto: retry limitati a 1, scadenza globale rispettata, ultima chiamata che degrada a `FALLBACK_TEXT`; la suite backend resta verde | aperta |
-| R-59 | passo 6 del CP, 2026-11-29 | **Il 502 mostrato all'utente dice "timeout" anche quando la causa è un 503 di Google.** `gemini.py:232` incapsula l'eccezione nel testo (`chiamata al provider Gemini fallita o risposta in forma inattesa: {exc}`) e `routers/ai.py:52` lo passa a `detail` dopo `redact`: l'utente legge "Request timed out. This is a client-side timeout. You can increase the timeout by setting the `timeout` argument…", un suggerimento tecnico inutile e fuorviante (il sovraccarico era del provider, 503/504) | `backend/app/ai/providers/gemini.py:232`, `backend/app/routers/ai.py:52` | **T8c [ai-agent], insieme a R-58** | **NON applicato.** Proposta: `detail` fisso, senza testo d'eccezione né dettagli tecnici, per esempio "Servizio AI momentaneamente non disponibile, riprova tra poco."; il dettaglio dell'eccezione resta solo nel log del server (già filtrato). Il test esistente che confronta `detail` va riletto, perché oggi può dipendere dal testo | aperta |
+| R-58 | passo 6 del CP, 2026-11-29 (utente: dashboard Google; lettura del codice SDK) | **Tentativi automatici dell'SDK e tempo massimo reale di una domanda.** `google-genai` 2.12.1, percorso `client.interactions` (`_gaos`): `_translate_retry_config` senza `retry_options` dà `max_retries = 2 + 1 = 3` (quindi 4 tentativi in tutto, `google_genai.py:122,142`); strategia `attempt-count-backoff`, attese `0,5 s · 2^n` con tetto di 8 s e riduzione casuale fino al 25 %, cioè circa 0,5 + 1 + 2 = 3,5 s al massimo, oppure il valore di `Retry-After`/`retry-after-ms` se presente (`retries.py`); codici ritentati `408, 409, 429, 5XX` (`interactions.py`). Il `timeout` per chiamata (30 s, `gemini.py:108`) vale **per tentativo** (`basesdk.py:215`). Dal vivo i timeout NON risultano ritentati: il ping a 60 s è fallito a 60,1 s e la domanda 2 a 30,2 s (la conversione dell'eccezione passa dagli hook, quindi è un dato empirico, non letto in modo completo nel codice). Le 4 domande dei primi tentativi hanno generato 12 richieste lato Google. **Tempo massimo:** con soli timeout 6 chiamate × 30 s = 180 s più al più 6 × 3,5 s di attese = circa 201 s (sotto i 240 s di `ASK_WAIT_LIMIT_MS`); con risposte di stato lente e ritentate (un 504 che arriva dopo circa 30 s, visto dal vivo) 6 × (4 × 30 + 3,5) = 741 s, circa 12 min. Confronto: ADR-0040 p.4 dice "circa 3 minuti" (= 6 × 30 s, vero solo senza retry di stato lenti) e il taglio di pagina è 240 s: sono coerenti tra loro, ma il server può lavorare ben oltre. **Rimedio proposto, NON applicato:** nel client creato da `_build_default_client` passare `http_options` con `retry_options` a 1 solo tentativo di ripetizione (`attempts=1`, attesa ≤ 0,5 s: assorbe un 503 passeggero, non li moltiplica) e una scadenza globale monotona nel loop di `answer()` (circa 170 s) con `timeout=min(30, residuo)` per chiamata; la chiamata finale degrada comunque a `FALLBACK_TEXT`. Limite risultante: 170 + 30 + 0,5 = circa 200 s, sotto i 240 s e vicino ai "circa 3 minuti". In alternativa lasciare i retry e alzare `ASK_WAIT_LIMIT_MS` (decisione sul prodotto, peggiora l'attesa) | `backend/app/ai/providers/gemini.py` (`_build_default_client`, `answer`), `frontend/src/lib/ask.ts` (solo se si rivedono i limiti), ADR-0040 p.4 | **T8c [ai-agent]** (definita nel piano il 2026-11-29 su ordine dell'utente; il rimedio effettivo è un solo tentativo per chiamata con `http_status_codes=[999]`, scadenza globale 150 s, limite di pagina 180 s: ADR-0040 p.10) | test di `test_ai_timing.py` con client e orologio finti: una sola chiamata su 503, scadenza globale rispettata, ultima chiamata che degrada a `FALLBACK_TEXT`; la suite backend resta verde | aperta |
+| R-59 | passo 6 del CP, 2026-11-29 | **Il 502 mostrato all'utente dice "timeout" anche quando la causa è un 503 di Google.** `gemini.py:232` incapsula l'eccezione nel testo (`chiamata al provider Gemini fallita o risposta in forma inattesa: {exc}`) e `routers/ai.py:52` lo passa a `detail` dopo `redact`: l'utente legge "Request timed out. This is a client-side timeout. You can increase the timeout by setting the `timeout` argument…", un suggerimento tecnico inutile e fuorviante (il sovraccarico era del provider, 503/504) | `backend/app/ai/providers/gemini.py:232`, `backend/app/routers/ai.py:52` | **T8c [ai-agent], insieme a R-58** | Decisione dell'utente del 2026-11-29 (ADR-0040 p.10): 503 con messaggio fisso "Servizio AI momentaneamente non disponibile, riprova tra poco." per 408/429/5xx/timeout/connessione; 504 con testo distinto per la scadenza globale; ogni altro errore dell'adapter con messaggio fisso senza testo d'eccezione; dettaglio tecnico solo nel log. Il ramo `AIProviderError` generico del router non cambia, quindi i test esistenti (`timeout simulato`, sentinella redatta) restano intatti | aperta |
+| R-60 | ordine dell'utente del 2026-11-29 (prova dal browser) | **Modello Gemini non selezionabile dall'utente**: con il provider sovraccarico non c'è modo di provare un altro modello senza modificare `.env` e ricostruire. Serve la chiave `ai_model` in `/settings` (ottava), `GET /ai/models` di sola consultazione e il campo "Modello" in `/impostazioni`; default invariato | `backend/app/services/settings.py`, `backend/app/ai/providers/gemini.py`, `backend/app/routers/ai.py`, pagina `/impostazioni` | **T8d [ai-agent + react-ui-agent]** | test di precedenza DB > env > default, cambio effettivo alla domanda successiva, 422 su nome non valido, `GET /ai/models` con provider finto e assente; elenco chiavi 7 → 8 (unica modifica a un test esistente) | aperta |
