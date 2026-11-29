@@ -432,3 +432,328 @@ def test_tool_declarations_are_provider_neutral_json_schema():
         # forma neutra: niente chiavi specifiche di un provider (es. Gemini/OpenAI)
         assert "functionDeclarations" not in decl
         assert "function" not in decl
+
+
+# --- T4 (ADR-0040 p.3): filtro `category` su get_insights ----------------------
+#
+# Valori attesi calcolati a mano sulle righe di `_seed` (non confrontati con l'output della
+# stessa funzione): Alimentari = 100 (2026-01-10) + 200 (2026-02-05), entrambe uscite del conto
+# "principale"; Stipendio = 1000 di entrata (2026-01-20, "principale"); Trasporti = 50 di
+# uscita (2026-01-15, "secondario"). Nessun mock: DB di test reale.
+
+import ast  # noqa: E402 - blocco T4, import accanto ai test che li usano
+
+import app.services.insights as insights_service_module  # noqa: E402
+from app.services.insights import category_clause  # noqa: E402
+
+
+def _seed_reconciled_alimentari(Session):
+    # Categoria canonica "Alimentari" con due righe gia' riconciliate che condividono la stessa
+    # etichetta raw "spesa alimentare" (category_raw resta il testo originale, category_id punta
+    # al canonico), piu' una riga "Trasporti" non riconciliata.
+    with Session() as session:
+        category = Category(name="Alimentari")
+        session.add(category)
+        session.flush()
+        session.add_all(
+            [
+                Transaction(
+                    date=datetime(2026, 3, 1), amount=42.0, type="expense",
+                    category_raw="spesa alimentare", category_id=category.id,
+                    account="principale", source="my_finance", hash_dedup="t4-1",
+                ),
+                Transaction(
+                    date=datetime(2026, 4, 2), amount=8.5, type="expense",
+                    category_raw="spesa alimentare", category_id=category.id,
+                    account="secondario", source="my_finance", hash_dedup="t4-2",
+                ),
+                Transaction(
+                    date=datetime(2026, 3, 2), amount=15.0, type="expense",
+                    category_raw="Trasporti", account="principale", source="my_finance",
+                    hash_dedup="t4-3",
+                ),
+            ]
+        )
+        session.commit()
+
+
+def test_get_insights_category_filters_trend_breakdown_and_balance_by_account():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        result = get_insights(session, category="Alimentari")
+
+    assert result == {
+        "monthly_trend": [
+            {"year_month": "2026-01", "income": 0.0, "expense": 100.0},
+            {"year_month": "2026-02", "income": 0.0, "expense": 200.0},
+        ],
+        "category_breakdown": [{"category_raw": "Alimentari", "total": 300.0}],
+        "cumulative_balance": [
+            {"year_month": "2026-01", "balance": -100.0, "cumulative_balance": -100.0},
+            {"year_month": "2026-02", "balance": -200.0, "cumulative_balance": -300.0},
+        ],
+        # Saldo per conto sulle sole righe della categoria: "secondario" non ha righe
+        # Alimentari, quindi non compare (il suo -50 e' di Trasporti).
+        "balance_by_account": [{"account": "principale", "balance": -300.0}],
+    }
+
+
+def test_get_insights_category_filter_works_on_an_income_category():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        # Senza `type` il breakdown resta sulle sole uscite (default invariato): Stipendio e'
+        # un'entrata, quindi il breakdown e' vuoto mentre trend e saldo la vedono.
+        default_type = get_insights(session, category="Stipendio")
+        income_only = get_insights(session, category="Stipendio", type="income")
+
+    assert default_type == {
+        "monthly_trend": [{"year_month": "2026-01", "income": 1000.0, "expense": 0.0}],
+        "category_breakdown": [],
+        "cumulative_balance": [
+            {"year_month": "2026-01", "balance": 1000.0, "cumulative_balance": 1000.0}
+        ],
+        "balance_by_account": [{"account": "principale", "balance": 1000.0}],
+    }
+    assert income_only == {
+        "monthly_trend": [{"year_month": "2026-01", "income": 1000.0, "expense": 0.0}],
+        "category_breakdown": [{"category_raw": "Stipendio", "total": 1000.0}],
+        "cumulative_balance": [
+            {"year_month": "2026-01", "balance": 1000.0, "cumulative_balance": 1000.0}
+        ],
+        "balance_by_account": [{"account": "principale", "balance": 1000.0}],
+    }
+
+
+def test_get_insights_category_combines_with_date_filter():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        result = get_insights(session, category="Alimentari", date_from=datetime(2026, 2, 1))
+
+    assert result == {
+        "monthly_trend": [{"year_month": "2026-02", "income": 0.0, "expense": 200.0}],
+        "category_breakdown": [{"category_raw": "Alimentari", "total": 200.0}],
+        "cumulative_balance": [
+            {"year_month": "2026-02", "balance": -200.0, "cumulative_balance": -200.0}
+        ],
+        "balance_by_account": [{"account": "principale", "balance": -200.0}],
+    }
+
+
+def test_get_insights_category_combines_with_account_filter():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        # Alimentari esiste solo sul conto "principale": filtrando per "secondario" trend e
+        # breakdown restano vuoti. `balance_by_account` non accetta il filtro `account`
+        # (aggregazione gia' per conto), quindi mostra comunque le righe Alimentari.
+        result = get_insights(session, category="Alimentari", account="secondario")
+
+    assert result == {
+        "monthly_trend": [],
+        "category_breakdown": [],
+        "cumulative_balance": [],
+        "balance_by_account": [{"account": "principale", "balance": -300.0}],
+    }
+
+
+def test_get_insights_category_none_is_identical_to_not_passing_it():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        without_param = get_insights(session)
+        explicit_none = get_insights(session, category=None)
+
+    # Valore atteso a mano su tutte e 4 le righe di `_seed`, senza alcun filtro.
+    assert without_param == {
+        "monthly_trend": [
+            {"year_month": "2026-01", "income": 1000.0, "expense": 150.0},
+            {"year_month": "2026-02", "income": 0.0, "expense": 200.0},
+        ],
+        "category_breakdown": [
+            {"category_raw": "Alimentari", "total": 300.0},
+            {"category_raw": "Trasporti", "total": 50.0},
+        ],
+        "cumulative_balance": [
+            {"year_month": "2026-01", "balance": 850.0, "cumulative_balance": 850.0},
+            {"year_month": "2026-02", "balance": -200.0, "cumulative_balance": 650.0},
+        ],
+        "balance_by_account": [
+            {"account": "principale", "balance": 700.0},
+            {"account": "secondario", "balance": -50.0},
+        ],
+    }
+    assert explicit_none == without_param
+
+
+def test_empty_string_category_is_a_value_and_filters_like_before():
+    # `None` e' l'unico "nessun filtro": la stringa vuota filtra su `category_raw == ""` come
+    # faceva `list_transactions` prima di T4 (comportamento invariato). In `_seed` nessuna riga
+    # ha categoria vuota (ne' esiste una Category con nome vuoto): risultato vuoto, non l'intero set.
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        insights = get_insights(session, category="")
+        listed = list_transactions(session, category="")
+
+    assert insights == {
+        "monthly_trend": [],
+        "category_breakdown": [],
+        "cumulative_balance": [],
+        "balance_by_account": [],
+    }
+    assert listed["total_matching"] == 0
+    assert listed["rows"] == []
+
+
+def test_get_insights_unknown_category_returns_empty_aggregations_not_an_error():
+    Session = _build_test_session()
+    _seed(Session)
+
+    with Session() as session:
+        result = get_insights(session, category="Categoria inesistente")
+
+    assert result == {
+        "monthly_trend": [],
+        "category_breakdown": [],
+        "cumulative_balance": [],
+        "balance_by_account": [],
+    }
+
+
+def test_get_insights_canonical_category_name_finds_the_same_rows_as_the_raw_label():
+    Session = _build_test_session()
+    _seed_reconciled_alimentari(Session)
+
+    with Session() as session:
+        by_canonical_name = get_insights(session, category="Alimentari")
+        by_raw_label = get_insights(session, category="spesa alimentare")
+        listed_by_canonical_name = list_transactions(session, category="Alimentari")
+
+    # Valori attesi a mano: 42.0 (2026-03, principale) + 8.5 (2026-04, secondario) = 50.5;
+    # la riga Trasporti da 15.0 resta fuori in entrambi i casi.
+    expected = {
+        "monthly_trend": [
+            {"year_month": "2026-03", "income": 0.0, "expense": 42.0},
+            {"year_month": "2026-04", "income": 0.0, "expense": 8.5},
+        ],
+        "category_breakdown": [{"category_raw": "spesa alimentare", "total": 50.5}],
+        "cumulative_balance": [
+            {"year_month": "2026-03", "balance": -42.0, "cumulative_balance": -42.0},
+            {"year_month": "2026-04", "balance": -8.5, "cumulative_balance": -50.5},
+        ],
+        "balance_by_account": [
+            {"account": "principale", "balance": -42.0},
+            {"account": "secondario", "balance": -8.5},
+        ],
+    }
+    assert by_canonical_name == expected
+    assert by_raw_label == expected
+    # Stesso filtro di `list_transactions` (helper condiviso): le stesse due righe.
+    assert listed_by_canonical_name["total_matching"] == 2
+
+
+def test_get_insights_canonical_category_name_covers_every_reconciled_raw_label():
+    Session = _build_test_session()
+    _seed_reconciled_alimentari(Session)
+    with Session() as session:
+        alimentari_id = session.execute(
+            select(Category.id).where(Category.name == "Alimentari")
+        ).scalar_one()
+        # Seconda etichetta raw riconciliata sullo stesso canonico "Alimentari".
+        session.add(
+            Transaction(
+                date=datetime(2026, 3, 20), amount=10.0, type="expense",
+                category_raw="supermercato", category_id=alimentari_id,
+                account="principale", source="my_finance", hash_dedup="t4-4",
+            )
+        )
+        session.commit()
+
+    with Session() as session:
+        by_canonical_name = get_insights(session, category="Alimentari")
+        by_second_raw_label = get_insights(session, category="supermercato")
+
+    # Il nome canonico raccoglie entrambe le etichette raw (42.0 + 10.0 a marzo, 8.5 ad aprile)...
+    assert by_canonical_name["monthly_trend"] == [
+        {"year_month": "2026-03", "income": 0.0, "expense": 52.0},
+        {"year_month": "2026-04", "income": 0.0, "expense": 8.5},
+    ]
+    assert by_canonical_name["category_breakdown"] == [
+        {"category_raw": "spesa alimentare", "total": 50.5},
+        {"category_raw": "supermercato", "total": 10.0},
+    ]
+    assert by_canonical_name["balance_by_account"] == [
+        {"account": "principale", "balance": -52.0},
+        {"account": "secondario", "balance": -8.5},
+    ]
+    # ...mentre l'etichetta raw da sola vede solo le proprie righe.
+    assert by_second_raw_label["monthly_trend"] == [
+        {"year_month": "2026-03", "income": 0.0, "expense": 10.0}
+    ]
+    assert by_second_raw_label["category_breakdown"] == [
+        {"category_raw": "supermercato", "total": 10.0}
+    ]
+    assert by_second_raw_label["balance_by_account"] == [{"account": "principale", "balance": -10.0}]
+
+
+def test_category_clause_is_none_only_for_none():
+    assert category_clause(None) is None
+    # La stringa vuota e' un valore: produce la condizione (filtra come prima di T4).
+    assert category_clause("") is not None
+    assert category_clause("Alimentari") is not None
+
+
+def test_insights_service_does_not_import_the_ai_layer():
+    # La dipendenza va da `app.ai.tools` a `app.services.insights`, mai al contrario.
+    tree = ast.parse(inspect.getsource(insights_service_module))
+    imported: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.append(node.module)
+        elif isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+    assert not [name for name in imported if name == "app.ai" or name.startswith("app.ai.")]
+
+
+def test_get_insights_declaration_exposes_an_optional_category_like_list_transactions():
+    declarations = {d["name"]: d for d in tool_declarations()}
+    insights_params = declarations["get_insights"]["parameters"]
+    list_params = declarations["list_transactions"]["parameters"]
+
+    assert "category" in insights_params["properties"]
+    assert insights_params["properties"]["category"]["type"] == "string"
+    # Opzionale: un filtro in piu', mai un argomento obbligatorio.
+    assert "category" not in insights_params["required"]
+    # Stessa descrizione di `list_transactions` (canonico o raw).
+    assert (
+        insights_params["properties"]["category"]["description"]
+        == list_params["properties"]["category"]["description"]
+    )
+
+
+def test_get_insights_declared_parameters_match_the_function_keyword_arguments():
+    # I nomi dichiarati al modello devono combaciare con i kwarg Python (vedi docstring modulo).
+    declarations = {d["name"]: d for d in tool_declarations()}
+    declared = declarations["get_insights"]["parameters"]["properties"]
+    keyword_only = {
+        name
+        for name, param in inspect.signature(get_insights).parameters.items()
+        if param.kind is inspect.Parameter.KEYWORD_ONLY
+    }
+    assert set(declared) == keyword_only
+
+
+def test_registry_still_has_exactly_four_tools_after_the_category_filter():
+    expected = {"list_transactions", "get_insights", "get_accounts", "get_categories"}
+    assert len(TOOLS) == 4
+    assert set(TOOLS) == expected
+    assert {d["name"] for d in tool_declarations()} == expected
