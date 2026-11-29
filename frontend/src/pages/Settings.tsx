@@ -172,7 +172,8 @@ export function Settings() {
   }, [data])
 
   const saveMutation = useMutation({
-    mutationFn: (payload: EditableValues) => api.put('/settings', payload),
+    mutationFn: (payload: Omit<EditableValues, 'ai_model'> & { ai_model?: string }) =>
+      api.put('/settings', payload),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
   })
 
@@ -197,7 +198,7 @@ export function Settings() {
   const useModelSelect = !modelsQuery.isError && availableModels.length > 0
   // Il valore effettivo sta sempre nel menu, anche se il provider non lo elenca.
   const modelOptions =
-    modelItem && !availableModels.includes(String(modelItem.value))
+    modelItem && String(modelItem.value) !== '' && !availableModels.includes(String(modelItem.value))
       ? [String(modelItem.value), ...availableModels]
       : availableModels
   const modelsMessage = modelsQuery.isError
@@ -212,10 +213,21 @@ export function Settings() {
       return
     }
     setValidationError(null)
+    // `ai_model` parte nel PUT solo se l'utente l'ha cambiato davvero: diverso dal
+    // valore effettivo del server e non vuoto. Un campo vuoto (AI non configurata, o
+    // campo cancellato) significa "invariato", mai un errore; inviare sempre il
+    // valore farebbe fallire l'intera PUT sulla validazione e trasformerebbe in
+    // `db` una scelta che l'utente non ha fatto (l'`AI_MODEL` del .env non varrebbe piu').
+    const trimmedModel = values.ai_model.trim()
+    const serverModel = String(findSetting(data, 'ai_model')?.value ?? '')
     saveMutation.mutate({
-      ...values,
+      metabase_url: values.metabase_url,
+      import_min_year: values.import_min_year,
+      backup_retention: values.backup_retention,
+      backup_on_startup: values.backup_on_startup,
+      ai_history_max_turns: values.ai_history_max_turns,
       timezone: values.timezone.trim(),
-      ai_model: values.ai_model.trim(),
+      ...(trimmedModel !== '' && trimmedModel !== serverModel ? { ai_model: trimmedModel } : {}),
     })
   }
 
