@@ -1,52 +1,100 @@
 # Piano `ai-chat-ux` — Blocco 2: chat AI, livello minimo
 
-- Branch: `ai-chat-ux`, da `master` **dopo il merge del Blocco 1** (`data-ops`)
-- Data: 2026-11-25
-- ADR: **ADR-0040** (`Proposed` nella sessione di piano, `Accepted` in T7 dopo la review finale)
-- Metodo: `superpowers:subagent-driven-development`, review dopo ogni task
-- Schema: **nessuna** revision; `alembic heads` resta quello lasciato dal Blocco 1
+- Branch: `ai-chat-ux`, da `master` al commit di questo PLAN (figlio di `b498d58` = `origin/master` al
+  2026-11-29; Blocco 1 `data-ops` mergiato con `fb913e5`)
+- Data: 2026-11-25, riallineato il 2026-11-29 (sessione PLAN sul punto aperto: chiuso)
+- ADR: **ADR-0040** (`Proposed`, rettificato il 2026-11-29 con i p.8-9; `Accepted` in T10 dopo la
+  review finale); nota del 2026-11-29 su ADR-0027 (settima chiave in whitelist)
+- Metodo: `superpowers:subagent-driven-development`, review dopo ogni task; **tre sessioni EXEC** con
+  uno STOP fra l'una e l'altra (§9)
+- Schema: **nessuna** revision; `alembic heads` resta `0008`
 - `phase` resta `"14"`, `app.version` → `"0.1.0-phase14.3"`
-- Dipendenze frontend nuove: `react-markdown`, `remark-gfm` (motivate in ADR-0040 p.5). Nessuna
-  dipendenza backend nuova
+- Dipendenze: **nessuna** dipendenza frontend nuova. Backend: `tzdata` reso esplicito in
+  `backend/requirements.txt`, alla versione già presente nell'immagine di produzione (oggi arriva solo
+  come dipendenza di pandas)
 
 ## 1. Contesto
 
 L'utente segnala che la chat sembra bloccata mentre lavora e a volte risponde vuoto. ADR-0040 fissa
-il livello minimo: risposta mai vuota, avviso parziale con la causa vera, attesa visibile, markdown
-reso come dato non fidato, traccia dei tool chiusa sotto la risposta. Lo streaming SSE è citato in
-ADR-0040 p.7 come evoluzione e **non** fa parte di questo piano.
+il livello minimo: risposta mai vuota, avviso parziale con la causa vera, attesa visibile anche fuori
+dalla pagina, traccia dei tool chiusa sotto la risposta. Il 2026-11-27 è emerso un secondo difetto: il
+modello non riceve la data corrente e alla domanda "questo mese" ha risposto con maggio 2025. La
+rettifica del 2026-11-29 (ADR-0040 p.8-9) aggiunge la data nel prompt di sistema e il fuso dell'utente
+come impostazione, usato anche per l'"oggi" della dashboard e del file di prova Drive. Il markdown
+(ADR-0040 p.5) è rinviato; lo streaming SSE (p.7) resta un'evoluzione citata. Nessuno dei due fa parte
+di questo piano.
 
-## 2. Stato verificato (letto il 2026-11-25, da riconfermare in T0)
+## 2. Stato verificato (letto il 2026-11-29, da riconfermare in T0)
 
-- **Adapter** `backend/app/ai/providers/gemini.py`: `MAX_ITERATIONS = 5` (l.84),
-  `REQUEST_TIMEOUT_SECONDS = 30` (l.85); loop a l.151; con chiamate a tool all'ultima iterazione i
-  tool vengono eseguiti (l.188-198) e poi il ramo di l.200-203 ritorna `text=last_text` (vuoto se il
-  modello ha chiesto solo tool) e `truncated=True`, **senza** rimandare i risultati al modello.
-  `SYSTEM_PROMPT` l.38-51. `_drop_empty_assistant_turns` (l.106-118) scarta dalla cronologia i turni
-  assistant vuoti.
-- **Test dell'adapter** `backend/tests/test_ai_provider.py`: il test del cap (l.285-302) asserisce
-  `len(calls) == GeminiProvider.MAX_ITERATIONS` (l.301) e `len(tool_calls) == MAX_ITERATIONS`
-  (l.302); `test_max_iterations_is_five` (l.370-371). Fake riusabili: `_FakeClient`,
-  `_text_interaction`, `_function_call_interaction` (l.131-162).
-- **Tool** `backend/app/ai/tools.py`: `list_transactions` filtra `category` a doppio dominio
-  (`category_raw` oppure `Category.name`, l.73-85); `get_insights` (l.116-145) accetta solo
-  `date_from`, `date_to`, `account`, `type` e chiama `monthly_trend`, `category_breakdown`,
-  `balance_by_account` di `app/services/insights.py` (l.25, 63, 103). Dichiarazione di `get_insights`
-  a l.219-252. `test_ai_tools.py` vieta token di scrittura nel sorgente del registry (l.360-367) e
-  fissa i 4 tool (l.370-371).
-- **`GET /insights`**: 5 test F5 in `backend/tests/test_insights.py` (l.64, 78, 88, 101, 111).
-- **Router** `backend/app/routers/ai.py`: la risposta del provider è persistita così com'è
-  (`content=answer.text`, `truncated=answer.truncated`, l.137-139) e restituita (l.147-149).
-- **Pagina** `frontend/src/pages/AiAssistant.tsx`: la textarea si svuota solo in `onSuccess` (l.170);
-  il pulsante mostra "Sto pensando..." (l.371); l'avviso di `truncated` dice "dati troncati durante
-  l'elaborazione" (l.341-344); il contenuto assistant è testo grezzo `whitespace-pre-wrap` (l.347);
-  `ToolTrace` (l.68-88) è sempre aperta sotto il titolo "Risposta".
+- **Base**: `master` = `origin/master` = `b498d58`; `alembic heads` = `0008`; 692 test + 2 skip. Il
+  branch parte dal commit del PLAN, figlio di `b498d58` (solo documenti).
+- **Adapter** `backend/app/ai/providers/gemini.py`: `SYSTEM_PROMPT` l.38-51, costante senza data;
+  classe `GeminiProvider` l.83; `MAX_ITERATIONS = 5` l.84; `REQUEST_TIMEOUT_SECONDS = 30` l.85;
+  `_drop_empty_assistant_turns` l.106-118; `answer` l.130; loop l.151; `system_instruction` =
+  `SYSTEM_PROMPT` a l.156; tool eseguiti a l.187-198; ramo del cap a l.200-203, che ritorna
+  `text=last_text` (vuoto se il modello ha chiesto solo tool) e `truncated=True` **senza** rimandare i
+  risultati al modello; ritorno di difesa l.208-211; `fromisoformat` l.240.
+- **Test dell'adapter** `backend/tests/test_ai_provider.py`: fake riusabili `_FakeClient`,
+  `_text_interaction`, `_function_call_interaction` (l.131-162); l.181 asserisce solo che
+  `system_instruction` c'è, non il suo testo; test del cap l.285-302 (l.301 `len(calls) ==
+  GeminiProvider.MAX_ITERATIONS`, l.302 `len(tool_calls) == MAX_ITERATIONS`);
+  `test_max_iterations_is_five` l.370-371. `answer(..., session=None)` a l.115, 170, 271, 319, 335,
+  348: con `session=None` l'adapter non deve aprire una `SessionLocal`.
+- **Orologio fermo, modello già in uso**: `backend/tests/test_ai_turn_clock.py:44-54` (sottoclasse di
+  `datetime` con `utcnow` sostituito, applicata con `monkeypatch.setattr(modulo, "datetime", ...)`).
+- **File di test che toccano il provider o `POST /ai/query`** (7): `test_ai_provider`,
+  `test_ai_router`, `test_ai_sessions`, `test_ai_sessions_replica`, `test_ai_history`,
+  `test_ai_turn_clock`, `test_writer_section`.
+- **Tool** `backend/app/ai/tools.py`: filtro `category` a doppio dominio di `list_transactions`
+  (`category_raw` oppure `Category.name`) l.73-85; `get_insights` l.116-145 (solo `date_from`,
+  `date_to`, `account`, `type`); `TOOLS` l.162-167; dichiarazione di `get_insights` l.219-252.
+  `test_ai_tools.py` l.353-415: nessun token di scrittura nel registry, 4 tool, nessuna persistenza
+  chat.
+- **Servizio insights** `backend/app/services/insights.py`: `monthly_trend` l.25,
+  `category_breakdown` l.63, `balance_by_account` l.103; `resolve_window_start` l.141-149 (funzione di
+  calendario, nessun orologio dentro); `panels_summary` l.317; l.350
+  `else resolve_window_start(months=months, now=datetime.utcnow())`.
+- **Router insights** `backend/app/routers/insights.py`: `GET /insights` l.24, `GET /insights/panels`
+  l.51, chiamata a `panels_summary` l.66. `backend/tests/test_insights.py`: 5 test F5 (l.64, 78, 88,
+  101, 111).
+- **Router ai** `backend/app/routers/ai.py`: provider non configurato → 400 (l.51), errore del
+  provider → 502 (l.52); `_next_turn_instant` l.84-96 (`utcnow` a l.92: istanti in UTC, invariati);
+  `query` l.99-172; sezione del writer l.129-165; `content=answer.text`, `truncated=answer.truncated`
+  l.159-160; risposta `answer`/`tools_used`/`truncated`/`session_id` l.167-172; refresh della replica
+  l.238 e l.260.
+- **Impostazioni** `backend/app/services/settings.py`: `WHITELIST` l.27-64 (6 chiavi, voci `type`,
+  `default`, `env_attr`, `applies_when`); `_coerce` l.71-81; `get_effective` l.95-123, che con
+  `session=None` apre una `SessionLocal` (l.108-110); `set_values` l.126-147, **nessuna** validazione
+  per chiave. `backend/app/routers/settings.py`: chiave fuori whitelist → 400 (l.79); `ValueError` da
+  `set_values` → 422 con `detail=str(exc)` (l.81-87). `test_settings_service.py:25-26` fissa le 6
+  chiavi; `test_settings_router.py:62` confronta con `WHITELIST` stesso e resta intatto.
+- **Altri "adesso"**: `backend/app/drive.py:207` `stamp = datetime.now().strftime("%Y%m%d_%H%M%S")`
+  nel nome del file di prova; `run_gdrive_probe(token_path, folder_id)` l.163, chiamata da
+  `routers/backup.py:202`; fake a 2 argomenti in `test_backup_router.py:426`. Restano in UTC per scelta
+  (Registro, R-02 e R-03): `backup.py:96`, `transactions.py:142`, default di `models.py`,
+  `routers/ai.py:92`, `services/settings.py:134`, `routers/backup.py:76`.
+- **Test che calcolano "adesso" con `datetime.utcnow()`**: `test_insights_panels.py:160`,
+  `test_insights_panels_service.py:464` e `:495`.
+- **Pagina** `frontend/src/pages/AiAssistant.tsx`: `formatDate` l.61-66; `ToolTrace` l.68-88, sempre
+  aperta sotto il titolo "Risposta"; `useMutation` l.161-186 senza `mutationKey`, variabili
+  `{ q, from }`; `onSuccess` l.167-174 **nelle opzioni di `useMutation`** (gira anche a pagina
+  smontata) con `setQuestion('')` l.170 e `setSession(data.session_id)` l.171 → `setSearchParams`:
+  una risposta che arriva su un'altra pagina può riportare l'utente su `/assistente-ai`; `onError`
+  l.175-184 (stesso rischio con `setSession(null, true)`); `onSettled` l.185;
+  `setPendingQuestion(q)` l.213; testo dell'utente grezzo l.336; avviso di `truncated` "dati troncati"
+  l.341-344; testo assistant grezzo `whitespace-pre-wrap` l.347; bolla della domanda in sospeso già
+  presente l.353-358; pulsante "Sto pensando..." l.371.
+- **Altre pagine**: `Settings.tsx`, chiave `ai_history_max_turns` a l.38, 98-99, 122, 135, 246-254
+  (modello per il campo nuovo); `Sidebar.tsx:11` voce `/assistente-ai` (`NavLink`, l.22-32);
+  `frontend/src/lib/queryClient.ts:4` `QueryClient` unico per l'app; `api.ts` senza `AbortSignal`.
+  `@tanstack/react-query` ^5.101.2 (`useMutationState` disponibile), `react-router-dom` ^7.18.1.
 - **Frontend**: nessun test runner (script `dev`, `build` = `tsc -b && vite build`, `lint` = `oxlint`).
-  Le verifiche del frontend sono build, lint, grep e controllo visivo al CP.
-- **Immagine**: `backend/Dockerfile` costruisce il frontend nello stage `node:20-slim` con `npm ci`
-  (l.3-8): le dipendenze nuove entrano nell'immagine, quindi serve il gate arm64.
+  Le verifiche del frontend sono build, lint, grep e controllo visivo al CP. Il dev server legge
+  `PP_PROXY_TARGET` (`frontend/vite.config.ts:10`).
+- **Immagine**: `backend/Dockerfile` l.3 `node:20-slim`, l.11 `python:3.12-slim`, nessun `TZ`: il
+  container gira in UTC. `backend/requirements.txt` l.5 `pandas==2.2.3`; `tzdata` non è esplicito.
 
-## 3. Decisioni finali (ADR-0040)
+## 3. Decisioni finali (ADR-0040, rettificato il 2026-11-29)
 
 1. All'ultima iterazione con richieste di tool: esecuzione dei tool, poi **una** chiamata finale
    **senza tool** che rimanda i risultati e chiede di rispondere con i dati raccolti. Testo vuoto →
@@ -55,64 +103,198 @@ ADR-0040 p.7 come evoluzione e **non** fa parte di questo piano.
 2. `truncated` invariato nel significato e nello schema; cambia solo il testo dell'avviso in UI.
 3. `category` opzionale su `get_insights`, stesso filtro a doppio dominio di `list_transactions`;
    `GET /insights` byte-identico; registry invariato (4 tool, sola lettura).
-4. Domanda subito visibile e textarea svuotata; tempo trascorso e frasi legate solo al tempo;
-   `prefers-reduced-motion`; **nessun** pulsante Annulla.
-5. Markdown con `react-markdown` + `remark-gfm`: niente `rehype-raw` né HTML grezzo, niente immagini
-   remote (solo il testo alternativo), link solo su click con `rel="noopener noreferrer"` e
-   `target="_blank"`, `urlTransform` di default, stili dai token del tema.
+4. Domanda subito visibile e textarea svuotata; tempo trascorso e frasi legate solo al tempo, con una
+   frase oltre i 200 s; `prefers-reduced-motion`; **nessun** pulsante Annulla. L'attesa resta
+   visibile fuori dalla conversazione di partenza e dopo un cambio pagina (stato dalla cache delle
+   mutation, indicatore nella sidebar); una sola domanda in corso in tutta l'app; una risposta che
+   arriva su un'altra pagina non porta via l'utente da quella pagina.
+5. Markdown: **rinviato**, evoluzione citata (Registro, R-01). Il testo assistant resta
+   `whitespace-pre-wrap`.
 6. Traccia dei tool sotto la risposta, in un `<details>` chiuso di default.
+7. Streaming SSE: evoluzione citata, fuori dal piano.
+8. **Data corrente nel prompt di sistema**: una riga con giorno della settimana in italiano e data ISO
+   (per esempio "Oggi è martedì 2026-12-01."), calcolata **una volta per domanda** all'inizio di
+   `answer()`, uguale in tutte le chiamate della domanda, finale compresa. Giorno da una tupla costante,
+   mai `strftime("%A")`. Verso il provider escono solo data e giorno, mai il nome del fuso. Con
+   `session=None` vale il fuso di default e non si apre alcuna sessione sul DB. `SYSTEM_PROMPT`,
+   contratto `AIProvider`, registry e contenuto salvato restano invariati.
+9. **Fuso dell'utente in `/impostazioni`**: chiave `timezone`, default `Europe/Rome`, nessuna
+   variabile d'ambiente; validata in scrittura (422, niente scritto); un valore non valido trovato nel
+   DB dà il default e un `warning`, mai un 500. Modulo unico `app/services/clock.py`. Lo usano la
+   chat, la finestra di default dei pannelli (`insights.py:350`) e il nome del file di prova Drive
+   (`drive.py:207`, sempre nel fuso di default: Registro, R-07). Gli istanti salvati restano in UTC.
 
 ## 4. Stack di prova `pp-aiux`
 
-Stessa regola del piano `data-ops` §4: **lo stack di produzione non si ricostruisce mai dal
-branch**. Stack separato con questi valori:
+> **Lo stack di produzione non si ricostruisce mai dal branch.** Ogni verifica che richiede un
+> container gira sullo stack separato `pp-aiux`, stesso modello di `data-ops` §4.
 
-- progetto `pp-aiux`; immagine `personal-portfolio-backend:aiux`; `container_name: pp-aiux-backend`;
-- `ports: !override ["8001:8000"]`, con il controllo che venga pubblicata **solo** `8001`:
+**Directory `<scratch>`**: temporanea, **fuori dal repo e fuori da qualunque cartella sincronizzata da
+OneDrive** (debito 18), per esempio sotto la directory temporanea dell'utente. Path assoluto annotato
+nel ledger; si cancella in T9 insieme al `down -v` dello stack. Ogni file nella scratch (override,
+script) si scrive con `Write`, mai con heredoc.
 
-  ```bash
-  docker compose -p pp-aiux -f docker-compose.yml -f <scratch>/docker-compose.aiux.yml config --format json | python -c "import json,sys; print(json.load(sys.stdin)['services']['backend']['ports'])"
-  ```
+**Due override** (path dei volumi **assoluti**), identici salvo una riga:
 
-  Si estraggono solo le porte: il `config` completo stamperebbe anche le variabili d'ambiente
-  risolte;
-- volumi su directory di scratch (DB, replica, backups); `<scratch>` temporanea, **fuori dal repo e
-  fuori da qualunque cartella sincronizzata da OneDrive** (debito 18), cancellata a fine blocco (T6);
-- variabile del token OAuth a stringa vuota (Drive spento); `AI_PROVIDER` vuoto, **salvo** la prova
-  con Gemini reale del CP, che si fa solo con l'ok dell'utente;
-- DB: file scratch **vuoto**, migrato a head all'avvio del container. Non serve una copia del DB vivo,
-  salvo per la prova con Gemini reale: copia in sola lettura con la stessa procedura del piano
-  `data-ops` §4 passo 2, eseguita dentro `pp-backend`, **solo dopo l'ok esplicito dell'utente,
-  chiesto prima della copia**. È l'unico accesso al DB vivo del blocco.
+- `<scratch>/docker-compose.aiux.yml`: con `AI_PROVIDER` vuoto. È quello di tutto il CP;
+- `<scratch>/docker-compose.aiux-gemini.yml`: identico ma **senza** la riga di `AI_PROVIDER`, quindi
+  la configurazione del provider arriva dal compose come in produzione (gli agenti non la leggono). Si
+  usa **solo** nel passo Gemini del CP, dopo l'ok dell'utente.
 
-Avvio con `up -d --build backend` (Metabase mai avviata), chiusura con `down`.
+Contenuto comune:
+
+- `image: personal-portfolio-backend:aiux`: tag distinto, mai `personalportfolio-backend:*`;
+- `container_name: pp-aiux-backend`;
+- `ports: !override ["8001:8000"]`, **con** `!override` (senza, le liste si sommano e lo stack di
+  prova pubblicherebbe anche `8000`). Compose ≥ 2.24 richiesta: se è più vecchia, STOP;
+- volumi su directory di scratch per i target `/data`, `/replica`, `/backups` (mai `./backups` reale);
+- Drive disattivato: la variabile d'ambiente del token OAuth a stringa vuota (il nome sta in
+  `config.py`, nessun path nel file).
+
+**DB dello stack**: per T0-T8 e per il CP senza Gemini, file scratch **vuoto**, migrato a head
+all'avvio del container. La copia del DB vivo serve **solo** al passo Gemini del CP.
+
+```bash
+# 1. id dell'immagine di produzione PRIMA di qualunque build (si riasserisce come ultimo gate)
+docker image inspect personalportfolio-backend:latest --format '{{.Id}}'
+# 2. controllo delle porte: deve stampare solo 8001 (solo il campo ports, mai il config completo)
+docker compose -p pp-aiux -f docker-compose.yml -f <scratch>/docker-compose.aiux.yml config --format json | python -c "import json,sys; print(json.load(sys.stdin)['services']['backend']['ports'])"
+# 3. controllo dei volumi: deve stampare True per i tre target, nient'altro
+docker compose -p pp-aiux -f docker-compose.yml -f <scratch>/docker-compose.aiux.yml config --format json | python -c "import json,os,sys; n=lambda p: os.path.normcase(os.path.normpath(p)); s=n(sys.argv[1]); v=json.load(sys.stdin)['services']['backend']['volumes']; print({t: any(x.get('target')==t and n(x.get('source','')).startswith(s) for x in v) for t in ('/data','/replica','/backups')})" "<scratch>"
+# 4. stack separato, solo il backend (Metabase mai avviata)
+docker compose -p pp-aiux -f docker-compose.yml -f <scratch>/docker-compose.aiux.yml up -d --build backend
+# 5. a fine verifica
+docker compose -p pp-aiux -f docker-compose.yml -f <scratch>/docker-compose.aiux.yml down
+```
+
+Se il passo 2 mostra `8000` o il passo 3 un `False`: STOP, niente `up`. Lo stesso controllo si ripete
+con l'override Gemini prima di usarlo.
+
+**Copia del DB vivo** (solo passo Gemini del CP), **solo dopo l'ok esplicito dell'utente, chiesto prima
+della copia**; senza ok: STOP. È l'unico accesso al DB vivo del blocco. Si fa dentro il container di
+produzione, in sola lettura (motivazione in `debt-sweep` §4: bind mount e WAL):
+
+```bash
+docker exec pp-backend python -c "import sqlite3; s=sqlite3.connect('file:/data/portfolio.db?mode=ro', uri=True); d=sqlite3.connect('/tmp/pp-aiux-copy.db'); s.backup(d); d.close(); s.close()"
+docker cp pp-backend:/tmp/pp-aiux-copy.db <scratch>/data-gemini/portfolio.db
+docker exec pp-backend rm /tmp/pp-aiux-copy.db
+```
+
+Prima dell'`up`, sulla copia, uno script `<scratch>/prep_copy.py` scritto con `Write` ed eseguito dal
+python dell'host (`python -I <scratch>/prep_copy.py <scratch>/data-gemini/portfolio.db`): stampa
+`PRAGMA integrity_check` (deve essere `ok`, altrimenti STOP) e scrive nella tabella `settings` la riga
+`backup_on_startup` = `false` (formato di `_to_storage_string`, `services/settings.py:84-92`; ADR-0027
+p.3: DB > env). L'override Gemini monta `<scratch>/data-gemini` su `/data`.
 
 ## Punti aperti prima dell'EXEC
 
-Registrati il 2026-11-27, durante l'EXEC 2 di `data-ops` (solo la nota: nessuna soluzione, nessun
-codice).
+Nessuno. Il punto registrato il 2026-11-27 (il modello non riceve la data corrente) è chiuso dalla
+sessione PLAN del 2026-11-29: ADR-0040 p.8 (data nel prompt di sistema) e p.9 (fuso in
+`/impostazioni`), con le scelte dell'utente. I rinvii e le voci scartate sono nel Registro in coda.
 
-- **Il modello non riceve la data corrente.** `SYSTEM_PROMPT` è una costante fissa in
-  `backend/app/ai/providers/gemini.py` (l.38, passata come `system_instruction` a l.156) e non
-  contiene alcuna data. Effetto osservato il 2026-11-27: alla domanda "questo mese" il modello ha
-  risposto con **maggio 2025**, cioè ha risolto il riferimento relativo con la data del proprio
-  addestramento.
-- **Da decidere in PLAN**, con **rettifica di ADR-0040** (il perimetro attuale di ADR-0040 non
-  copre il contesto temporale della conversazione). Finché la decisione non è presa, **il T0 di
-  questo piano si ferma**: non si apre il branch `ai-chat-ux`.
-
-## 5. Task
+## 5. Task — backend (EXEC 1)
 
 ### T0 — Branch e verifiche di partenza [main]
 
-`git switch -c ai-chat-ux` da `master` aggiornato al merge del Blocco 1. Registrare nel ledger l'id
-dell'immagine di produzione (`docker image inspect personalportfolio-backend:latest --format
-'{{.Id}}'`) e il numero di test della suite.
+`git switch -c ai-chat-ux` da `master` pulito al commit del PLAN (`git rev-parse master~1` =
+`b498d58`, `git diff --stat b498d58 master` solo sui 4 documenti del PLAN). Nel ledger: id dell'immagine di produzione
+(§4 passo 1), numero di test della suite, versione di `tzdata` nell'immagine di produzione
+(`docker exec pp-backend python -c "import importlib.metadata as m; print(m.version('tzdata'))"`, sola
+lettura dei metadati, nessun accesso al DB) e nel venv del backend. Se le due versioni differiscono, il
+venv si allinea a quella dell'immagine (`pip install tzdata==<versione>`), annotato nel ledger.
 
 Verifica: `git status --short` vuoto; `cd backend && python -m pytest -q` verde (numero registrato);
-`cd backend && alembic heads` → una riga; righe del §2 riconfermate (se non corrispondono: STOP).
+`cd backend && alembic heads` → una riga, `0008`;
+`cd backend && python -c "from zoneinfo import ZoneInfo, available_timezones; ZoneInfo('Europe/Rome'); assert 'Europe/Rome' in available_timezones()"`
+senza errori; righe del §2 riconfermate (se non corrispondono: STOP).
 
-### T1 — Risposta finale forzata [ai-agent]
+### T1 — Fuso dell'utente [ai-agent]
+
+ADR-0040 p.9, nota del 2026-11-29 su ADR-0027. File: nuovo `backend/app/services/clock.py`;
+`backend/app/services/settings.py`; `backend/requirements.txt`; nuovo `backend/tests/test_clock.py`;
+`backend/tests/test_settings_service.py` (solo l'eccezione dichiarata).
+
+- `clock.py`, solo libreria standard al livello del modulo:
+  - `DEFAULT_TZ = "Europe/Rome"`;
+  - `_utcnow() -> datetime`: `datetime.now(timezone.utc)`, aware. È **l'unico** punto da sostituire
+    nei test;
+  - `validate_timezone(name) -> str`: accetta solo una stringa presente in
+    `zoneinfo.available_timezones()` (insieme in cache con `functools.lru_cache`), quindi il confronto
+    è esatto e uguale su Windows e su Linux; qualunque altra cosa → `ValueError` con un messaggio
+    fisso ("Fuso orario non valido: usa un nome IANA, per esempio Europe/Rome."), che **non** ripete il
+    valore ricevuto. `ZoneInfoNotFoundError` è un `KeyError`: non deve uscire dal modulo;
+  - `default_tz() -> ZoneInfo`;
+  - `user_tz(session) -> ZoneInfo`: con `session is None` ritorna `default_tz()` **senza** chiamare
+    `get_effective` (che aprirebbe una `SessionLocal`, `settings.py:108-110`); altrimenti legge
+    `get_effective("timezone", session)` con import locale (nessun import circolare: `settings.py`
+    importa `validate_timezone` da `clock`). Un valore non valido nel DB → `logger.warning` senza il
+    valore, poi `default_tz()`;
+  - `local_now(tz) -> datetime`: `_utcnow().astimezone(tz).replace(tzinfo=None)`, naive come le date
+    del DB.
+- `services/settings.py`: settima chiave `"timezone"` (`type: str`, `default: "Europe/Rome"`,
+  `env_attr: None`, `applies_when: "immediato, dalla domanda successiva"`, `validate:
+  validate_timezone`). Voce `validate` **opzionale**: le altre sei chiavi non la hanno e non cambiano.
+  `set_values` valida **tutte** le chiavi del mapping prima di scrivere qualunque riga; un
+  `ValueError` → niente scritto (il router lo traduce già in 422, `routers/settings.py:83-87`).
+- `requirements.txt`: `tzdata==<versione annotata in T0>`.
+
+**Eccezione dichiarata**: `test_settings_service.py:25-26`, l'insieme atteso passa da 6 a 7 chiavi
+(aggiunta di `"timezone"`) e il nome del test da `..._six_expected_keys` a `..._seven_expected_keys`.
+Nient'altro nel file cambia.
+
+Test nuovi in `tests/test_clock.py`, a orologio fermo (`monkeypatch.setattr(clock, "_utcnow", ...)`):
+
+- 2026-11-30T23:30Z, `Europe/Rome` → `2026-12-01` (CET: mezzanotte e cambio di mese);
+- 2026-06-30T22:30Z → `2026-07-01` (CEST);
+- 2026-12-31T23:30Z → `2027-01-01` (cambio d'anno);
+- 2026-11-30T22:59:59Z → `2026-11-30` (un secondo prima della mezzanotte italiana);
+- 2026-10-24T22:30Z → `2026-10-25` (notte del cambio d'ora);
+- `validate_timezone`: `"Europe/Rome"` accettato; `"Mars/Olympus"`, `""`, `"../etc/passwd"`,
+  `"Europe"`, `"europe/rome"`, `None` → `ValueError`, mai `KeyError`;
+- `user_tz(None)` → `Europe/Rome` con `services.settings.SessionLocal` sostituita da una factory che
+  solleva;
+- `PUT /settings` con `{"timezone": "Mars/Olympus"}` → 422, detail senza il valore inviato; `GET
+  /settings` invariato; con `{"timezone": "Mars/Olympus", "ai_history_max_turns": 3}` → 422 e nessuna
+  delle due chiavi scritta;
+- `PUT /settings` con `{"timezone": "America/New_York"}` → 200, `GET` lo mostra con `source` `db`;
+- valore non valido scritto direttamente nella tabella `settings` → `user_tz(session)` dà
+  `Europe/Rome` e un record `WARNING` (`caplog`) che non contiene il valore.
+
+Verifica: `cd backend && python -m pytest tests/test_clock.py tests/test_settings_service.py tests/test_settings_router.py -q`
+verde; `git diff master -- backend/requirements.txt` = una sola riga aggiunta (`tzdata==`).
+
+### T2 — Data corrente nel prompt di sistema [ai-agent]
+
+ADR-0040 p.8. File: `backend/app/ai/providers/gemini.py`; `backend/tests/test_ai_provider.py` (solo
+test nuovi in coda).
+
+- Tupla costante `_WEEKDAYS_IT = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato",
+  "domenica")` e funzione `current_date_line(today: date) -> str` → `"Oggi è <giorno> <YYYY-MM-DD>."`.
+- All'inizio di `answer()`, **prima** del loop e una sola volta:
+  `today = clock.local_now(clock.user_tz(session)).date()` e
+  `system = SYSTEM_PROMPT + "\n\n" + current_date_line(today)`. Ogni chiamata del loop usa `system`
+  come `system_instruction` (l.156). `SYSTEM_PROMPT` resta costante.
+- Nessun altro dato aggiunto al prompt: niente nome del fuso, niente orario, niente impostazioni.
+
+Test nuovi:
+
+- la `system_instruction` della prima chiamata `startswith(SYSTEM_PROMPT)` e contiene la riga della
+  data;
+- orologio fermo a 2026-11-30T23:30Z, `session=None` → `"Oggi è martedì 2026-12-01."`;
+- sessione con `timezone` = `America/New_York` e orologio a 2026-12-01T03:30Z → `"Oggi è lunedì
+  2026-11-30."` (con il default sarebbe il 1° dicembre: prova che il fuso viene dalla sessione);
+- `current_date_line` sui 7 giorni di una settimana nota (2026-11-30 lunedì … 2026-12-06 domenica);
+- orologio che scavalca la mezzanotte: `_utcnow` restituisce 2026-11-30T22:59:59Z alla prima lettura e
+  2026-11-30T23:00:01Z alle successive, fake con tool per 3 iterazioni e poi testo → tutte le
+  `system_instruction` identiche, tutte con `2026-11-30`;
+- `session=None` con `services.settings.SessionLocal` sostituita da una factory che solleva →
+  `answer()` completa senza errori;
+- nessuna `system_instruction` contiene `"Europe"`, `"America"` o `"/"` dopo `SYSTEM_PROMPT`
+  (verso il provider escono solo data e giorno).
+
+Verifica: `cd backend && python -m pytest tests/test_ai_provider.py tests/test_clock.py -q` verde.
+
+### T3 — Risposta finale forzata [ai-agent]
 
 ADR-0040 p.1. File: `backend/app/ai/providers/gemini.py`; `backend/tests/test_ai_provider.py` (test
 nuovi in coda + l'eccezione dichiarata).
@@ -123,13 +305,12 @@ nuovi in coda + l'eccezione dichiarata).
   `MAX_ITERATIONS` resta 5 (`test_max_iterations_is_five` intatto).
 - Ramo di l.200-203: invece di ritornare, chiamata finale con `input` = i `function_result` appena
   prodotti, `previous_interaction_id` = id dell'ultima interazione, **senza** la chiave `tools`, con
-  `system_instruction` = `SYSTEM_PROMPT` + `FINAL_ANSWER_INSTRUCTION`. Eventuali `function_call` in
-  quella risposta **non** si eseguono. Testo vuoto o solo spazi → `FALLBACK_TEXT`.
+  `system_instruction` = `system` di T2 (stessa riga della data) + `"\n\n"` +
+  `FINAL_ANSWER_INSTRUCTION`. Eventuali `function_call` in quella risposta **non** si eseguono. Testo
+  vuoto o solo spazi → `FALLBACK_TEXT`.
 - **Errore della sola chiamata finale** (eccezione del client o risposta di forma inattesa):
-  `logger.warning` senza il testo della domanda, poi `FALLBACK_TEXT` con `truncated=True`, mai 502. È
-  un'aggiunta di robustezza dentro ADR-0040 p.1 ("risposta mai vuota"): i tool sono già stati
-  eseguiti, e un errore sull'ultima chiamata non deve buttare via la domanda. Gli errori delle
-  chiamate 1-5 restano `AIProviderError` → 502 come oggi.
+  `logger.warning` senza il testo della domanda, poi `FALLBACK_TEXT` con `truncated=True`, mai 502. Gli
+  errori delle chiamate 1-5 restano `AIProviderError` → 502 come oggi.
 - Il ritorno di difesa a l.208-211 resta.
 - Conseguenza dichiarata: `FALLBACK_TEXT` viene persistito come messaggio assistant non vuoto, quindi
   `_drop_empty_assistant_turns` non lo scarta e torna nella cronologia inviata al provider. È un
@@ -143,192 +324,403 @@ Test nuovi:
 - fake che chiede sempre un tool → `len(calls) == MAX_ITERATIONS + 1`; l'ultima chiamata non ha la
   chiave `tools`, ha `previous_interaction_id` e `input` fatto di `function_result`;
   `text == FALLBACK_TEXT`; `truncated is True`; `len(tool_calls) == MAX_ITERATIONS`;
+- la `system_instruction` della chiamata 6 `startswith` quella della chiamata 1 (stessa data) e
+  finisce con `FINAL_ANSWER_INSTRUCTION`; con l'orologio che scavalca la mezzanotte fra la chiamata 1 e
+  la 6, la data è quella della chiamata 1;
 - fake che chiede tool per 5 iterazioni e poi risponde con testo → quel testo, `truncated is True`;
-- chiamata finale che solleva → `FALLBACK_TEXT`, `truncated is True`, nessuna eccezione;
+- chiamata finale che solleva → `FALLBACK_TEXT`, `truncated is True`, nessuna eccezione, nessun
+  record di log con il testo della domanda;
 - chiamata finale con testo di soli spazi → `FALLBACK_TEXT`;
 - domanda risolta prima del cap → nessuna chiamata finale (i test di l.165-283 restano intatti e
   verdi).
 
-Verifica: `cd backend && python -m pytest tests/test_ai_provider.py tests/test_ai_router.py tests/test_ai_sessions.py tests/test_ai_history.py -q`
-(i tre file che chiamano `POST /ai/query`).
+Verifica: `cd backend && python -m pytest tests/test_ai_provider.py tests/test_ai_router.py tests/test_ai_sessions.py tests/test_ai_sessions_replica.py tests/test_ai_history.py tests/test_ai_turn_clock.py tests/test_writer_section.py -q`
+verde (i 7 file del §2).
 
-### T2 — `category` su `get_insights` [ai-agent]
+**Review dopo T3** [main → `Agent`, `model: "opus"`]. Il main salva il diff con
+`git diff master...HEAD -- backend > <scratch>/review-t3.diff` (redirezione, non heredoc) e lo passa
+al revisore, che lo legge con `Read` insieme ai file citati, **senza** le conclusioni del main. Il
+revisore non usa Bash e non modifica file. Prescrizioni, ciascuna con esito e `file:riga`:
+
+1. **una sola data per domanda**: la data si calcola una volta, prima del loop, e la stessa riga va in
+   tutte le chiamate, finale compresa;
+2. **nessuna `SessionLocal` con `session=None`**: nessun percorso da `answer(..., session=None)` arriva
+   a `get_effective` o a una `SessionLocal`;
+3. **solo data e giorno verso il provider**: nessun nome di fuso, orario, impostazione o altro valore
+   nuovo in `system_instruction`, `input` o negli altri campi della richiesta.
+
+Ogni rilievo si chiude prima di T4 (correzione con test, oppure voce nel Registro con il motivo).
+
+Verifica: rapporto della review nel ledger con le tre prescrizioni e il loro esito.
+
+### T4 — `category` su `get_insights` [ai-agent]
 
 ADR-0040 p.3. File: `backend/app/services/insights.py`; `backend/app/ai/tools.py`;
 `backend/app/ai/providers/gemini.py` (solo `SYSTEM_PROMPT`); `backend/tests/test_ai_tools.py` (solo
 test in coda).
 
-- `services/insights.py`: helper `category_clause(category)` con il filtro di `tools.py:80-85`
+- `services/insights.py`: helper `category_clause(category)` con il filtro di `tools.py:73-85`
   spostato qui; `list_transactions` lo riusa con comportamento identico. `monthly_trend`,
   `category_breakdown` e `balance_by_account` ricevono `category: str | None = None` come **ultimo**
   argomento keyword; il filtro si applica solo se non è `None`. Nessun'altra funzione del modulo
   cambia.
-- `tools.get_insights`: parametro `category`, passato a tutte e tre le funzioni. Dichiarazione: la
-  proprietà `category` con la stessa descrizione di `list_transactions`.
+- `tools.get_insights`: parametro `category`, passato a tutte e tre le funzioni. Dichiarazione
+  (l.219-252): la proprietà `category` con la stessa descrizione di `list_transactions`.
 - `SYSTEM_PROMPT`: per una domanda su una categoria si usa `get_insights` con `category`;
   `list_transactions` serve per elencare righe, non per sommare.
 - `backend/app/routers/insights.py` **non** si tocca.
 
 Test: `get_insights(category=<raw>)` filtra trend, breakdown e saldo per conto; il nome canonico di
 una categoria riconciliata trova le stesse righe del raw; `category=None` dà lo stesso risultato di
-oggi; la dichiarazione contiene `category`; registry ancora a 4 tool; test di
-`test_ai_tools.py:360-410` (nessuna scrittura, nessuna persistenza chat) intatti.
+oggi; la dichiarazione contiene `category`; registry ancora a 4 tool; test di `test_ai_tools.py:353-415`
+intatti.
 
-Verifica: `cd backend && python -m pytest tests/test_ai_tools.py tests/test_insights.py tests/test_insights_service.py tests/test_insights_panels.py tests/test_insights_panels_service.py -q`
-e `git diff --stat master -- backend/app/routers/insights.py` vuoto.
+Verifica: `cd backend && python -m pytest tests/test_ai_tools.py tests/test_ai_provider.py tests/test_insights.py tests/test_insights_service.py tests/test_insights_panels.py tests/test_insights_panels_service.py -q`
+verde e `git diff --stat master -- backend/app/routers/insights.py` vuoto.
 
-### T3 — Attesa visibile e avviso corretto [react-ui-agent]
+### T5 — "Oggi" nel fuso fuori dalla chat [ai-agent]
 
-ADR-0040 p.2, p.4. File: `frontend/src/pages/AiAssistant.tsx`.
+ADR-0040 p.9 (dashboard, ADR-0030; probe Drive, ADR-0031). File: nuovo
+`backend/tests/test_insights_tz_regression.py`; `backend/app/services/insights.py` (solo l.350);
+`backend/app/drive.py` (solo l.207); le tre righe dei test dichiarate sotto.
 
-- Invio: `setPendingQuestion(q)` e textarea svuotata **subito**. Errore: il testo torna nella
-  textarea solo se nel frattempo è rimasta vuota (non si sovrascrive una domanda nuova).
-- Bolla di attesa sotto la domanda in sospeso: contatore dei secondi trascorsi (aggiornato ogni
-  secondo, `aria-hidden`, intervallo cancellato in `onSettled` e allo smontaggio) e una regione
-  `aria-live="polite"` con frasi che cambiano **solo** a soglie di tempo (per esempio 0, 20, 60 e
-  120 s: "Analisi in corso…", "Sto ancora lavorando…", "Le domande ampie richiedono più passaggi…",
-  "Può richiedere fino a circa 3 minuti."). Il contatore resta fuori dalla regione live, così il
-  lettore di schermo non annuncia ogni secondo. Mai frasi su un passo specifico.
-- Animazione solo con `motion-safe:`; con `prefers-reduced-motion` nessuna animazione.
-- Pulsante "Chiedi" disabilitato durante l'attesa; nessun pulsante Annulla.
+Ordine obbligatorio:
+
+1. **Prima** della modifica, test di non regressione nuovo, a orologio fermo lontano dalla mezzanotte
+   (2026-11-15T12:00:00Z, cioè le 13:00 a Roma, stesso giorno e stesso mese in UTC e nel fuso). Una
+   fixture ferma **entrambi** gli orologi allo stesso istante: `app.services.insights.datetime` con la
+   sottoclasse di `datetime` del modello di `test_ai_turn_clock.py:44-54` (`utcnow` →
+   `datetime(2026, 11, 15, 12, 0, 0)`; `monkeypatch.setattr(..., raising=False)`, così la fixture non
+   cambia se dopo la modifica il modulo non importa più `datetime`) e `app.services.clock._utcnow` →
+   `datetime(2026, 11, 15, 12, 0, 0, tzinfo=timezone.utc)`. DB in memoria con transazioni fisse
+   (dentro il mese corrente, nei mesi precedenti dentro la finestra, fuori dalla finestra di 12 mesi e
+   di 6 mesi). Asserzioni: la risposta JSON di `GET /insights` e di `GET /insights/panels` (senza
+   parametri e con `months=6`) è **uguale a un letterale** scritto nel test, nessun valore calcolato a
+   runtime. Il test si esegue e si vede verde sul codice **prima** della modifica, poi si committa da
+   solo.
+2. `services/insights.py:350`: `now=clock.local_now(clock.user_tz(session))` al posto di
+   `datetime.utcnow()`. `resolve_window_start` non cambia.
+3. `drive.py:207`: `stamp = clock.local_now(clock.default_tz()).strftime("%Y%m%d_%H%M%S")`. Sempre il
+   fuso di default (Registro, R-07): **firma di `run_gdrive_probe` invariata**, nessun accesso al DB,
+   nessuna modifica a `test_backup_router.py`.
+4. Il test del passo 1 resta verde **senza alcun ritocco**.
+
+**Eccezioni dichiarate**, limitate al modo in cui il test calcola "adesso" (nessuna asserzione
+toccata): `test_insights_panels.py:160`, `test_insights_panels_service.py:464` e `:495`, da
+`now = datetime.utcnow()` a `now = clock.local_now(clock.default_tz())` (il DB dei test non ha la
+chiave `timezone`, quindi il servizio usa il default), più la riga di import di `clock` in ciascuno
+dei due file. Motivo: con il servizio nel fuso e il test in UTC, fra le 22 o le 23 UTC e la mezzanotte
+dell'ultimo giorno del mese test e servizio vedrebbero due mesi diversi.
+
+Verifica: `cd backend && python -m pytest tests/test_insights_tz_regression.py tests/test_insights.py tests/test_insights_service.py tests/test_insights_panels.py tests/test_insights_panels_service.py tests/test_gdrive_probe.py tests/test_backup_router.py -q`
+verde; `git diff <commit del passo 1> HEAD -- backend/tests/test_insights_tz_regression.py` vuoto;
+`git grep -n "datetime.now()" -- backend/app` vuoto; `git diff -U0 master -- backend/tests/test_insights_panels.py backend/tests/test_insights_panels_service.py`
+mostra solo righe `now =` e l'import di `clock`.
+
+**STOP di fine EXEC 1** (§9): suite completa verde, ledger aggiornato, nessun frontend toccato.
+
+## 6. Task — frontend e CP (EXEC 2)
+
+### T6 — Attesa visibile e avviso corretto [react-ui-agent]
+
+ADR-0040 p.2 e p.4 (esteso). File: `frontend/src/pages/AiAssistant.tsx`;
+`frontend/src/components/Sidebar.tsx`.
+
+- `useMutation` con `mutationKey: ['ai', 'query']` e variabili `{ q, from, submittedAt }`
+  (`submittedAt = Date.now()` all'invio). Nelle opzioni di `useMutation` restano **solo** le
+  invalidazioni della cache (nessuna chiamata a `setSession`, `setSearchParams`, `setQuestion`,
+  `setNotice`). Tutto ciò che tocca lo stato della pagina o l'URL passa ai callback di `mutate(vars,
+  { onSuccess, onError })`, che TanStack Query v5 **non** esegue se il componente è smontato: una
+  risposta che arriva su un'altra pagina non porta via l'utente. La condizione di l.168 e di l.178
+  (`currentSession.current === vars.from`) resta dentro quei callback.
+- Stato dell'attesa da `useMutationState({ filters: { mutationKey: ['ai', 'query'], status:
+  'pending' }, select: (m) => m.state.variables })`, non più da `pendingQuestion` locale: bolla e
+  contatore sopravvivono allo smontaggio e al ritorno sulla pagina. Il tempo trascorso si calcola da
+  `submittedAt`, non da un contatore che riparte.
+- Invio: textarea svuotata **subito**. Errore: il testo torna nella textarea solo se la pagina è
+  montata e la textarea nel frattempo è rimasta vuota.
+- Bolla di attesa nella conversazione di partenza (`from`, oppure la vista "nuova conversazione" se
+  `from` è `null`): domanda, contatore dei secondi (aggiornato ogni secondo, `aria-hidden`, intervallo
+  cancellato allo smontaggio e alla fine) e una regione `aria-live="polite"` con frasi che cambiano
+  **solo** a soglie di tempo: 0 s "Analisi in corso…", 20 s "Sto ancora lavorando…", 60 s "Le domande
+  ampie richiedono più passaggi…", 120 s "Può richiedere fino a circa 3 minuti.", **200 s** "Il limite
+  del server è di circa 3 minuti: se la risposta non arriva, puoi riprovare.". Mai frasi su un passo
+  specifico.
+- In una conversazione diversa da quella di partenza: banner "Una domanda è in corso in un'altra
+  conversazione." con il link a quella conversazione (se `from` non è `null`).
+- Pulsante "Chiedi" disabilitato finché c'è una domanda in corso **in tutta l'app**; nessun pulsante
+  Annulla.
+- `Sidebar.tsx`: accanto alla voce "Assistente AI", con una domanda in corso, un indicatore (punto con
+  `motion-safe:animate-pulse` e testo per i lettori di schermo "domanda in corso"), dallo stesso
+  `useMutationState`.
+- Animazioni solo con `motion-safe:`; con `prefers-reduced-motion` nessuna animazione.
 - Avviso di `truncated`: "Risposta parziale: raggiunto il limite di passaggi di analisi. Prova a
   restringere la domanda." con `role="status"`.
 
-Verifica: `cd frontend && npm run build && npm run lint`; `git grep -n "dati troncati" -- frontend/src`
-vuoto.
+Verifica: `cd frontend && npm run build && npm run lint` puliti; `git grep -n "dati troncati" -- frontend/src`
+vuoto; `git grep -n "mutationKey: \['ai', 'query'\]" -- frontend/src` → una occorrenza;
+`git grep -n "useMutationState" -- frontend/src` → occorrenze in `AiAssistant.tsx` e `Sidebar.tsx`.
 
-### T4 — Markdown come dato non fidato [react-ui-agent]
+### T7 — Campo "Fuso orario" in `/impostazioni` [react-ui-agent]
 
-ADR-0040 p.5. File: `frontend/package.json`, `frontend/package-lock.json`; nuovo
-`frontend/src/components/AiMarkdown.tsx`; `frontend/src/pages/AiAssistant.tsx`.
+ADR-0040 p.9. File: `frontend/src/pages/Settings.tsx`.
 
-- `npm install react-markdown remark-gfm` (versioni annotate nel ledger).
-- `AiMarkdown`: `remarkPlugins={[remarkGfm]}`, **nessun** `rehypePlugins`, nessun `urlTransform`
-  personalizzato. Componenti: `a` con `target="_blank"` e `rel="noopener noreferrer"`; `img` che
-  **non** rende mai `<img>` ma uno `<span>` con `[immagine: <alt>]` (o `[immagine]`); tabelle dentro un
-  contenitore `overflow-x-auto`; `th`/`td`/`code`/`pre`/liste con soli token del tema.
-- Solo i messaggi assistant passano da `AiMarkdown`; quelli dell'utente restano testo semplice.
+- Campo testo "Fuso orario" sul modello di `ai_history_max_turns` (l.38, 98-99, 122, 135, 246-254):
+  valore e `source` da `GET /settings`, salvataggio con `PUT /settings`, testo d'aiuto "Nome IANA, per
+  esempio Europe/Rome. Vale dalla domanda successiva e per la finestra della dashboard."
+- Risposta 422: il `detail` del server mostrato accanto al campo (`role="alert"`), il valore salvato
+  resta quello di prima. Nessun'altra pagina ha un proprio pannello (regola 6, ADR-0027).
 
-Verifica: `cd frontend && npm run build && npm run lint`; `npm ls react-markdown remark-gfm`;
-`git grep -n -E "rehype-raw|dangerouslySetInnerHTML|<img" -- frontend/src` → nessuna occorrenza
-nuova (confronto con `master`).
+Verifica: `cd frontend && npm run build && npm run lint` puliti; `git grep -n "timezone" -- frontend/src`
+solo in `Settings.tsx` (e nel tipo di `api.ts`, se serve).
 
-### T5 — Traccia dei tool chiusa [react-ui-agent]
+### T8 — Traccia dei tool chiusa [react-ui-agent]
 
 ADR-0040 p.6. File: `frontend/src/pages/AiAssistant.tsx`. `ToolTrace` sotto la risposta, dentro
 `<details>` chiuso di default, con `<summary>` "Strumenti usati (N)"; "Nessun tool chiamato" resta.
 
-Verifica: `cd frontend && npm run build && npm run lint`.
+Verifica: `cd frontend && npm run build && npm run lint` puliti;
+`git diff --stat master -- frontend/package.json frontend/package-lock.json` vuoto.
 
-## 6. CP — checkpoint umano
+### CP — checkpoint umano
 
-Sullo stack `pp-aiux` (8001), mai sullo stack di produzione. Dev server:
-`PP_PROXY_TARGET=http://localhost:8001 npm run dev`.
+Sullo stack `pp-aiux` (8001), mai sullo stack di produzione; override con `AI_PROVIDER` vuoto, DB
+scratch vuoto. Nessun payload XSS: il markdown è rinviato e il testo resta grezzo.
 
-1. **Messaggi di prova** nel DB **scratch**: script Python scritto con `Write` nella scratch,
-   copiato con `docker cp` in `pp-aiux-backend` ed eseguito lì. Crea una sessione con messaggi
-   assistant che contengono: una tabella GFM, una lista, `<img src=x onerror=alert(1)>`, un blocco
-   `<script>`, `![grafico](https://example.invalid/x.png?d=1)`, `[link](javascript:alert(1))`, un
-   link `https` normale, e un messaggio con `truncated=1`.
-2. In `/assistente-ai?sessione=<id>`, con DevTools aperti: nessuna richiesta a `example.invalid` nella
-   scheda Network; nessun elemento `<img>` e nessuno `<script>` dentro le risposte; il link
-   `javascript:` non è cliccabile come tale; il link `https` si apre solo al click, in una scheda
-   nuova; tabella e lista leggibili; avviso parziale col testo nuovo; traccia chiusa e apribile da
-   tastiera.
-3. Invio di una domanda con `AI_PROVIDER` vuoto: la domanda compare subito, l'errore arriva e il
-   testo torna nella textarea. Bolla di attesa osservata con il throttling di rete di DevTools.
-4. Light e dark; 375 px; emulazione di `prefers-reduced-motion` → nessuna animazione.
-5. **Solo con l'ok dell'utente**, chiesto prima della copia in sola lettura del DB vivo (§4), prova
-   con Gemini reale su quella copia: una domanda per
-   categoria e mese (atteso `get_insights` con `category` nella traccia) e una domanda volutamente
-   ampia (attesa una risposta non vuota, eventualmente parziale con l'avviso nuovo). La
-   configurazione del provider arriva dal compose come in produzione; gli agenti non la leggono.
+1. **Dati di prova** nel DB **scratch**: script Python scritto con `Write` nella scratch, copiato con
+   `docker cp` in `pp-aiux-backend` ed eseguito lì. Crea due sessioni: la sessione A con una domanda e
+   una risposta normali e un messaggio con `truncated=1` e tool usati; la sessione B con un solo
+   scambio breve. Gli id annotati nel ledger.
+2. **Fuso orario** in `/impostazioni`: `Mars/Olympus` → errore 422 visibile accanto al campo, ricarica
+   della pagina → valore invariato; `America/New_York` → salvato con `source` db; ritorno a
+   `Europe/Rome`. Dentro il container: `docker exec pp-aiux-backend python -c "from zoneinfo import ZoneInfo; ZoneInfo('Europe/Rome')"`
+   senza errori.
+3. **Sessione A** in `/assistente-ai?sessione=<A>`: avviso parziale col testo nuovo; traccia chiusa,
+   apribile da tastiera, con il conteggio dei tool.
+4. **Attesa lunga senza Gemini**: proxy di ritardo. Script `<scratch>/delay_proxy.py`, scritto con
+   `Write`, solo libreria standard (`http.server.ThreadingHTTPServer` + `urllib.request`), in ascolto
+   **solo** su `127.0.0.1:8003`. Inoltra subito a `http://localhost:8001` ogni richiesta (metodo,
+   path, corpo, `Content-Type`) tranne `POST /ai/query`, che trattiene per N secondi e poi:
+   - modalità `forward`: la inoltra a 8001 e restituisce stato e corpo ricevuti (con `AI_PROVIDER`
+     vuoto: 400 "non configurato");
+   - modalità `canned`: non la inoltra e risponde 200 con
+     `{"answer": "Risposta di prova del proxy.", "tools_used": [], "truncated": false, "session_id": <A>}`.
+     Il turno non viene persistito: la modalità prova solo il comportamento della pagina; la
+     persistenza resta coperta dai test del router e dal passo 6.
 
-Si prosegue solo con l'ok dell'utente.
+   Avvio dal python dell'host, in background:
+   `python -I <scratch>/delay_proxy.py --mode forward --delay 25`, poi
+   `python -I <scratch>/delay_proxy.py --mode canned --delay 210 --session-id <A>`; dev server con
+   `PP_PROXY_TARGET=http://localhost:8003 npm run dev`. La limitazione di rete di DevTools è scartata:
+   rallenta tutte le richieste, non solo la domanda. Controlli:
+   - `forward`, 25 s: la domanda compare subito, textarea vuota, contatore che avanza, frase dei 20 s;
+     all'errore il testo torna nella textarea;
+   - `canned`, 210 s, domanda inviata dalla sessione A: frasi a 20, 60, 120 e **200 s**; durante
+     l'attesa, apertura della sessione B → banner "domanda in corso in un'altra conversazione" e
+     "Chiedi" disabilitato; passaggio a `/transazioni` → indicatore accanto ad "Assistente AI" nella
+     sidebar; all'arrivo della risposta l'URL **resta** `/transazioni` (nessuna navigazione forzata) e
+     l'indicatore sparisce; ritorno a `/assistente-ai?sessione=<A>` → nessuna bolla di attesa,
+     "Chiedi" di nuovo attivo, conversazione A leggibile;
+   - ritorno sulla pagina **durante** l'attesa: bolla e contatore ripresi dal tempo trascorso, non da
+     zero.
 
-## 7. T6-T7 — Chiusura, review finale, gate
+   A fine passo: proxy fermato, dev server riportato su `PP_PROXY_TARGET=http://localhost:8001`.
+5. Light e dark; 375 px; emulazione di `prefers-reduced-motion` → nessuna animazione (bolla e
+   indicatore della sidebar compresi).
+6. **Passo separato: Gemini reale, solo dopo l'ok esplicito dell'utente**, chiesto prima della copia
+   in sola lettura del DB vivo (§4). Senza ok il CP si chiude ai passi 1-5. Con l'ok: copia (§4),
+   `prep_copy.py`, controllo di porte e volumi con l'override Gemini, `up`. Domande: "quanto ho speso
+   questo mese?" (attesa nella traccia una `date_from` uguale al primo giorno del mese corrente nel
+   fuso, e il mese giusto nella risposta); una domanda per categoria e mese (atteso `get_insights` con
+   `category`); una domanda volutamente ampia (attesa una risposta non vuota, eventualmente parziale con
+   l'avviso nuovo). Poi `down` e ritorno all'override senza provider.
 
-### T6 — Chiusura [main]
+Verifica: esito di ogni punto nel ledger (passo 6 marcato "non eseguito" senza ok); stack `pp-aiux`
+giù con `down`, proxy fermato.
+
+Si prosegue solo con l'ok dell'utente (**STOP di fine EXEC 2**).
+
+## 7. T9-T10 — Chiusura, review finale, gate (EXEC 3)
+
+### T9 — Chiusura [main]
 
 `app.version` → `"0.1.0-phase14.3"`; `test_health_version.py` aggiornato sulla sola `version`.
-`docs/ARCHITECTURE.md` (tabella fasi, prompt di ripresa) e `CLAUDE.md` (fase corrente) allineati;
-`docs/USER_GUIDE.md`, sezione assistente AI: attesa, avviso parziale, traccia. Pulizia: stack
+`docs/ARCHITECTURE.md` (tabella fasi, prompt di ripresa) e `CLAUDE.md` (fase corrente) allineati; in
+`ARCHITECTURE.md` si chiude anche R-08. `docs/USER_GUIDE.md`, sezione assistente AI: attesa e
+indicatore, avviso parziale, traccia, data e fuso (`/impostazioni` → Fuso orario). Pulizia: stack
 `pp-aiux` giù con `down -v`, scratch cancellate, immagini `:aiux` e `:aiux-arm64` rimosse.
 
-### T7 — Review finale e ADR
+Verifica: `cd backend && python -m pytest tests/test_health_version.py -q` verde;
+`grep -n -i -E "non (sono )?pushat" docs/ARCHITECTURE.md` vuoto (R-08 chiusa nel commit);
+`docker image ls personal-portfolio-backend` senza `aiux`; path della scratch annotato nel ledger
+inesistente.
 
-Whole-branch su `git diff master...HEAD`, con il tool `Agent` e **`model: "opus"`**. Prescrizioni:
-nessun tool nuovo e nessuna scrittura nel registry; `GET /insights` byte-identico; cap e chiamata
-finale corretti (al più 6 chiamate, nessun `function_call` eseguito dopo il cap, mai testo vuoto);
-markdown senza HTML grezzo, senza immagini remote, link solo su click; nessun testo di domanda o
-risposta nei log; regola 7 invariata; immagine di produzione invariata. Dopo la review:
+### T10 — Review finale e ADR [main → `Agent`, `model: "opus"`]
+
+Whole-branch su `git diff master...HEAD`, salvato in `<scratch>` (prima della pulizia di T9, oppure in
+una scratch nuova) e passato al revisore senza le conclusioni del main; il revisore non usa Bash.
+Prescrizioni: nessun tool nuovo e nessuna scrittura nel registry; `GET /insights` byte-identico e
+`GET /insights/panels` identico lontano dalla mezzanotte; cap e chiamata finale corretti (al più 6
+chiamate, nessun `function_call` eseguito dopo il cap, mai testo vuoto); una sola data per domanda,
+nessuna `SessionLocal` con `session=None`, solo data e giorno verso il provider; `timezone` validato
+(422, niente scritto) e valore invalido nel DB → default; nessuna navigazione forzata da una mutation
+a pagina smontata; nessun testo di domanda o risposta nei log; regola 7 invariata (nessun secret o
+identificatore privato in endpoint o UI); immagine di produzione invariata. Dopo la review:
 **ADR-0040 → `Accepted`**.
+
+Verifica: rapporto nel ledger; `grep -n "Status: Accepted — Fase: .ai-chat-ux." docs/DECISIONS.md`
+→ una riga.
 
 ### Gate finali
 
-1. Suite pytest completa verde; test preesistenti invariati salvo `test_ai_provider.py:301` (T1) e
-   `test_health_version.py` (sola `version`).
-2. `git diff --stat master -- backend/alembic backend/app/models.py` vuoto; `alembic heads` = una riga.
+1. Suite pytest completa verde. Test preesistenti invariati salvo le eccezioni dichiarate, e solo
+   queste: `test_settings_service.py:25-26` (T1, 7 chiavi e nome del test); `test_ai_provider.py:301`
+   (T3, `MAX_ITERATIONS + 1`); `test_insights_panels.py:160`, `test_insights_panels_service.py:464` e
+   `:495` (T5, **solo** il modo in cui il test calcola "adesso", più l'import di `clock`, nessuna
+   asserzione toccata); `test_health_version.py` (T9, sola `version`). Verifica:
+   `git diff --stat master -- backend/tests` elenca solo questi file, i file nuovi (`test_clock.py`,
+   `test_insights_tz_regression.py`) e i file con soli test aggiunti in coda (`test_ai_provider.py`,
+   oltre alla l.301, e `test_ai_tools.py`).
+2. `git diff --stat master -- backend/alembic backend/app/models.py` vuoto; `alembic heads` = `0008`.
 3. `cd frontend && npm run build && npm run lint` puliti.
 4. `git add -A`, poi `git grep -i patrimon -- '*.py' '*.ts' '*.tsx'` → nessun match.
 5. `git grep -E "GOOGLE_API_KEY|GEMINI_API_KEY"` → solo occorrenze dentro un divieto.
-6. `git grep -n -E "rehype-raw|dangerouslySetInnerHTML" -- frontend/src` → nessun match.
-7. **Gate arm64** (dipendenze nuove nello stage frontend dell'immagine): build `linux/arm64` sul tag
+6. Nessuna dipendenza frontend nuova: `git diff --stat master -- frontend/package.json frontend/package-lock.json`
+   vuoto; `git diff master -- backend/requirements.txt` = la sola riga `tzdata==`.
+7. **Gate arm64** (`tzdata` esplicitato nell'immagine): build `linux/arm64` sul tag
    `personal-portfolio-backend:aiux-arm64`, container `pp-aiux-arm64` su `8002`, con
    `MSYS_NO_PATHCONV=1`, DB vuoto di scratch, nessun `--env-file`, nessun mount di `secrets/`;
-   `/health` = `{"status":"ok","phase":"14"}` e `0.1.0-phase14.3` in `/openapi.json`.
+   `/health` = `{"status":"ok","phase":"14"}`, `0.1.0-phase14.3` in `/openapi.json` e
+   `docker exec pp-aiux-arm64 python -c "from zoneinfo import ZoneInfo, available_timezones; ZoneInfo('Europe/Rome'); assert 'Europe/Rome' in available_timezones()"`
+   senza errori. Stesso controllo `zoneinfo` sul container amd64 `pp-aiux-backend`.
 8. `docker compose config --quiet` senza errori.
-9. **Ultimo gate**: id di `personalportfolio-backend:latest` uguale a quello registrato in T0.
+9. Nessuna voce aperta nel Registro: `grep -E '^\| R-[0-9]+ .*\| aperta \|$' docs/superpowers/plans/ai-chat-ux-plan.md`
+   vuoto.
+10. **Ultimo gate**: id di `personalportfolio-backend:latest` uguale a quello registrato in T0.
 
-**STOP**: merge, push e rebuild solo con l'ok esplicito dell'utente.
+**STOP di fine EXEC 3**: merge, push e rebuild solo con l'ok esplicito dell'utente.
 
 ### Merge e passo post-merge
 
 Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richiesta. Nessuna
-migration: il DB vivo non cambia. Con l'ok dell'utente: `docker tag personalportfolio-backend:latest
+migration: il DB vivo non cambia; la chiave `timezone` non esiste nel DB e vale il default
+`Europe/Rome`. Con l'ok dell'utente: `docker tag personalportfolio-backend:latest
 personalportfolio-backend:pre-phase14.3` (id annotato), poi `docker compose up -d --build backend`.
 Verifica: `/health` = `{"status":"ok","phase":"14"}`, `0.1.0-phase14.3` in `/openapi.json`,
-`alembic current` invariato, `RestartCount` = `0`. Rollback: ritag `:pre-phase14.3` → `:latest` e
-`docker compose up -d backend` **senza** `--build`. `:pre-0007` e `:pre-0008` non si toccano.
+`alembic current` invariato (`0008`), `RestartCount` = `0`,
+`docker exec pp-backend python -c "from zoneinfo import ZoneInfo; ZoneInfo('Europe/Rome')"` senza
+errori. Rollback: ritag `:pre-phase14.3` → `:latest` e `docker compose up -d backend` **senza**
+`--build`. `:pre-0008` non si tocca (si rimuove solo su decisione dell'utente).
 
 ## 8. Vincoli
 
-`.env`, `.env.example` e `secrets/`: mai letti, scritti o nominati dagli agenti. `docker compose
-config` mai in forma completa (solo `--quiet`, `--services` o estrazione di campi). CLI docker
-(niente MCP). I subagent non hanno shell: test, build e gate li esegue il main. Nessun tool AI nuovo
-(ADR-0023 p.4); la persistenza la scrive solo il router (ADR-0032). Nessuna chiamata al provider
-reale senza l'ok dell'utente. DB vivo: nessun accesso; unica eccezione la copia in sola lettura del
-§4 per la prova con Gemini reale, solo dopo l'ok esplicito dell'utente chiesto prima della copia.
-`<scratch>` fuori dal repo e fuori da OneDrive (debito 18), cancellata a fine blocco. Niente
-heredoc: `Write`/`Edit`. Dubbi → STOP e chiedi.
+- `.env`, `.env.example` e `secrets/`: mai letti, scritti o nominati dagli agenti. `docker compose
+  config` mai in forma completa (solo `--quiet`, `--services` o estrazione di campi). CLI docker
+  (niente MCP).
+- **Subagent**: le definizioni in `.claude/agents/` includono Bash, quindi il divieto va **scritto nel
+  brief** di ogni subagent: niente Bash, file solo con `Write`/`Edit`, niente heredoc. Test, build,
+  gate, git e docker li esegue il main.
+- Nessun tool AI nuovo (ADR-0023 p.4); la persistenza la scrive solo il router (ADR-0032).
+- Nessuna chiamata al provider reale senza l'ok dell'utente. DB vivo: nessun accesso; unica
+  eccezione la copia in sola lettura del §4 per il passo Gemini, solo dopo l'ok esplicito dell'utente
+  chiesto prima della copia.
+- `<scratch>` fuori dal repo e fuori da OneDrive (debito 18), cancellata a fine blocco.
+- Niente heredoc: `Write`/`Edit`. Dubbi → STOP e chiedi.
 
 ## 9. Prompt di avvio EXEC
 
-```
-Personal Portfolio, Blocco 2 `ai-chat-ux`. Fonte di verità: CLAUDE.md. Piano:
-docs/superpowers/plans/ai-chat-ux-plan.md; ADR-0040 in docs/DECISIONS.md (Proposed).
+Tre sessioni, una per prompt, con uno STOP fra l'una e l'altra. Ogni sessione parte solo su istruzione
+dell'utente.
 
-PREREQUISITO: Blocco 1 `data-ops` mergiato su master. Se non lo è → STOP.
-PRIMA DI TUTTO riconferma lo stato (§2 del piano). Se non corrisponde → STOP.
+### EXEC 1 — backend (T0-T5)
+
+```
+Personal Portfolio, Blocco 2 `ai-chat-ux`, EXEC 1 di 3 (backend, T0-T5). Fonte di verità: CLAUDE.md.
+Piano docs/superpowers/plans/ai-chat-ux-plan.md (§5 task, §8 vincoli); ADR-0040 Proposed, p.8-9.
+PRIMA: master pulito al commit del PLAN (master~1 = b498d58), alembic heads = 0008, stato del §2.
+  Se non corrisponde → STOP.
+ESEGUI T0-T5 come scritti nel §5, con superpowers:subagent-driven-development e review dopo ogni task.
+DOPO T3: review con il tool Agent, model "opus", sul diff in <scratch>: una sola data per domanda,
+  nessuna SessionLocal con session=None, solo data e giorno verso il provider. Rilievi chiusi prima di T4.
+T5: il test di non regressione è verde PRIMA della modifica ed è committato da solo.
+Eccezioni ai test esistenti, solo queste: test_settings_service.py:25-26 (sette chiavi),
+  test_ai_provider.py:301 (MAX_ITERATIONS + 1), test_insights_panels.py:160 e
+  test_insights_panels_service.py:464, 495 (solo il calcolo di "adesso" e l'import di clock).
+Vietati: schema, tool nuovi, scritture dal registry, Gemini reale, DB vivo, rebuild di produzione dal
+  branch, docker compose config completo, .env/.env.example/secrets/, heredoc.
+Subagent senza Bash (scritto nel brief), file solo con Write/Edit; test, build, git e docker al main.
+STOP a fine T5: suite verde, ledger aggiornato, nessun frontend. Dubbi → STOP e chiedi.
+```
+
+### EXEC 2 — frontend e CP (T6-T8)
+
+```
+Personal Portfolio, Blocco 2 `ai-chat-ux`, EXEC 2 di 3 (frontend e CP). Fonte di verità:
+CLAUDE.md. Piano: docs/superpowers/plans/ai-chat-ux-plan.md (§6 e §4); ADR-0040 (Proposed).
+
+PRIMA DI TUTTO: branch `ai-chat-ux` con T0-T5 chiusi nel ledger e suite verde. Se no → STOP.
 
 ESEGUI con superpowers:subagent-driven-development, review dopo ogni task:
-- T0 branch `ai-chat-ux`, id dell'immagine di produzione e numero di test nel ledger
-- T1 risposta finale forzata nell'adapter (MAX_ITERATIONS resta 5, al più 6 chiamate)
-- T2 `category` su get_insights (GET /insights byte-identico, registry a 4 tool)
-- T3 attesa visibile + avviso parziale corretto, T4 markdown sicuro, T5 traccia in <details>
-- CP sullo stack pp-aiux (8001), messaggi di prova nel DB scratch → STOP, aspetta ok
-- T6 chiusura (version 0.1.0-phase14.3), T7 review finale con Agent model "opus", gate 1-9
+- T6 attesa: mutationKey ['ai','query'], useMutationState + submittedAt, navigazione solo nei
+  callback di mutate (mai a pagina smontata), frasi a 0/20/60/120/200 s, banner per un'altra
+  conversazione, "Chiedi" disabilitato in tutta l'app, indicatore in Sidebar, motion-safe,
+  avviso parziale col testo nuovo
+- T7 campo "Fuso orario" in Settings.tsx, 422 mostrato accanto al campo
+- T8 traccia dei tool in <details> chiuso
+- CP sullo stack pp-aiux (8001, override con AI_PROVIDER vuoto, porte e volumi controllati
+  prima di up): dati di prova nel DB scratch, fuso invalido rifiutato, attesa lunga con il proxy
+  di ritardo 127.0.0.1:8003 (forward 25 s, canned 210 s), light/dark, 375 px, reduced motion
+- Gemini reale: passo SEPARATO, solo dopo l'ok esplicito dell'utente, chiesto PRIMA della copia
+  in sola lettura (mode=ro) del DB vivo
 
 REGOLE
-- nessuno schema, nessun tool nuovo, nessuna scrittura dal registry
-- test preesistenti invariati salvo test_ai_provider.py:301 e la version in test_health_version.py
-- markdown: niente rehype-raw né HTML grezzo, niente <img>, link solo su click
-- nessuna chiamata a Gemini reale senza ok esplicito dell'utente
-- DB vivo: nessun accesso; unica eccezione la copia in sola lettura del §4 (prova Gemini), solo
-  dopo ok esplicito chiesto prima della copia; <scratch> fuori dal repo e da OneDrive, cancellata
+- nessuna dipendenza frontend nuova (package.json e package-lock.json invariati)
 - produzione mai ricostruita dal branch; docker compose config mai in forma completa
-- I subagent non hanno shell: test, build e gate li esegui tu
+- <scratch> fuori dal repo e da OneDrive; file nella scratch solo con Write
+- subagent: niente Bash (scrivilo nel brief), file solo con Write/Edit
 - .env, .env.example, secrets/: mai letti né nominati; niente heredoc (Write/Edit)
 
-STOP finale: niente merge, push o rebuild senza ok esplicito. Dubbi → STOP e chiedi.
+STOP a fine CP: esito per punto, aspetta l'ok per l'EXEC 3. Dubbi → STOP e chiedi.
 ```
+
+### EXEC 3 — chiusura, review, gate (T9-T10)
+
+```
+Personal Portfolio, Blocco 2 `ai-chat-ux`, EXEC 3 di 3 (chiusura). Fonte di verità: CLAUDE.md.
+Piano: docs/superpowers/plans/ai-chat-ux-plan.md (§7, Registro); ADR-0040 (Proposed).
+
+PRIMA DI TUTTO: CP superato e ok dell'utente registrati nel ledger. Se no → STOP.
+
+ESEGUI:
+- T9 chiusura: version 0.1.0-phase14.3, docs allineati (R-08 compresa), USER_GUIDE (attesa,
+  avviso, traccia, data e fuso), pulizia di stack pp-aiux, scratch e immagini :aiux*
+- T10 review finale whole-branch con il tool Agent e model "opus", poi ADR-0040 → Accepted
+- gate 1-10 del §7 (gate arm64 con zoneinfo, Registro senza voci aperte, id dell'immagine di
+  produzione per ultimo)
+
+REGOLE
+- subagent: niente Bash (scrivilo nel brief), file solo con Write/Edit
+- .env, .env.example, secrets/: mai letti né nominati; niente heredoc (Write/Edit)
+- :pre-0008 non si tocca
+
+STOP prima di merge, push e rebuild: niente di questi senza l'ok esplicito dell'utente.
+Dubbi → STOP e chiedi.
+```
+
+## Registro dei rinvii
+
+Ogni voce ha un solo esito: **chiusa** (con il commit), **aperta** assegnata a un task, o
+**scartata** con il motivo. "Da valutare" non è un esito. Il commit che chiude una voce cita il suo
+`R-nn`. Il gate 9 verifica che nessuna voce resti aperta.
+
+| Id | Origine | Cosa | File:riga | Task di chiusura | Verifica | Stato |
+|---|---|---|---|---|---|---|
+| R-01 | ADR-0040 p.5 | Markdown nelle risposte (`react-markdown` + `remark-gfm`) | `frontend/src/pages/AiAssistant.tsx:347` | — | scartata dal blocco: evoluzione citata in ADR-0040 (rettifica del 2026-11-29); i vincoli del p.5 restano la base di un piano futuro | scartata |
+| R-02 | PLAN 2026-11-29 | Istanti salvati e nomi dei backup locali in UTC | `backend/app/backup.py:96`, `models.py` (default), `routers/ai.py:92`, `services/settings.py:134`, `routers/backup.py:76` | — | scartata: sono istanti ordinabili, non date di calendario (ADR-0040 p.9) | scartata |
+| R-03 | PLAN 2026-11-29 | Limite delle date future in UTC | `backend/app/routers/transactions.py:142` | — | scartata: tolleranza espressa in giorni, il fuso sposta solo ore | scartata |
+| R-04 | ADR-0040 p.4 | Pulsante Annulla | `frontend/src/pages/AiAssistant.tsx` | — | scartata: il server non interrompe una chiamata già partita, un annulla finto mentirebbe su costo e persistenza | scartata |
+| R-05 | PLAN 2026-11-29 | `CLAUDE.md` dice "NON pushato" per il Blocco 1, ma `origin/master` = `b498d58` | `CLAUDE.md:45-46` | commit della Fase B del PLAN | `grep -c "NON pushato" CLAUDE.md` = 0 | chiusa |
+| R-06 | PLAN 2026-11-25 | Nessun test runner frontend | `frontend/package.json` | — | scartata: build, lint, grep e CP; un runner è una dipendenza nuova | scartata |
+| R-07 | PLAN 2026-11-29 | Nome del file di prova Drive nel fuso dell'utente | `backend/app/drive.py:207`, `routers/backup.py:202`, `tests/test_backup_router.py:426` | — | scartata (scelta dell'utente): cambierebbe la firma di `run_gdrive_probe` e il fake del test, per un file che vive pochi secondi; si usa il fuso di default | scartata |
+| R-08 | PLAN 2026-11-29 | `ARCHITECTURE.md` dice "non pushato" per il rimedio Drive e per il Blocco 1 e "NON sono pushati" per i commit successivi, ma `origin/master` = `b498d58` | `docs/ARCHITECTURE.md:463`, `:465`, `:600`, `:630-631` | T9 | `grep -n -i -E "non (sono )?pushat" docs/ARCHITECTURE.md` vuoto | aperta |
+| R-09 | PLAN 2026-11-29 | `CLAUDE.md` dice "non pushato" nel paragrafo del rimedio Drive | `CLAUDE.md` (paragrafo "Fase precedente: rimedio Drive") | — | scartata: testo storico di una fase chiusa, vero alla sua data; lo stato del push è nel paragrafo `debt-sweep` (`c3e9283` pushato) | scartata |

@@ -821,6 +821,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Nota proposta 2026-11-25 (ADR-0038, Proposed): il perimetro del punto 6 si estende ai path del
   filesystem (DB, backup, replica, secrets) in ogni risposta HTTP, body di successo e `detail` di
   errore: `POST /backup` e `GET /health` non li restituiscono più.
+- Nota proposta 2026-11-29 (ADR-0040 p.9, Proposed; vale con la sua accettazione): settima chiave in
+  whitelist, con la sua riga nella tabella del punto 4: `timezone` | immediato, dalla domanda
+  successiva. Default `Europe/Rome`, nessuna variabile d'ambiente. Lo spec di una chiave guadagna una
+  voce opzionale `validate` (funzione che solleva `ValueError`, quindi 422 dal router), usata solo da
+  `timezone`; le altre chiavi non cambiano.
 
 ## ADR-0028 — Inserimento manuale (F11): `POST /transactions`, `source='manual'`, duplicato consapevole con ordinale `#n` (specializza ADR-0005/ADR-0013)
 
@@ -1986,7 +1991,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0040 — Chat AI, livello minimo: risposta mai vuota, avviso parziale corretto, attesa visibile, markdown come dato non fidato (specializza ADR-0023 p.5, p.7, p.11 e ADR-0032; rettifica ADR-0019 p.4)
 
-- Status: Proposed — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25
+- Status: Proposed — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25 (rettifica 2026-11-29, in coda)
 - Piano: `docs/superpowers/plans/ai-chat-ux-plan.md`
 - Contesto: segnalato dall'utente: la chat sembra bloccata mentre lavora e a volte risponde vuoto.
   Causa verificata sul codice: l'adapter Gemini (`app/ai/providers/gemini.py`,
@@ -2039,6 +2044,56 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   dice la causa vera. Costi accettati: una chiamata al provider in più sulle domande che arrivano al
   limite; due dipendenze frontend nuove; l'attesa massima resta di circa 3 minuti, ma è visibile e
   dichiarata.
+- **Rettifica (2026-11-29, sessione PLAN del Blocco 2; l'ADR resta `Proposed`)**. Fatto nuovo,
+  registrato il 2026-11-27: il modello non riceve la data corrente. `SYSTEM_PROMPT` è una costante
+  (`gemini.py:38-51`, passata come `system_instruction` a l.156) e alla domanda "questo mese" il
+  modello ha risposto con maggio 2025, cioè con la data del proprio addestramento. In più il
+  container non ha `TZ` e gira in UTC, mentre l'utente è in Italia: fra le 23 (le 22 d'estate) e la
+  mezzanotte UTC la data UTC è ancora quella del giorno prima. Decisioni, scelte dall'utente:
+  8. **Data corrente nel prompt di sistema.** All'inizio di `answer()` l'adapter calcola **una
+     volta** la data locale dell'utente e aggiunge a `SYSTEM_PROMPT`, che resta una costante, una
+     riga con data ISO e giorno della settimana (per esempio "Oggi è martedì 2026-12-01."). La
+     stessa riga va in tutte le chiamate della domanda, al più 6 con la chiamata finale del p.1: una
+     domanda che scavalca la mezzanotte non vede due date. Il giorno viene da una tupla costante in
+     italiano, non da `strftime("%A")`, che nel container (locale C) darebbe l'inglese. Verso il
+     provider escono solo data e giorno, mai il nome del fuso. Nessun tool nuovo (registry a 4 tool,
+     ADR-0023 p.4), contratto `AIProvider` invariato, contenuto salvato invariato. Con
+     `session=None` (solo nei test) vale il fuso di default e non si apre alcuna sessione sul DB.
+     Rischio accettato: i turni precedenti tornano nella cronologia senza la loro data, quindi un
+     "questo mese" detto ieri si rilegge con la data di oggi. Scartate: un tool `get_current_date`
+     (cambia il registry, consuma una delle 5 iterazioni, il modello può non chiamarlo) e la data
+     nel messaggio dell'utente (cambia contenuto salvato, titolo della conversazione e UI).
+  9. **Fuso dell'utente in `/impostazioni`.** Chiave nuova `timezone` (nota del 2026-11-29 su
+     ADR-0027), default `Europe/Rome`, nessuna variabile d'ambiente; validata in scrittura con
+     `zoneinfo` (nome sconosciuto → 422, niente scritto); letta a ogni richiesta. Un valore non
+     valido trovato nel DB (scritto a mano) dà il default e un `warning`, mai un 500. `tzdata`
+     diventa dipendenza esplicita in `requirements.txt`, alla versione oggi installata come
+     dipendenza di pandas: su Windows, dove girano i test, e nell'immagine slim `zoneinfo` non ha
+     dati di sistema. Un solo modulo, `app/services/clock.py`, dà "adesso nel fuso" ed è l'unico
+     orologio da fermare nei test. Lo usano la chat (p.8), la finestra di default dei pannelli
+     dashboard (`insights.py:350`, ADR-0030) e il nome del file di prova Drive (`drive.py:207`,
+     ADR-0031). Il file di prova usa sempre il fuso di default: leggere l'impostazione cambierebbe
+     la firma di `run_gdrive_probe`, per un file che vive pochi secondi. Gli istanti salvati
+     (`created_at`, `updated_at`, nomi dei backup locali) restano in UTC. Scartati: `TZ` nel compose
+     (sposta anche log e nomi dei backup; senza tzdata di sistema glibc ricade su UTC senza
+     avvisare), fuso dal browser (cambia il contratto di `POST /ai/query` e serve comunque un default
+     lato server), costante nel codice (cambiabile solo con un rilascio).
+  - **p.4 esteso.** Oltre i 200 s una frase dice che il limite del server è di circa 3 minuti e che,
+    se la risposta non arriva, si può riprovare. Nessun abort lato client: il server non si
+    fermerebbe. L'attesa resta visibile anche fuori dalla conversazione di partenza e dopo un cambio
+    pagina: lo stato viene dalla cache delle mutation di TanStack Query, non dallo stato locale della
+    pagina; un indicatore nella sidebar mostra la domanda in corso; una sola domanda in corso alla
+    volta in tutta l'app. Una risposta che arriva mentre l'utente è su un'altra pagina non lo porta
+    via da quella pagina.
+  - **p.5 rinviato**: diventa un'evoluzione citata, come il p.7. Il problema segnalato è l'attesa, e
+    il markdown porta due dipendenze con il loro albero e una superficie XSS da provare. I vincoli
+    del p.5 restano il punto di partenza di un piano futuro.
+  - **Conseguenze aggiornate**: nessuna modifica di schema; nessuna dipendenza frontend nuova; una
+    dipendenza backend resa esplicita (`tzdata`), verificata dal gate arm64; una chiave in più in
+    whitelist. `GET /insights` resta byte-identico e `GET /insights/panels` identico lontano dalla
+    mezzanotte (ADR-0030 p.3); fra la mezzanotte italiana e quella UTC del primo giorno del mese la
+    finestra di default dei pannelli segue il calendario dell'utente invece di quello UTC. Le
+    "due dipendenze frontend nuove" delle conseguenze originali non ci sono più.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

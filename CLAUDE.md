@@ -42,18 +42,19 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29,
-NON pushato); produzione a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
+**Fase corrente: Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
+pushato: `origin/master` = `b498d58`); produzione a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
 superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
 ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi. Il DB vivo è passato a `0008` (§9 eseguita:
-backup in `data/archive/portfolio-pre-0008-20261129.db`, conteggi invariati 575/3/20/1/6, FK check
+backup in `data/archive/<file-backup>`, conteggi invariati <conteggio>, FK check
 vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008` (a `0007`) **resta**
 (si rimuove solo dopo un periodo di stabilità deciso dall'utente, mai d'iniziativa); `:pre-0007`
 **rimossa il 2026-11-29 su decisione dell'utente**. **Conti uniti dall'utente da `/conti` il
-2026-11-29** (verificato in sola lettura: 2 conti, `Principale` 564 + `Finance` 11 = 575 transazioni,
-1 alias `principale`, integrity_check ok, FK check vuoto). Blocco 2 in attesa di una sessione PLAN
-sul punto aperto. Blocchi in ordine (2 e 3 ancora
-pianificati, ADR-0040/0041 `Proposed`):
+2026-11-29** (verificato in sola lettura: 2 conti, <conto> <conteggio> + <conto> <conteggio> = <conteggio> transazioni,
+1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 pianificato, punto aperto
+chiuso il 2026-11-29** (data nel prompt di sistema, fuso da `/impostazioni`, markdown rinviato;
+ADR-0040 rettificato, resta `Proposed`); EXEC in 3 sessioni, solo su istruzione dell'utente.
+Blocchi in ordine (2 e 3 ancora pianificati, ADR-0040/0041 `Proposed`):
 1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
    15 (ADR-0038, ADR-0039): [docs/superpowers/plans/data-ops-plan.md](docs/superpowers/plans/data-ops-plan.md);
@@ -69,7 +70,7 @@ Prossimo: Blocco 2, solo su istruzione dell'utente. F7 resta parcheggiata.
 [docs/superpowers/plans/debt-sweep-plan.md](docs/superpowers/plans/debt-sweep-plan.md), §11 "Esito").
 Merge `--no-ff` `c3e9283` su `master`; **447 test + 2 skip**, `alembic heads` = `0007`, `phase`
 `"14"` / `app.version` `0.1.0-phase14.1`. Il DB vivo è passato a `0007` (§9 eseguita: backup in
-`data/archive/portfolio-pre-0007-20261024.db`, conteggi invariati, FK check vuoto). L'immagine
+`data/archive/<file-backup>`, conteggi invariati, FK check vuoto). L'immagine
 `personalportfolio-backend:pre-0007` (a `0006`) **resta** come rete di sicurezza: si rimuove solo dopo
 un periodo di stabilità deciso dall'utente, mai d'iniziativa. Chiusi i debiti 1-6, 8-11, 16; aperti il 7
 (replica Metabase) e 12-15, 17 (elenco in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §"Debito tecnico
@@ -98,7 +99,7 @@ Drive · F14 storicità chat AI). Codice di C su `master` da `55e2b79`; T10 + fi
 verdi**, `alembic heads` = `0006`, gate arm64 GO. **Reset del 2026-10-23, su ok dell'utente**: DB
 applicativo e replica rimossi, container ricostruiti (`build --no-cache`), `phase` `"14"`,
 DB **vuoto a `0006`** (nessuna transazione, categoria, mappa categorie, impostazione). Il DB `0003`
-precedente è archiviato in `data/archive/portfolio-0003-20261023.db` (514 transazioni, 3 conti, 20
+precedente è archiviato in `data/archive/<file-backup>` (<conteggio> transazioni, 3 conti, 20
 categorie; gitignored; **non cancellare**). Prossimi passi, in ordine: (a) l'utente ricarica i dati mese
 per mese; (b) rimedio Drive con ADR-0035 (OAuth utente, vedi sopra), senza toccare F4; (c) F7
 Raspberry ancora parcheggiata. Ripartire dal "Prompt di ripresa" in
