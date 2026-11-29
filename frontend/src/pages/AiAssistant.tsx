@@ -154,7 +154,8 @@ const fetchDetail = (id: number) => api.get<SessionDetail>(`/ai/sessions/${id}`)
 // Frase di attesa in funzione dei secondi trascorsi: cambia solo oltrepassando
 // una soglia, quindi il testo della regione `aria-live` non cambia a ogni tick.
 function waitPhrase(seconds: number): string {
-  if (seconds >= 200) {
+  // 30 s prima del taglio della pagina (150 s con il limite attuale di 180 s).
+  if (seconds >= ASK_WAIT_LIMIT_MS / 1000 - 30) {
     return `Attesa più lunga del previsto. Dopo ${ASK_WAIT_LIMIT_MIN} minuti la pagina smette di aspettare e potrai rifare la domanda.`
   }
   if (seconds >= 120) return 'Può richiedere fino a circa 3 minuti.'

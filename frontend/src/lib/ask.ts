@@ -5,11 +5,11 @@
 // parameter property): il modulo deve poter essere caricato da Node per il test di
 // scratch, che rimuove i tipi ma non traspila.
 
-// Derivato da `backend/app/ai/providers/gemini.py:107-108`: (`MAX_ITERATIONS` 5 +
-// la chiamata finale forzata) x `REQUEST_TIMEOUT_SECONDS` 30 s = 180 s, più 60 s
-// di margine. È il taglio della pagina, non una garanzia sul server: l'SDK ritenta
-// da solo, quindi il massimo teorico è più alto (ADR-0040, rettifica del p.4).
-export const ASK_WAIT_LIMIT_MS = 240_000
+// Derivato da `ASK_DEADLINE_SECONDS` in `backend/app/ai/providers/gemini.py`: scadenza
+// globale del server 150 s, più 30 s di margine per esecuzione dei tool, persistenza
+// e rete = 180 s. È il taglio della pagina, non una garanzia sul server (ADR-0040,
+// p.10, rettifica del 2026-11-29).
+export const ASK_WAIT_LIMIT_MS = 180_000
 
 export class AskTimeoutError extends Error {
   constructor(message = 'Nessuna risposta entro il limite di attesa.') {
