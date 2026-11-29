@@ -49,6 +49,8 @@ interface QueryResponse {
   tools_used: ToolCall[]
   truncated: boolean
   session_id: number
+  // Modello che ha risposto (ADR-0040 p.12): non e' salvato, c'e' solo nella risposta appena ricevuta.
+  model?: string | null
 }
 
 interface SessionSummary {
@@ -211,10 +213,12 @@ function AssistantBubble({
   content,
   truncated,
   tools,
+  model,
 }: {
   content: string
   truncated: boolean
   tools: ToolCall[]
+  model?: string | null
 }) {
   return (
     <div className="rounded-lg border bg-card p-4">
@@ -229,6 +233,7 @@ function AssistantBubble({
       <h3 className="mb-2 font-semibold">Risposta</h3>
       <p className="whitespace-pre-wrap text-sm">{content}</p>
       <ToolTrace tools={tools} />
+      {model ? <p className="mt-2 text-xs text-muted-foreground">Modello: {model}</p> : null}
     </div>
   )
 }
@@ -640,7 +645,7 @@ export function AiAssistant() {
               <p className="text-destructive">{(detailError as Error).message}</p>
             ) : null}
 
-            {messages.map((m) =>
+            {messages.map((m, i) =>
               m.role === 'user' ? (
                 <div key={m.id} className="rounded-lg border bg-muted p-4">
                   <p className="mb-1 text-xs font-medium text-muted-foreground">Tu</p>
@@ -652,6 +657,14 @@ export function AiAssistant() {
                   content={m.content}
                   truncated={m.truncated}
                   tools={m.tools_used ?? []}
+                  model={
+                    receivedAnswer !== null &&
+                    receivedAnswer.data.session_id === answerSessionId &&
+                    m.content === receivedAnswer.data.answer &&
+                    messages[i - 1]?.content === receivedAnswer.q
+                      ? receivedAnswer.data.model
+                      : null
+                  }
                 />
               ),
             )}
@@ -666,6 +679,7 @@ export function AiAssistant() {
                   content={receivedAnswer.data.answer}
                   truncated={receivedAnswer.data.truncated}
                   tools={receivedAnswer.data.tools_used}
+                  model={receivedAnswer.data.model}
                 />
                 <p
                   role="status"

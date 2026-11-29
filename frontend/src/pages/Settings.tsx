@@ -49,9 +49,17 @@ interface AiModelsResponse {
 
 const AI_MODELS_UNAVAILABLE_MESSAGE = 'Elenco dei modelli non disponibile in questo momento.'
 
-// Il server risponde 422 con un messaggio fisso per campo: quello del nome del
-// modello inizia cosi' (backend/app/services/settings.py), l'altro e' del fuso orario.
-const AI_MODEL_ERROR_PREFIX = 'Nome del modello non valido'
+// Il server risponde 422 con un messaggio fisso per campo: quelli del nome del modello (forma
+// non valida, modello non selezionabile) iniziano cosi' (backend/app/services/settings.py),
+// l'altro e' del fuso orario.
+const AI_MODEL_ERROR_PREFIX = 'Nome del modello'
+
+// Valore di `ai_model` che attiva la catena di modelli del server (ADR-0040 p.12).
+const AI_MODEL_AUTO = 'auto'
+
+function aiModelLabel(name: string): string {
+  return name === AI_MODEL_AUTO ? 'Automatico' : name
+}
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
   { value: 'light', label: 'Chiaro' },
@@ -194,12 +202,15 @@ export function Settings() {
   const timezoneError = unprocessableMessage && !aiModelError ? unprocessableMessage : null
 
   const modelItem = findSetting(data, 'ai_model')
+  const currentModel = String(modelItem?.value ?? '')
   const availableModels = modelsQuery.data?.models ?? []
-  const useModelSelect = !modelsQuery.isError && availableModels.length > 0
-  // Il valore effettivo sta sempre nel menu, anche se il provider non lo elenca.
+  // Dopo "Automatico" l'elenco filtrato dal server (solo modelli gratuiti provati). Il valore
+  // effettivo sta sempre nel menu come voce "in uso", anche se non e' in elenco (es. salvato
+  // prima del filtro o preso dal .env): resta in uso finche' l'utente non cambia. `auto` e'
+  // gia' la prima voce, non si ripete.
   const modelOptions =
-    modelItem && String(modelItem.value) !== '' && !availableModels.includes(String(modelItem.value))
-      ? [String(modelItem.value), ...availableModels]
+    currentModel !== '' && currentModel !== AI_MODEL_AUTO && !availableModels.includes(currentModel)
+      ? [currentModel, ...availableModels]
       : availableModels
   const modelsMessage = modelsQuery.isError
     ? AI_MODELS_UNAVAILABLE_MESSAGE
@@ -330,42 +341,32 @@ export function Settings() {
 
           <label className="mt-4 block text-sm">
             Modello
-            {useModelSelect ? (
-              <select
-                id="ai_model"
-                value={values.ai_model}
-                onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
-                aria-invalid={aiModelError ? true : undefined}
-                aria-describedby={aiModelError ? 'ai-model-error' : undefined}
-                className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
-              >
-                {values.ai_model && !modelOptions.includes(values.ai_model) ? (
-                  <option value={values.ai_model}>{values.ai_model}</option>
-                ) : null}
-                {modelOptions.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                type="text"
-                id="ai_model"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={64}
-                value={values.ai_model}
-                onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
-                aria-invalid={aiModelError ? true : undefined}
-                aria-describedby={aiModelError ? 'ai-model-error' : undefined}
-                className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
-              />
-            )}
+            <select
+              id="ai_model"
+              value={values.ai_model}
+              onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
+              aria-invalid={aiModelError ? true : undefined}
+              aria-describedby={aiModelError ? 'ai-model-error' : undefined}
+              className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+            >
+              {values.ai_model === '' ? (
+                <option value="" disabled>
+                  Non impostato
+                </option>
+              ) : null}
+              <option value={AI_MODEL_AUTO}>Automatico</option>
+              {modelOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                  {name === currentModel ? ' (in uso)' : ''}
+                </option>
+              ))}
+            </select>
           </label>
-          {!useModelSelect && modelsMessage ? (
-            <p className="mt-1 text-xs text-muted-foreground">{modelsMessage}</p>
-          ) : null}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Automatico prova i modelli gratuiti in ordine se uno è sovraccarico.
+          </p>
+          {modelsMessage ? <p className="mt-1 text-xs text-muted-foreground">{modelsMessage}</p> : null}
           {aiModelError ? (
             <p id="ai-model-error" role="alert" className="mt-1 text-xs text-destructive">
               {aiModelError}
@@ -373,7 +374,7 @@ export function Settings() {
           ) : null}
           {modelItem ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              Modello in uso: {String(modelItem.value)} ({aiModelSourceLabel(modelItem.source)}) · Si
+              Modello in uso: {aiModelLabel(currentModel)} ({aiModelSourceLabel(modelItem.source)}) · Si
               applica: {modelItem.applies_when}
             </p>
           ) : null}
