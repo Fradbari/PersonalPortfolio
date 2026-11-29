@@ -2192,8 +2192,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
        variabile sia il default).
     4. Nessun tool nuovo nel registry: il modello resta di sola lettura sui dati.
   - **Conseguenze**: nessuno schema, nessuna dipendenza; una chiave in più in whitelist (otto);
-    un endpoint di sola lettura in più. I test esistenti restano, con **un'eccezione dichiarata**:
-    l'elenco delle chiavi in `test_settings_service.py` (sette → otto). Il test sulle `SPA_ROUTES`
+    un endpoint di sola lettura in più. I test esistenti restano, con **due eccezioni dichiarate**:
+    l'elenco delle chiavi in `test_settings_service.py` (sette → otto) e l'asserzione di
+    `test_clock.py` che solo `timezone` abbia una voce `validate` (ora anche `ai_model`, che valida
+    il formato del nome). Il test sulle `SPA_ROUTES`
     ispeziona le route registrate: copre `GET /ai/models` senza modifiche e si rilancia come prova.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
