@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import datetime, timedelta
 from typing import NoReturn
 
@@ -135,6 +136,10 @@ def list_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_res
 
 
 _VERIFY_NOT_SAVED_MESSAGE = "Esiti ottenuti ma non salvati: alla prossima apertura andranno rifatti."
+_VERIFY_BUSY_MESSAGE = "Verifica già in corso: attendi che termini."
+_VERIFY_PARTIAL_MESSAGE = "Tempo scaduto: alcuni modelli non sono stati provati, riprova la verifica."
+# Lock di processo: l'app gira con un solo worker e un solo processo scrive il file delle verifiche.
+_VERIFY_LOCK = threading.Lock()
 
 
 @router.post("/ai/models/verify")
@@ -150,17 +155,31 @@ def verify_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_r
     provider, message = resolved
     if provider is None:
         return {"results": [], "message": message}
+    # Una verifica alla volta (review T8f, I1): leggere il file, sondare e riscrivere non e' atomico,
+    # quindi due verifiche contemporanee (doppio clic da due schede, nuovo tentativo del browser)
+    # sonderebbero gli stessi candidati due volte e l'ultima scrittura vincerebbe. La seconda
+    # risponde subito, senza sondare: la prima persiste e la pagina rilegge l'elenco.
+    if not _VERIFY_LOCK.acquire(blocking=False):
+        return {"results": [], "message": _VERIFY_BUSY_MESSAGE}
     try:
-        verdicts = provider.verify_models()
-    except AIProviderNotConfigured:
-        return {"results": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
-    except Exception as exc:  # noqa: BLE001 - AIProviderUnavailable o qualunque altro errore: messaggio fisso
-        logger.warning("Verifica dei modelli AI fallita (%s)", type(exc).__name__)
-        return {"results": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
-    results = [{"model": v.model, "outcome": v.outcome} for v in verdicts]
-    probed = {v.model: v.outcome for v in verdicts if v.probed}
-    saved = True if not probed else model_checks.record_outcomes(probed)
-    return {"results": results, "message": None if saved else _VERIFY_NOT_SAVED_MESSAGE}
+        try:
+            verdicts = provider.verify_models()
+        except AIProviderNotConfigured:
+            return {"results": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
+        except Exception as exc:  # noqa: BLE001 - AIProviderUnavailable o qualunque altro errore: messaggio fisso
+            logger.warning("Verifica dei modelli AI fallita (%s)", type(exc).__name__)
+            return {"results": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
+        results = [{"model": v.model, "outcome": v.outcome} for v in verdicts]
+        probed = {v.model: v.outcome for v in verdicts if v.probed}
+        saved = True if not probed else model_checks.record_outcomes(probed)
+    finally:
+        _VERIFY_LOCK.release()
+    if not saved:
+        return {"results": results, "message": _VERIFY_NOT_SAVED_MESSAGE}
+    # Review T8f, M3: la scadenza globale ha tagliato almeno un candidato (non provato, non salvato).
+    if any(not v.probed for v in verdicts):
+        return {"results": results, "message": _VERIFY_PARTIAL_MESSAGE}
+    return {"results": results, "message": None}
 
 
 class QueryRequest(BaseModel):

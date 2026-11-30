@@ -809,6 +809,51 @@ def test_post_verify_does_not_persist_the_candidates_the_deadline_skipped(monkey
     assert set(persisted) == {"gemini-3.9-flash", _NEW_STABLE_2}  # solo i sondati davvero
 
 
+def test_post_verify_says_so_when_the_deadline_cut_some_candidates(monkeypatch):
+    # Review T8f, M3: la scadenza ha tagliato due candidati su quattro: gli esiti ci sono, con un messaggio fisso.
+    provider, _ = _client_and_provider(
+        monkeypatch, [_NEW_STABLE, _NEW_STABLE_2, _NEW_LITE, "gemini-3.9-flash"], advance=31.0
+    )
+    http, _ = _app(provider)
+
+    body = http.post("/ai/models/verify").json()
+
+    assert len(body["results"]) == 4
+    assert body["message"] == "Tempo scaduto: alcuni modelli non sono stati provati, riprova la verifica."
+
+
+def test_a_second_verify_while_one_is_running_answers_at_once_without_probing_or_writing(monkeypatch):
+    # Review T8f, I1: una verifica alla volta, altrimenti due sondano gli stessi candidati e l'ultima
+    # scrittura vince.
+    provider, client = _client_and_provider(monkeypatch, [_NEW_STABLE])
+    http, _ = _app(provider)
+    assert ai_router._VERIFY_LOCK.acquire(blocking=False)  # simula la prima verifica ancora in corso
+    try:
+        resp = http.post("/ai/models/verify")
+    finally:
+        ai_router._VERIFY_LOCK.release()
+
+    assert resp.status_code == 200
+    assert resp.json() == {"results": [], "message": "Verifica già in corso: attendi che termini."}
+    assert client.interactions.calls == []  # nessuna sonda
+    assert not model_checks.checks_path().exists()  # nessuna scrittura
+
+    # Rilasciato il lock, la verifica successiva parte.
+    assert http.post("/ai/models/verify").json()["results"] == [{"model": _NEW_STABLE, "outcome": "admitted"}]
+
+
+def test_the_verify_lock_is_released_after_a_provider_failure(monkeypatch):
+    provider, _ = _client_and_provider(monkeypatch, [], list_error=RuntimeError(_EXC_TEXT))
+    http, _ = _app(provider)
+
+    assert http.post("/ai/models/verify").json()["message"] == (
+        "Elenco dei modelli non disponibile in questo momento."
+    )
+
+    assert ai_router._VERIFY_LOCK.acquire(blocking=False)  # libero: l'errore non l'ha lasciato preso
+    ai_router._VERIFY_LOCK.release()
+
+
 # --- validazione di `ai_model` (G) -----------------------------------------------
 
 
