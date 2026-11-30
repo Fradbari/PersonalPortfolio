@@ -49,7 +49,9 @@ interface AiModelsResponse {
   message: string | null
 }
 
-type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry'
+// `removed` = esito definitivo su un modello che era in elenco; `kept` = nessuna risposta su un modello
+// che era in elenco (T8f-ter): restano com'erano.
+type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry' | 'removed' | 'kept'
 
 // Risposta di POST /ai/models/verify (ADR-0040 p.13): solo nome ed esito per i modelli provati
 // in questa chiamata, mai testo di errore del provider; `message` e' un testo fisso.
@@ -66,12 +68,18 @@ const AI_VERIFY_OUTCOME_TEXTS: Record<AiVerifyOutcome, string> = {
   admitted: "aggiunto all'elenco",
   retry: 'Google non ha risposto (servizio sovraccarico): riprova più tardi',
   excluded: "non utilizzabile con questo piano o con l'app",
+  removed: "non più utilizzabile, tolto dall'elenco",
+  kept: 'nessuna risposta, mantenuto',
 }
 
 function verifySummary(results: AiVerifyResponse['results']): string {
   const count = (outcome: AiVerifyOutcome) => results.filter((r) => r.outcome === outcome).length
-  const parts = [`${count('admitted')} aggiunti`, `${count('retry')} da riprovare`]
-  if (count('excluded') > 0) parts.push(`${count('excluded')} esclusi`)
+  const parts = [`${count('admitted')} aggiunti o confermati`, `${count('retry')} da riprovare`]
+  if (count('kept') > 0) parts.push(`${count('kept')} mantenuti`)
+  const excluded = count('excluded')
+  if (excluded > 0) parts.push(`${excluded} esclusi`)
+  const removed = count('removed')
+  if (removed > 0) parts.push(`${removed} tolti dall'elenco`)
   return parts.join(', ')
 }
 
@@ -242,8 +250,11 @@ export function Settings() {
   const newCandidates = modelsQuery.data?.new_candidates ?? []
   // Il blocco di verifica resta visibile anche quando l'elenco dei nuovi si svuota subito dopo la
   // verifica, finche' l'utente vede gli esiti (o l'attesa, o l'errore).
+  // T8f-ter: la verifica prova tutti i modelli elencati (anche ammessi, di base ed esclusi: e' l'unico
+  // modo di riprovare un escluso), quindi il pulsante c'e' sempre che l'elenco di Google sia disponibile.
+  const canVerify = modelsQuery.data !== undefined && modelsQuery.data.message === null
   const showVerify =
-    newCandidates.length > 0 || verifyMutation.isPending || verifyMutation.isError || verifyMutation.isSuccess
+    canVerify || verifyMutation.isPending || verifyMutation.isError || verifyMutation.isSuccess
   // Dopo "Automatico" l'elenco filtrato dal server (solo modelli gratuiti provati). Il valore
   // effettivo sta sempre nel menu come voce "in uso", anche se non e' in elenco (es. salvato
   // prima del filtro o preso dal .env): resta in uso finche' l'utente non cambia. `auto` e'
@@ -421,7 +432,7 @@ export function Settings() {
               {newCandidates.length > 0 ? (
                 <p className="text-muted-foreground">Nuovi modelli Google: {newCandidates.join(', ')}</p>
               ) : null}
-              {newCandidates.length > 0 ? (
+              {canVerify ? (
                 <Button
                   type="button"
                   size="sm"
