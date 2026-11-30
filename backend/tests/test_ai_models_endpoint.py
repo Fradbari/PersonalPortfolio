@@ -244,7 +244,7 @@ def test_endpoint_returns_models_and_null_message():
     resp = client.get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": ["gemini-a", "gemini-b"], "message": None}
+    assert resp.json() == {"models": ["gemini-a", "gemini-b"], "new_candidates": [], "message": None}
     assert fake.calls == 1
 
 
@@ -265,7 +265,7 @@ def test_endpoint_with_gemini_adapter_returns_filtered_sorted_list(monkeypatch):
     resp = client.get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": ["gemini-2.5-pro", "gemini-3.5-flash"], "message": None}
+    assert resp.json() == {"models": ["gemini-2.5-pro", "gemini-3.5-flash"], "new_candidates": [], "message": None}
     assert _SENTINEL_KEY not in resp.text
 
 
@@ -277,7 +277,7 @@ def test_endpoint_without_override_and_provider_not_set_is_200_empty_with_fixed_
     resp = TestClient(app).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
 
 
 def test_endpoint_without_override_and_missing_key_is_200_empty_with_fixed_message(monkeypatch):
@@ -289,7 +289,7 @@ def test_endpoint_without_override_and_missing_key_is_200_empty_with_fixed_messa
     resp = TestClient(app).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
 
 
 def test_endpoint_without_override_and_unknown_provider_is_200_empty(monkeypatch):
@@ -300,7 +300,7 @@ def test_endpoint_without_override_and_unknown_provider_is_200_empty(monkeypatch
     resp = TestClient(app).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
     assert "inventato" not in resp.text
 
 
@@ -311,7 +311,7 @@ def test_endpoint_override_raising_http_400_like_the_real_dependency_is_not_conf
     resp = _client_with(not_configured).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
 
 
 def test_endpoint_override_raising_not_configured_error_is_not_configured():
@@ -321,7 +321,7 @@ def test_endpoint_override_raising_not_configured_error_is_not_configured():
     resp = _client_with(not_configured).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
     assert _EXC_TEXT not in resp.text
 
 
@@ -331,7 +331,7 @@ def test_endpoint_provider_raising_not_configured_in_list_models_is_not_configur
     resp = _client_with(lambda: fake).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _NOT_CONFIGURED}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _NOT_CONFIGURED}
     assert _EXC_TEXT not in resp.text
 
 
@@ -341,7 +341,7 @@ def test_endpoint_provider_unavailable_is_200_empty_with_the_other_fixed_message
     resp = _client_with(lambda: fake).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _UNAVAILABLE}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _UNAVAILABLE}
     assert _EXC_TEXT not in resp.text
     assert _NOT_CONFIGURED != _UNAVAILABLE
 
@@ -353,7 +353,7 @@ def test_endpoint_generic_exception_is_200_empty_never_500(caplog):
     resp = _client_with(lambda: fake).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _UNAVAILABLE}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _UNAVAILABLE}
     assert _EXC_TEXT not in resp.text
     assert _SENTINEL_KEY not in resp.text
     assert _EXC_TEXT not in caplog.text
@@ -367,7 +367,7 @@ def test_endpoint_override_raising_generic_exception_is_200_empty_never_500():
     resp = _client_with(broken).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _UNAVAILABLE}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _UNAVAILABLE}
     assert _EXC_TEXT not in resp.text
 
 
@@ -378,7 +378,7 @@ def test_endpoint_sdk_error_through_real_adapter_never_leaks_key_or_text(monkeyp
     resp = _client_with(lambda: provider).get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": [], "message": _UNAVAILABLE}
+    assert resp.json() == {"models": [], "new_candidates": [], "message": _UNAVAILABLE}
     for secret in (_SENTINEL_KEY, _EXC_TEXT):
         assert secret not in resp.text
         assert secret not in caplog.text

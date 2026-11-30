@@ -31,6 +31,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.ai import model_checks
 from app.ai.provider import (
     AIProvider,
     AIProviderDeadline,
@@ -120,15 +121,46 @@ def list_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_res
     DB, nessun tool. Nel log solo il nome della classe dell'eccezione, mai il suo testo."""
     provider, message = resolved
     if provider is None:
-        return {"models": [], "message": message}
+        return {"models": [], "new_candidates": [], "message": message}
     try:
-        models = provider.list_models()
+        overview = provider.models_overview()
     except AIProviderNotConfigured:
-        return {"models": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
+        return {"models": [], "new_candidates": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
     except Exception as exc:  # noqa: BLE001 - AIProviderUnavailable o qualunque altro errore: stesso messaggio fisso
         logger.warning("Elenco dei modelli AI fallito (%s)", type(exc).__name__)
-        return {"models": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
-    return {"models": list(models), "message": None}
+        return {"models": [], "new_candidates": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
+    # `new_candidates` (ADR-0040 p.13): solo i NOMI dei candidati non ancora verificati. Mai una sonda
+    # su un GET: la verifica e' `POST /ai/models/verify`, un clic esplicito.
+    return {"models": list(overview.models), "new_candidates": list(overview.new_candidates), "message": None}
+
+
+_VERIFY_NOT_SAVED_MESSAGE = "Esiti ottenuti ma non salvati: alla prossima apertura andranno rifatti."
+
+
+@router.post("/ai/models/verify")
+def verify_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_resolve_provider_for_models)):
+    """Verifica a un clic dei candidati nuovi (ADR-0040 p.13, C): sonda in sequenza, con la sonda a
+    due passaggi di T8e, i modelli elencati da Google che la regola riconosce e che non hanno ancora un
+    esito definitivo, e ne persiste l'esito accanto al DB (`model_checks`, scrittura atomica). Sempre 200:
+    `{"results": [{"model", "outcome"}], "message": ...}`, con messaggio fisso se il provider non e'
+    configurato o non risponde. Risposta e file: solo nome ed esito (mai testo d'eccezione, mai la
+    chiave). Le sole scritture sono nel file delle verifiche: nessuna sul DB, nessun tool del modello.
+    I candidati che la scadenza globale non ha raggiunto compaiono come "da riprovare" ma non si
+    persistono. Se il file non si riesce a scrivere gli esiti ci sono comunque, con un messaggio fisso."""
+    provider, message = resolved
+    if provider is None:
+        return {"results": [], "message": message}
+    try:
+        verdicts = provider.verify_models()
+    except AIProviderNotConfigured:
+        return {"results": [], "message": _MODELS_NOT_CONFIGURED_MESSAGE}
+    except Exception as exc:  # noqa: BLE001 - AIProviderUnavailable o qualunque altro errore: messaggio fisso
+        logger.warning("Verifica dei modelli AI fallita (%s)", type(exc).__name__)
+        return {"results": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
+    results = [{"model": v.model, "outcome": v.outcome} for v in verdicts]
+    probed = {v.model: v.outcome for v in verdicts if v.probed}
+    saved = True if not probed else model_checks.record_outcomes(probed)
+    return {"results": results, "message": None if saved else _VERIFY_NOT_SAVED_MESSAGE}
 
 
 class QueryRequest(BaseModel):

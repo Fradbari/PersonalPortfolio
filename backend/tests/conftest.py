@@ -196,6 +196,24 @@ def _no_replica_refresh(monkeypatch):
     monkeypatch.setattr(app_db, "refresh_read_only_replica", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_model_checks_file(monkeypatch, tmp_path):
+    """Sposta il file delle verifiche dei modelli AI sotto `tmp_path` attorno a OGNI test (T8f, ADR-0040 p.13).
+
+    `app.ai.model_checks.checks_path()` ricava il file dalla cartella del DB di produzione
+    (`settings.db_path`): senza questa fixture un test che chiama `POST /ai/models/verify`, o che
+    legge l'elenco dei modelli, scriverebbe/leggerebbe `data/ai_model_checks.json` dell'host, e il
+    suo esito dipenderebbe dallo stato del disco. `autouse` perche' ogni test che costruisce un
+    `GeminiProvider` o valida `ai_model` passa da qui. Sottocartella dedicata (non `tmp_path` nudo):
+    i test del file temporaneo contano i file della cartella. Il test che verifica la derivazione del
+    percorso importa la funzione vera PRIMA del patch (`from ... import checks_path as real_...`)."""
+    import app.ai.model_checks as model_checks
+
+    folder = tmp_path / "model-checks"
+    folder.mkdir()
+    monkeypatch.setattr(model_checks, "checks_path", lambda: folder / "ai_model_checks.json")
+
+
 FAKE_BACKUP_TIMESTAMP = "20261125_120000"
 
 

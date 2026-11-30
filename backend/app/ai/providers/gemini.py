@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import date, datetime
 from typing import Any, Callable
@@ -35,9 +36,20 @@ from app.ai.provider import (
     AIProviderNotConfigured,
     AIProviderUnavailable,
     ChatTurn,
+    ModelOverview,
+    ModelVerdict,
     ToolCall,
 )
-from app.ai.models import AUTO_CHAIN, AUTO_MODEL, MODEL_ALLOWLIST
+from app.ai import model_checks
+from app.ai.models import (
+    AUTO_CHAIN,
+    AUTO_MODEL,
+    MODEL_ALLOWLIST,
+    OUTCOME_ADMITTED,
+    OUTCOME_EXCLUDED,
+    OUTCOME_RETRY,
+    auto_chain,
+)
 from app.ai.tools import TOOLS, tool_declarations
 from app.config import settings
 # Modulo (non `from ... import local_now`): `clock.user_tz`/`clock.local_now` si risolvono
@@ -73,6 +85,31 @@ _MODEL_EXCLUDED_PARTS = (
 # Timeout della richiesta dell'elenco (millisecondi, unita' di `HttpOptions.timeout`): una
 # richiesta per pagina, mai ritentata (il client e' a tentativo singolo).
 _LIST_MODELS_TIMEOUT_MS = 10_000
+
+# Verifica dei modelli (ADR-0040 p.13): scadenza globale della richiesta `POST /ai/models/verify`,
+# misurata come quella delle domande (`ASK_DEADLINE_SECONDS`) con l'orologio monotono iniettabile.
+# Ogni chiamata della sonda ha `timeout = min(REQUEST_TIMEOUT_SECONDS, residuo)`: con 120 s ci stanno
+# almeno 4 chiamate lente (2 candidati) e molte di piu' se i modelli rispondono, cioe' tutto cio' che
+# oggi Google elenca. Il frontend aspetta questo valore + un margine (`Settings.tsx`).
+VERIFY_DEADLINE_SECONDS = 120
+
+# Sonda a due passaggi (stessa di T8e): un tool FINTO, mai uno del registry. Il nome non e' in `TOOLS`
+# (test) e la dichiarazione ha la stessa forma di quelle vere (`{"type": "function", **decl}`).
+_PROBE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "name": "probe_echo",
+    "description": "Tool di prova: restituisce il valore ricevuto. Non legge dati.",
+    "parameters": {
+        "type": "object",
+        "properties": {"value": {"type": "string", "description": "Valore da restituire."}},
+        "required": ["value"],
+    },
+}
+_PROBE_PROMPT = "Chiama il tool 'probe_echo' con value 'ok', poi rispondi con una sola parola."
+# 429 "quota zero" (ADR-0040 p.13, interpretazione 4): il testo dell'errore di Google contiene
+# `limit: 0` (o `"limit": 0`); un limite diverso da zero e' solo "riprova piu' tardi". Letto solo
+# internamente, mai restituito ne' loggato.
+_ZERO_QUOTA_RE = re.compile(r"""limit["']?\s*[:=]\s*0(?![0-9])""", re.IGNORECASE)
 
 SYSTEM_PROMPT = (
     "Sei un assistente per l'analisi delle finanze personali dell'utente. Rispondi "
@@ -137,6 +174,28 @@ def _summarize_result(result: Any) -> str:
 def _status_code(exc: BaseException) -> int | None:
     status = getattr(exc, "status_code", None)
     return status if isinstance(status, int) and not isinstance(status, bool) else None
+
+
+def _function_result_item(name: str, call_id: str, result: Any) -> dict:
+    """Elemento `function_result` da rimandare al modello, nella forma verificata contro l'SDK: `name` e
+    `call_id` identici a quelli della chiamata, `result` = lista di blocchi di testo (JSON). UNICO punto:
+    lo usano sia il loop di `answer()` sia la sonda di `_probe_model`, cosi' la sonda prova la forma
+    VERA e non una copia che potrebbe divergere."""
+    return {
+        "type": "function_result",
+        "name": name,
+        "call_id": call_id,
+        "result": [{"type": "text", "text": json.dumps(result, default=str)}],
+    }
+
+
+def _is_zero_quota(exc: BaseException) -> bool:
+    """True se il testo dell'errore dice che il limite e' zero (modello non disponibile sul piano
+    gratuito). Qualunque problema nel leggere il testo vale "non riconosciuto" (-> da riprovare)."""
+    try:
+        return _ZERO_QUOTA_RE.search(str(exc)) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _classify_provider_exception(exc: BaseException) -> AIProviderError:
@@ -266,34 +325,134 @@ class GeminiProvider(AIProvider):
             return value
         return self._model
 
-    def list_models(self) -> list[str]:
-        """Modelli Gemini selezionabili (ADR-0040 p.11): `client.models.list()` (stesso client a
-        tentativo singolo di `answer()`), solo quelli che supportano `generateContent` quando
-        l'attributo `supported_actions` c'e'; prefisso `models/` tolto, solo nomi `gemini-` senza
-        le famiglie non testuali (`_MODEL_EXCLUDED_PARTS`), ordinati e senza doppioni. Errore di
-        qualunque tipo -> `AIProviderUnavailable` senza testo (classificazione unica,
-        `_classify_provider_exception`: nel log solo classe e stato). Nessuna scrittura."""
+    @staticmethod
+    def _listed_names(client: Any) -> list[str]:
+        """Nomi testuali elencati da Google (`client.models.list()`, stesso client a tentativo
+        singolo di `answer()`): solo quelli che supportano `generateContent` quando l'attributo
+        `supported_actions` c'e'; prefisso `models/` tolto, solo nomi `gemini-` senza le famiglie non
+        testuali (`_MODEL_EXCLUDED_PARTS`), ordinati e senza doppioni. Puo' sollevare: i chiamanti
+        traducono ogni errore in `AIProviderUnavailable` (`_listing`)."""
+        names: set[str] = set()
+        for model in client.models.list(config={"http_options": {"timeout": _LIST_MODELS_TIMEOUT_MS}}):
+            actions = getattr(model, "supported_actions", None)
+            if actions is not None and "generateContent" not in actions:
+                continue
+            name = getattr(model, "name", None)
+            if not isinstance(name, str):
+                continue
+            name = name.removeprefix("models/")
+            if not name.startswith("gemini-"):
+                continue
+            if any(part in name for part in _MODEL_EXCLUDED_PARTS):
+                continue
+            names.add(name)
+        return sorted(names)
+
+    def _listing(self) -> tuple[Any, list[str]]:
+        """`(client, nomi elencati)`. Errore di qualunque tipo (client, rete, forma) ->
+        `AIProviderUnavailable` senza testo (classificazione unica, `_classify_provider_exception`:
+        nel log solo classe e stato)."""
         try:
             client = self._client_factory()
-            names: set[str] = set()
-            for model in client.models.list(config={"http_options": {"timeout": _LIST_MODELS_TIMEOUT_MS}}):
-                actions = getattr(model, "supported_actions", None)
-                if actions is not None and "generateContent" not in actions:
-                    continue
-                name = getattr(model, "name", None)
-                if not isinstance(name, str):
-                    continue
-                name = name.removeprefix("models/")
-                if not name.startswith("gemini-"):
-                    continue
-                if any(part in name for part in _MODEL_EXCLUDED_PARTS):
-                    continue
-                names.add(name)
-            # Solo i modelli dell'allowlist (ADR-0040 p.12: riga gratuita + sonda a due passaggi).
-            return sorted(names & set(MODEL_ALLOWLIST))
+            return client, self._listed_names(client)
         except Exception as exc:  # noqa: BLE001 - qualunque errore diventa "non disponibile", senza testo
             _classify_provider_exception(exc)  # solo per il log (classe e stato)
             raise AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE) from None
+
+    def models_overview(self) -> ModelOverview:
+        """Selezionabili e candidati nuovi (ADR-0040 p.13, E), da UNA sola `models.list`: i
+        selezionabili sono (seed + ammessi) ∩ elenco di Google; i nuovi sono i candidati elencati non
+        in seed e senza esito definitivo. Sola lettura: nessuna sonda, nessuna scrittura (la sonda e'
+        un clic esplicito, mai un GET)."""
+        _, listed = self._listing()
+        return ModelOverview(
+            models=model_checks.selectable_names(listed, MODEL_ALLOWLIST),
+            new_candidates=model_checks.new_candidates(listed, MODEL_ALLOWLIST),
+        )
+
+    def list_models(self) -> list[str]:
+        """Modelli Gemini selezionabili (ADR-0040 p.11, p.13): la parte `models` di `models_overview()`."""
+        return self.models_overview().models
+
+    def verify_models(self) -> list[ModelVerdict]:
+        """Sonda IN SEQUENZA i candidati nuovi o "da riprovare" (ADR-0040 p.13, C), nell'ordine della
+        catena di `auto` (il piu' utile per primo: la scadenza taglia i meno utili). Scadenza globale
+        `VERIFY_DEADLINE_SECONDS`; i candidati che non ci stanno risultano "da riprovare" con
+        `probed=False` (non vanno persistiti). Nessuna scrittura qui: il router persiste. Errore
+        dell'elenco -> `AIProviderUnavailable` senza testo."""
+        deadline = self._clock() + VERIFY_DEADLINE_SECONDS
+        client, listed = self._listing()
+        to_probe = auto_chain(model_checks.new_candidates(listed, MODEL_ALLOWLIST))
+        return [self._probe_model(client, name, deadline) for name in to_probe]
+
+    def _probe_model(self, client: Any, name: str, deadline: float) -> ModelVerdict:
+        """Sonda a due passaggi di un modello (la stessa di T8e, ADR-0040 p.12): 1) prompt con un tool
+        FINTO (mai uno vero: nessun tool del registry gira); il modello deve chiamarlo; 2) il risultato
+        rimandato nella forma ESATTA del loop (`_function_result_item`, stesso codice), il modello deve
+        rispondere con del testo. Un solo tentativo per chiamata. Esiti in `_probe_outcome`. Nel log solo
+        nome del modello, esito, classe e stato dell'eccezione: mai il suo testo, mai la domanda."""
+        previous_interaction_id: str | None = None
+        current_input: Any = _PROBE_PROMPT
+        for step in (1, 2):
+            call_timeout = self._call_timeout(deadline)
+            if call_timeout is None:
+                logger.warning("Verifica del modello %s: scadenza globale esaurita al passo %d", name, step)
+                return ModelVerdict(name, OUTCOME_RETRY, probed=False)
+            kwargs: dict[str, Any] = {
+                "model": name,
+                "input": current_input,
+                "tools": [_PROBE_TOOL],
+                "system_instruction": SYSTEM_PROMPT,
+                "timeout": call_timeout,
+            }
+            if previous_interaction_id is not None:
+                kwargs["previous_interaction_id"] = previous_interaction_id
+            try:
+                interaction = client.interactions.create(**kwargs)
+                output_text = getattr(interaction, "output_text", None)
+                call_specs = [
+                    (s.name, s.id, dict(s.arguments or {}))
+                    for s in (getattr(interaction, "steps", None) or [])
+                    if getattr(s, "type", None) == "function_call"
+                ]
+                interaction_id = getattr(interaction, "id", None)
+            except Exception as exc:  # noqa: BLE001 - errore di rete/SDK o di forma: si classifica, mai si propaga
+                outcome = self._probe_outcome(exc)
+                logger.warning(
+                    "Verifica del modello %s al passo %d: %s (%s, status %s)",
+                    name, step, outcome, type(exc).__name__, _status_code(exc),
+                )
+                return ModelVerdict(name, outcome)
+            if step == 1:
+                if not call_specs:
+                    # Nessuna chiamata di funzione: la sonda non conclude, non e' un'esclusione.
+                    logger.warning("Verifica del modello %s: nessuna chiamata di funzione al passo 1", name)
+                    return ModelVerdict(name, OUTCOME_RETRY)
+                current_input = [
+                    _function_result_item(spec_name, call_id, {"echo": raw_args})
+                    for spec_name, call_id, raw_args in call_specs
+                ]
+                previous_interaction_id = interaction_id
+                continue
+            if isinstance(output_text, str) and output_text.strip():
+                logger.info("Verifica del modello %s: ammesso", name)
+                return ModelVerdict(name, OUTCOME_ADMITTED)
+            logger.warning("Verifica del modello %s: testo vuoto al passo 2", name)
+            return ModelVerdict(name, OUTCOME_RETRY)
+        return ModelVerdict(name, OUTCOME_RETRY)  # irraggiungibile: il ciclo ritorna sempre
+
+    @staticmethod
+    def _probe_outcome(exc: BaseException) -> str:
+        """Esito di una sonda fallita (ADR-0040 p.13, C). Escluso (permanente): 400, 403, 404 e 429 con
+        quota zero. Da riprovare: tutto il resto (503, timeout, altri 429, 401 con la chiave sbagliata,
+        errore di connessione o di forma, eccezione sconosciuta): escludere per errore e' permanente,
+        riprovare no."""
+        status = _status_code(exc)
+        if status in (400, 403, 404):
+            return OUTCOME_EXCLUDED
+        if status == 429 and _is_zero_quota(exc):
+            return OUTCOME_EXCLUDED
+        return OUTCOME_RETRY
 
     def _call_timeout(self, deadline: float) -> float | None:
         """Timeout (secondi) della prossima chiamata: `min(REQUEST_TIMEOUT_SECONDS, residuo)`,
@@ -309,10 +468,18 @@ class GeminiProvider(AIProvider):
         client = self._client_factory()
         # Modello riletto a ogni domanda (ADR-0040 p.11), UNA volta: lo stesso valore per tutte le
         # chiamate della domanda (loop e chiamata finale), anche se l'utente lo cambia nel mezzo.
-        # Con `auto` (ADR-0040 p.12) la catena e' fissa; il passaggio al modello successivo vale solo
-        # sulla prima chiamata (vedi il loop). Con un modello esplicito la catena ha un solo elemento.
+        # Con `auto` (ADR-0040 p.12) la catena e' fissa per la domanda; il passaggio al modello
+        # successivo vale solo sulla prima chiamata (vedi il loop). Con un modello esplicito la catena
+        # ha un solo elemento. La catena di `auto` e' calcolata da seed + modelli ammessi dalla verifica
+        # (ADR-0040 p.13, F), con il file riletto a ogni domanda (poche righe, nessuna rete in piu');
+        # con il solo seed e' la catena di T8e. Mai vuota: ripiego sulla catena del seed.
         configured_model = self._effective_model(session)
-        chain: tuple[str, ...] = AUTO_CHAIN if configured_model == AUTO_MODEL else (configured_model,)
+        if configured_model == AUTO_MODEL:
+            chain: tuple[str, ...] = (
+                auto_chain(model_checks.allowed_models(MODEL_ALLOWLIST)) or AUTO_CHAIN
+            )
+        else:
+            chain = (configured_model,)
         model_index = 0
         gemini_tools =[{"type": "function", **decl} for decl in tool_declarations()]
 
@@ -431,14 +598,7 @@ class GeminiProvider(AIProvider):
             for name, call_id, raw_args in call_specs:
                 result, result_summary = self._execute_tool(name, raw_args, session)
                 tool_calls.append(ToolCall(name=name, args=raw_args, result_summary=result_summary))
-                function_result_input.append(
-                    {
-                        "type": "function_result",
-                        "name": name,
-                        "call_id": call_id,
-                        "result": [{"type": "text", "text": json.dumps(result, default=str)}],
-                    }
-                )
+                function_result_input.append(_function_result_item(name, call_id, result))
 
             if iteration == self.MAX_ITERATIONS:
                 # Cap raggiunto (MAX_ITERATIONS = 5; ADR-0023 p.7, ADR-0040 p.1): mai un

@@ -35,6 +35,26 @@ class AIAnswer:
     model: str | None = None
 
 
+@dataclass
+class ModelOverview:
+    """Elenco dei modelli per `GET /ai/models` (ADR-0040 p.13): i selezionabili e i soli NOMI dei
+    candidati nuovi non ancora verificati. Nessun testo d'eccezione, nessun dettaglio del provider."""
+
+    models: list[str] = field(default_factory=list)
+    new_candidates: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ModelVerdict:
+    """Esito della sonda di un candidato (ADR-0040 p.13, C). `outcome` e' uno degli `OUTCOME_*` di
+    `app.ai.models`. `probed` e' False quando la scadenza globale ha impedito di concludere la sonda:
+    l'esito (sempre "da riprovare") e' riportato all'utente ma NON va persistito."""
+
+    model: str
+    outcome: str
+    probed: bool = True
+
+
 class AIProviderError(Exception):
     """Errore runtime del provider (chiamata HTTP fallita, risposta inattesa,
     timeout, ...). Il router (Task 4) lo mappa a 502."""
@@ -76,6 +96,19 @@ class AIProvider(ABC):
         metodo astratto in piu' romperebbe ogni adapter e fake esistente. Il default e' la
         lista vuota ("questo provider non sa elencarli"); un adapter che lo sa fare lo
         ridefinisce e, in caso di errore, solleva `AIProviderUnavailable` senza testo."""
+        return []
+
+    def models_overview(self) -> ModelOverview:
+        """Selezionabili + candidati nuovi (ADR-0040 p.13). NON astratto, per la stessa ragione di
+        `list_models`: il default e' `list_models()` e nessun candidato, cosi' i fake dei test e gli
+        adapter senza verifica restano validi. Sola lettura: mai una sonda (una chiamata al modello)."""
+        return ModelOverview(models=list(self.list_models()), new_candidates=[])
+
+    def verify_models(self) -> list[ModelVerdict]:
+        """Sonda in sequenza i candidati nuovi o "da riprovare" e ne riporta l'esito (ADR-0040 p.13).
+        NON astratto: il default non sonda nulla. Un adapter che lo sa fare lo ridefinisce; in caso di
+        errore dell'elenco solleva `AIProviderUnavailable` senza testo. Non scrive: la persistenza la
+        fa il router (`app.ai.model_checks`), mai l'adapter e mai un tool."""
         return []
 
 

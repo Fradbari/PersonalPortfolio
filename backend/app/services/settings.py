@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.ai import model_checks
 from app.ai.models import AUTO_MODEL, MODEL_ALLOWLIST
 from app.config import settings as app_settings
 from app.db import SessionLocal
@@ -49,12 +50,15 @@ _UNLISTED_AI_MODEL_MESSAGE = (
 
 def validate_ai_model(name: object) -> str:
     """Ritorna `name` se ammesso, altrimenti `ValueError` con messaggio fisso (mai il valore
-    ricevuto). Il router `/settings` lo mappa a 422. Ammessi (ADR-0040 p.12): `auto` e i nomi
-    dell'allowlist; un nome ben formato ma fuori elenco e' rifiutato in scrittura. Un valore gia'
-    salvato fuori elenco non passa da qui e resta in uso (la lettura non valida)."""
+    ricevuto). Il router `/settings` lo mappa a 422. Ammessi (ADR-0040 p.12 e p.13): `auto`, i nomi
+    del seed (`MODEL_ALLOWLIST`) e quelli ammessi dalla verifica (`model_checks`, file accanto al DB);
+    un nome ben formato ma fuori elenco e' rifiutato in scrittura. Letto SENZA rete: l'elenco vivo di
+    Google non si interroga in scrittura (ADR-0040 p.11), quindi un modello ammesso e poi sparito da
+    Google si puo' ancora salvare; la prima domanda lo scopre. Un valore gia' salvato fuori elenco non
+    passa da qui e resta in uso (la lettura non valida)."""
     if not isinstance(name, str) or _AI_MODEL_RE.fullmatch(name) is None:
         raise ValueError(_INVALID_AI_MODEL_MESSAGE)
-    if name != AUTO_MODEL and name not in MODEL_ALLOWLIST:
+    if name != AUTO_MODEL and name not in model_checks.allowed_models(MODEL_ALLOWLIST):
         raise ValueError(_UNLISTED_AI_MODEL_MESSAGE)
     return name
 

@@ -120,7 +120,9 @@ def test_endpoint_returns_the_intersection_and_a_null_message(monkeypatch):
     resp = client.get("/ai/models")
 
     assert resp.status_code == 200
-    assert resp.json() == {"models": ["gemini-3.5-flash-lite"], "message": None}
+    # T8f (ADR-0040 p.13), eccezione dichiarata: la risposta guadagna `new_candidates` (qui vuoto: gli
+    # altri nomi elencati non sono candidati). Il resto dell'aspettativa e' invariato.
+    assert resp.json() == {"models": ["gemini-3.5-flash-lite"], "new_candidates": [], "message": None}
     assert _KEY not in resp.text
 
 
@@ -139,6 +141,7 @@ def test_endpoint_with_failing_listing_keeps_the_fixed_message(monkeypatch):
     assert resp.status_code == 200
     assert resp.json() == {
         "models": [],
+        "new_candidates": [],  # T8f (ADR-0040 p.13): eccezione dichiarata, la risposta guadagna la chiave
         "message": "Elenco dei modelli non disponibile in questo momento.",
     }
     assert "TESTO-ECCEZIONE" not in resp.text
