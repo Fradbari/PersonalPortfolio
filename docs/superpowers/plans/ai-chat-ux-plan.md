@@ -825,6 +825,98 @@ frontend/package-lock.json` vuoto; ricostruita **solo** l'immagine `:aiux`; doma
 `auto` lasciato su 8001. Review con il tool `Agent`, `model: "opus"`, sola lettura, sul diff di T8e:
 Critical e Important corretti, Minor in R-61.
 
+### T8f — Elenco modelli che si aggiorna da Google, con verifica a un clic [ai-agent + react-ui-agent]
+
+ADR-0040 p.13; chiude R-62. Nasce dalla chiusura di T8e: l'elenco è una costante (`MODEL_ALLOWLIST`) e
+un modello nuovo di Google (o uno oggi sovraccarico che torna sano) entra solo con una modifica del
+codice. L'API non espone il piano gratuito: l'unica prova è chiamare il modello. Una sola task, due
+metà: backend (ai-agent) poi frontend (react-ui-agent). **Nessuno schema, nessuna dipendenza, nessuna
+revision Alembic** (`alembic heads` = `0008`); chiavi di `/settings` ancora otto; default di produzione
+(`gemini-3.1-flash-lite`) **non cambia**; `test_clock.py` non si tocca.
+
+**Design (ordine dell'utente, vincolante)**
+
+- **A. Candidati**: i nomi di `client.models.list()` che la regola di `models.py` riconosce: famiglie
+  `flash` e `flash-lite`, anche `-preview`, versione ≥ 3. Fuori: 2.5, `-latest`, Pro, `gemini-4-*` con
+  nome in codice, `customtools`, `transcribe`, `live`, `tts`, `image`, non di testo. La regola è **una
+  sola** (un'espressione regolare chiusa su `gemini-<versione>-flash[-lite][-preview]`: ogni altro
+  suffisso la rende falsa, quindi non serve un elenco di parole vietate), in `models.py`, con test.
+- **B. Seed**: `MODEL_ALLOWLIST` attuale (due modelli). L'app funziona anche senza verifiche.
+- **C. Verifica a un clic, mai su un GET**: `POST /ai/models/verify` sonda in sequenza i soli candidati
+  non in seed e senza esito definitivo (nuovi o "da riprovare"). Sonda = quella a due passaggi di T8e
+  (tool finto; poi il risultato nella forma esatta dell'adapter, stesso codice del loop). Esiti:
+  **ammesso**; **escluso** (400, 403, 404, 429 con quota zero); **da riprovare** (503, timeout, altri
+  429, e ogni caso non classificato: nessuna chiamata di funzione al passo 1, testo vuoto al passo 2,
+  eccezione sconosciuta). Scadenza globale della richiesta (120 s, `timeout=min(30, residuo)` per
+  chiamata); i candidati non raggiunti dalla scadenza risultano "da riprovare" e **non** vengono
+  persistiti. Risposta: solo nome ed esito, mai testo d'eccezione.
+- **D. Persistenza senza schema**: `ai_model_checks.json` nella cartella del DB (`Path(settings.db_path).parent`,
+  mai un percorso scritto a mano). Scrittura atomica (file temporaneo nella stessa cartella +
+  `os.replace`). Contenuto: nome, esito, data. Assente, illeggibile, di forma errata → "nessuna
+  verifica", mai un errore; voci con nome che non passa la regola A o esito sconosciuto → ignorate.
+- **E. Elenco selezionabile** = (seed ∪ ammessi) ∩ `models.list`. `GET /ai/models` aggiunge
+  `"new_candidates"`: i soli nomi dei candidati non in seed e senza esito definitivo (assenti dal file
+  o "da riprovare"); ordinati. Nessuna sonda su un GET.
+- **F. Catena di `auto`** calcolata da (seed ∪ ammessi): 1) stabili non-lite, versione decrescente;
+  2) preview non-lite; 3) lite, prima gli stabili. Con il solo seed il risultato è identico alla catena
+  di T8e (`gemini-3-flash-preview` → `gemini-3.5-flash-lite`). Regole di ripiego di T8c/T8e invariate.
+- **G. Validazione di `ai_model`**: `auto` oppure un nome di (seed ∪ ammessi); il valore già salvato
+  resta in uso.
+- **H. `/impostazioni`**: sotto il campo Modello, se `new_candidates` non è vuoto, una riga "Nuovi modelli
+  Google: …" con il pulsante "Verifica modelli"; attesa visibile; esito per modello al termine. Nessun
+  nuovo pannello (regola 6).
+
+**Interpretazioni dichiarate** (nessuna contrasta col codice; l'utente le conferma o le corregge)
+
+1. **G senza rete**: l'enunciato "un modello dell'elenco selezionabile" si legge come (seed ∪ ammessi)
+   **senza** l'intersezione con `models.list`, perché ADR-0040 p.11 vieta le chiamate al provider in
+   scrittura e un PUT offline non deve fallire. Costo: un modello ammesso e poi sparito da Google si può
+   salvare; la prima domanda lo scopre col 404 e, con `auto`, passa al successivo (T8e).
+2. **Catena senza `models.list` per domanda**: come in T8e (nessuna richiesta in più); un modello
+   sparito lo scopre il 404/ripiego. La catena legge il file a ogni domanda (poche righe).
+3. **Esclusi persistenti**: un "escluso" non si riprova da solo (il costo di riprovarlo a ogni clic è
+   una chiamata sprecata per modello); per riprovarlo si cancella il file.
+4. **429 "quota zero"** = il testo dell'errore del provider contiene `limit: 0` (letto solo
+   internamente, mai restituito); se non si riconosce, è "da riprovare" (escludere per errore è
+   permanente, riprovare no).
+5. **"Da riprovare" persistito** con la sua data, ma conta come "non verificato" in `new_candidates`.
+
+**Backend**
+1. `models.py`: `parse_candidate(name)`, `is_candidate(name)`, `auto_chain(names)`;
+   `AUTO_CHAIN = auto_chain(MODEL_ALLOWLIST)` resta come costante derivata (catena del solo seed).
+   Nessun import dall'app.
+2. Nuovo `model_checks.py`: `checks_path()`, `load_checks()`, `save_checks()` (atomico),
+   `admitted_models()`, `selectable_names(listed)`, `new_candidates(listed)`. Importa solo `config` e
+   `models`.
+3. `provider.py`: `ModelOverview(models, new_candidates)` e `models_overview()` non astratto (default:
+   `list_models()` e nessun candidato: i fake dei test restano validi); `probe_model(name)` e
+   `list_candidates()` non astratti (default: `AIProviderError`/vuoto).
+4. `gemini.py`: `list_models()` = `models_overview().models`, un solo `models.list`; `probe_model()` con
+   l'helper `_function_result_item` condiviso col loop; `answer()` usa `auto_chain(seed ∪ ammessi)`.
+5. `routers/ai.py`: `GET /ai/models` ritorna `{"models", "new_candidates", "message"}`;
+   `POST /ai/models/verify` ritorna `{"results": [{"model", "outcome"}], "message": …}`. Non configurato →
+   stesso messaggio fisso del GET, 200.
+6. `services/settings.py`: `validate_ai_model` accetta `auto` o un nome di (seed ∪ ammessi).
+
+**Frontend**: `Settings.tsx` + tipo `AiModelsResponse` (campo `new_candidates`), riga e pulsante sotto il
+campo Modello, `useMutation` su `POST /ai/models/verify`, invalidazione della query dei modelli a fine
+verifica.
+
+**Test (mockati, nessuna chiamata reale)**: nuovo `backend/tests/test_ai_model_discovery.py` (filtro dei
+nomi; unione e intersezione; ordine della catena; esiti della sonda; file assente/corrotto/di forma
+errata; scrittura atomica; validazione; nessuna sonda su un GET; nessun testo d'eccezione nelle
+risposte). **Eccezioni dichiarate a test esistenti** (ciascuna per un'aspettativa o un helper): in
+`test_ai_model_allowlist.py` e `test_ai_models_endpoint.py` il JSON esatto di `GET /ai/models` guadagna
+`new_candidates`; una fixture `autouse` nel `conftest.py` esistente isola il file di verifica sotto una
+cartella temporanea (altrimenti un test dipenderebbe dal disco dell'host).
+
+Verifica: suite backend → 0 failed, 2 skipped; `alembic heads` `0008`; `npm run build`, `npx oxlint`
+(solo l'avviso noto di `theme-provider.tsx:148`); `package.json` e lock invariati; `git grep -i patrimon` = 0.
+Ricostruita **solo** l'immagine `:aiux`, con controllo di porta (solo 8001) e volumi (anche `/secrets`)
+sotto la scratch. Dal vivo su 8001: `GET /ai/models`, **una sola** `POST /ai/models/verify`, di nuovo
+`GET`, poi "quanto ho speso a settembre 2026?" con `ai_model=auto` (atteso <importo>). Review con il
+tool `Agent`, `model: "opus"`, sola lettura, sul diff T8f: Critical e Important corretti, Minor in R-62.
+
 ### CP — checkpoint umano
 
 Sullo stack `pp-aiux` (8001), mai sullo stack di produzione; override con `AI_PROVIDER` vuoto, DB
@@ -1147,3 +1239,4 @@ Ogni voce ha un solo esito: **chiusa** (con il commit), **aperta** assegnata a u
 | R-59 | passo 6 del CP, 2026-11-29 | **Il 502 mostrato all'utente dice "timeout" anche quando la causa è un 503 di Google.** `gemini.py:232` incapsula l'eccezione nel testo (`chiamata al provider Gemini fallita o risposta in forma inattesa: {exc}`) e `routers/ai.py:52` lo passa a `detail` dopo `redact`: l'utente legge "Request timed out. This is a client-side timeout. You can increase the timeout by setting the `timeout` argument…", un suggerimento tecnico inutile e fuorviante (il sovraccarico era del provider, 503/504) | `backend/app/ai/providers/gemini.py:232`, `backend/app/routers/ai.py:52` | **T8c [ai-agent], insieme a R-58** | Decisione dell'utente del 2026-11-29 (ADR-0040 p.10): 503 con messaggio fisso "Servizio AI momentaneamente non disponibile, riprova tra poco." per 408/429/5xx/timeout/connessione; 504 con testo distinto per la scadenza globale; ogni altro errore dell'adapter con messaggio fisso senza testo d'eccezione; dettaglio tecnico solo nel log. Il ramo `AIProviderError` generico del router non cambia, quindi i test esistenti (`timeout simulato`, sentinella redatta) restano intatti **Chiusa dal commit `53e740d`**: 503/504 con messaggi fissi, nessun testo d'eccezione nelle risposte (la review opus ha confermato che nessun nuovo codice alimenta `redact(str(exc))`) | chiusa |
 | R-60 | ordine dell'utente del 2026-11-29 (prova dal browser) | **Modello Gemini non selezionabile dall'utente**: con il provider sovraccarico non c'è modo di provare un altro modello senza modificare `.env` e ricostruire. Serve la chiave `ai_model` in `/settings` (ottava), `GET /ai/models` di sola consultazione e il campo "Modello" in `/impostazioni`; default invariato | `backend/app/services/settings.py`, `backend/app/ai/providers/gemini.py`, `backend/app/routers/ai.py`, pagina `/impostazioni` | **T8d [ai-agent + react-ui-agent]** | test di precedenza DB > env > default, cambio effettivo alla domanda successiva, 422 su nome non valido, `GET /ai/models` con provider finto e assente; elenco chiavi 7 → 8 (unica modifica a un test esistente) **Chiusa dai commit `fef9d63` (backend), `79164f0` e `d02c4d3` (pagina)**; il fix `d02c4d3` risponde alla review opus (I1 il form mandava sempre `ai_model` e con AI non configurata il 422 bloccava ogni salvataggio, I2 ogni salvataggio fissava il modello nel DB): ora `ai_model` parte nel PUT solo se non vuoto e diverso dal valore effettivo. Minori della review lasciati aperti: M3 un nome di modello inesistente (404) dà il 502 generico invece di un messaggio dedicato; M4 `_resolve_provider_for_models` legge `dependency_overrides`; M5 il 422 è attribuito al campo per prefisso del messaggio; l'elenco di `GET /ai/models` include anche modelli non di chat (`transcribe`, `nano-banana`) e modelli 2.5 che il formato attuale non supporta (R-25) | chiusa |
 | R-61 | ordine dell'utente del 2026-11-29 (prova dal browser dopo T8d) | **Elenco dei modelli troppo largo e nessuna alternativa automatica al sovraccarico**: `GET /ai/models` propone modelli non gratuiti, non provati o non adatti al formato, e con un 503 l'utente deve scegliere a mano un altro modello. Serve un elenco ristretto a modelli con riga gratuita e sonda a due passaggi riuscita, e il valore `auto` (catena con passaggio al successivo solo sulla prima chiamata e solo per 503/429/modello non trovato) | `backend/app/ai/models.py` (nuovo), `backend/app/ai/providers/gemini.py`, `backend/app/ai/provider.py`, `backend/app/routers/ai.py`, `backend/app/services/settings.py`, pagine `/impostazioni` e `/assistente-ai` | **T8e [ai-agent + react-ui-agent]** (ADR-0040 p.12) | test mocked di `test_ai_model_auto.py` e `test_ai_model_allowlist.py`; prova dal vivo su 8001 con `ai_model=auto` | **chiuso** (7c5dea8 backend, ee70106 frontend, f8fcf89 fix review). Dal vivo su 8001 con `auto`: "quanto ho speso a settembre 2026?" → <importo> in 4,0-4,8 s, `model` = `gemini-3.5-flash-lite` (il log mostra il passaggio da `gemini-3-flash-preview`, sovraccarico); una prova isolata con entrambi sovraccarichi → 503 fisso in 2,5 s. Review opus: 0 Critical, 2 Important, 6 Minor. **I1 corretto**: un 404 in coda a una catena già percorsa per errori di ripiego dava l'errore generico (502) invece del 503 fisso; ora `AIProviderUnavailable`, con test (e un test che il 404 con modello esplicito resta generico). **I2 non corretto, dichiarato**: con `GET /ai/models` non disponibile il menu offre solo "Automatico" e il valore in uso (il campo di testo libero è tolto: con l'allowlist in scrittura un nome digitato a mano sarebbe quasi sempre rifiutato); "Automatico" resta la scelta consigliata. Minor corretti: M2 (il log di scadenza riporta il modello), M3 (etichetta "Modello:" solo sull'ultimo messaggio dell'assistente), M4 (i test su 504/timeout/400/401/403/forma inattesa verificano la classe d'errore esatta), M5 (test sul messaggio esatto del ramo "fuori elenco"; nota: il regex di formato accetta maiuscole e una lettera, quindi quei casi arrivavano già al controllo dell'allowlist), M6 (`model=model` nel return coerente). **M1 lasciato**: il ripiego scatta per ogni 5xx tranne 504, come nel testo di ADR-0040 p.12 (la formulazione "solo 503" del prompt è la forma ristretta dello stesso criterio). Suite: 937 passed, 2 skipped |
+| R-62 | ordine dell'utente del 2026-11-30 (dopo T8e) | **L'elenco dei modelli è una costante di codice**: un modello nuovo di Google, o uno oggi sovraccarico che torna sano, entra solo con una modifica del codice e una nuova sonda a mano. L'API non espone il piano gratuito; l'unica prova è chiamare il modello. Serve rilevamento automatico dei candidati da `models.list`, verifica a un clic (mai su un GET), persistenza senza schema, catena di `auto` calcolata | `backend/app/ai/models.py`, `backend/app/ai/model_checks.py` (nuovo), `backend/app/ai/providers/gemini.py`, `backend/app/ai/provider.py`, `backend/app/routers/ai.py`, `backend/app/services/settings.py`, pagina `/impostazioni` | **T8f [ai-agent + react-ui-agent]** (ADR-0040 p.13) | test mockati di `test_ai_model_discovery.py`; prova dal vivo su 8001 (`GET`, una `POST /ai/models/verify`, `GET`, domanda con `auto`) | aperta |

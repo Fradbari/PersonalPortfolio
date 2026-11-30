@@ -2236,6 +2236,35 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
     (`test_ai_model_setting.py`: i casi che accettavano nomi arbitrari passano ai nomi dell'allowlist
     e ad `auto`); `test_clock.py` non si tocca. Costo accettato: il default di produzione sta fuori
     dall'elenco proposto finché non viene ri-provato.
+  - **p.13 — Elenco dei modelli che si aggiorna da Google, con verifica a un clic** (rettifica di
+    p.12, 2026-11-30; l'ADR resta `Proposed`). La costante di p.12 non vede i modelli nuovi di Google né
+    quelli oggi sovraccarichi che tornano sani; l'API non espone il piano gratuito, quindi l'unica
+    prova è chiamare il modello.
+    1. **Candidati**: i nomi di `client.models.list()` che una regola unica di `models.py` riconosce:
+       famiglie `flash` e `flash-lite`, anche `-preview`, versione ≥ 3. Fuori: 2.5, `-latest`, Pro,
+       `gemini-4-*` con nome in codice, `customtools`, `transcribe`, `live`, `tts`, `image`, non di testo.
+    2. **Seed** = `MODEL_ALLOWLIST` di p.12: l'app funziona anche senza alcuna verifica.
+    3. **Verifica**: `POST /ai/models/verify`, mai su un GET, sonda in sequenza solo i candidati non in
+       seed e senza esito definitivo, con la sonda a due passaggi di p.12. Esiti: ammesso; escluso (400,
+       403, 404, 429 con quota zero); da riprovare (503, timeout, altri 429, ogni caso non classificato).
+       Scadenza globale per la richiesta; risposta solo con nome ed esito, mai testo d'eccezione.
+    4. **Persistenza senza schema**: un file JSON piccolo accanto al DB (cartella ricavata da
+       `db_path`), scrittura atomica, solo nome, esito e data. Assente o corrotto = "nessuna verifica",
+       mai un errore.
+    5. **Elenco selezionabile** = (seed ∪ ammessi) ∩ `models.list`; `GET /ai/models` aggiunge
+       `new_candidates` (solo nomi dei candidati non verificati in modo definitivo).
+    6. **Catena di `auto`** calcolata da (seed ∪ ammessi): stabili non-lite per versione decrescente,
+       poi preview non-lite, poi lite (stabili per primi). Regole di ripiego di p.12 invariate.
+    7. **Validazione di `ai_model`**: `auto` oppure un modello di (seed ∪ ammessi); il valore già
+       salvato resta in uso. **Lettura dichiarata**: senza l'intersezione con `models.list`, perché p.11
+       vieta le chiamate al provider in scrittura.
+    8. `/impostazioni`: sotto il campo Modello, se ci sono candidati nuovi, una riga con i nomi e il
+       pulsante "Verifica modelli"; nessun nuovo pannello (ADR-0027).
+  - **Conseguenze di p.13**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto, nessun
+    tool nuovo. Un "escluso" non si riprova da solo (per riprovarlo si cancella il file). Costo
+    accettato: un modello ammesso e poi sparito da Google si può ancora salvare; la prima domanda lo
+    scopre col 404 e `auto` passa al successivo. Eccezione dichiarata a test esistenti: il JSON esatto di
+    `GET /ai/models` guadagna `new_candidates`.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 
