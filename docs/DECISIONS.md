@@ -1999,7 +1999,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0040 — Chat AI, livello minimo: risposta mai vuota, avviso parziale corretto, attesa visibile, markdown come dato non fidato (specializza ADR-0023 p.5, p.7, p.11 e ADR-0032; rettifica ADR-0019 p.4)
 
-- Status: Proposed — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25 (rettifica 2026-11-29, in coda)
+- Status: Accepted — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25 (accettata il 2026-11-30 alla chiusura del Blocco 2, con le rettifiche p.8-13 in coda; le righe "l'ADR resta `Proposed`" delle rettifiche sono la storia di quando furono scritte)
 - Piano: `docs/superpowers/plans/ai-chat-ux-plan.md`
 - Contesto: segnalato dall'utente: la chat sembra bloccata mentre lavora e a volte risponde vuoto.
   Causa verificata sul codice: l'adapter Gemini (`app/ai/providers/gemini.py`,
@@ -2300,6 +2300,20 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
     fino a 10 s dentro la scadenza della domanda; se la chiamata fallisce si usa la catena del file senza
     intersezione (registrato solo nel log); il ripiego sui modelli di base esclusi scrive un avviso nel log
     con i soli nomi, ma non lo mostra all'utente.
+- **Chiusura (2026-11-30, T9 del Blocco 2): ADR `Accepted`.** Rettifiche in vigore, in ordine: p.8 data
+  corrente nel prompt · p.9 fuso `timezone` e `services/clock.py` · p.4 esteso e rettificato (esito
+  sempre visibile, limite di pagina, arrivo tardivo) · p.10 tempi del server (un tentativo, scadenza
+  globale 150 s, messaggi fissi 503/504) · p.11 modello selezionabile e `GET /ai/models` · p.12
+  allowlist e `auto` · p.13 elenco da Google con "Verifica modelli" e relativa rettifica T8f-ter. Il
+  p.5 (markdown) e il p.7 (streaming) restano evoluzioni citate, non realizzate. Limiti noti accettati
+  alla chiusura, tutti Minor della review di T8f-ter: **M3** il testo della pagina per un escluso con
+  risposta temporanea ("riprova più tardi") non distingue il caso; **M4** in `auto` una `models.list` per
+  domanda, fino a 10 s dentro la scadenza della domanda (non si introduce una cache breve: una cache
+  rimanderebbe l'effetto di una verifica e aggiungerebbe stato da invalidare); **M5** il ripiego sui
+  modelli di base esclusi e il ripiego senza intersezione sono visibili solo nel log. Il piano di
+  `ai-chat-ux` chiude R-25 come "parziale accettata": la forma della chiamata finale è verificata dal
+  vivo, il percorso del limite è coperto da test, il modello può parallelizzare i tool. Il "Prompt di
+  ripresa" in `docs/ARCHITECTURE.md` riporta lo stato.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

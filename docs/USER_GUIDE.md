@@ -506,7 +506,8 @@ tre variabili:
 - `AI_API_KEY` — la tua chiave personale del provider scelto, ottenibile dal sito del provider
   stesso;
 - `AI_MODEL` — l'identificativo del modello (es. una linea "flash-lite"), con un default già
-  proposto in `.env.example`.
+  proposto in `.env.example`. Una volta attiva la funzione, il modello si sceglie anche da
+  **Impostazioni** (vedi «Scegliere il modello», sotto): la scelta salvata lì vale più di `AI_MODEL`.
 
 La chiave è **tua**: il progetto non fornisce né usa una chiave propria, e la spesa/uso del
 provider è a tuo carico secondo le condizioni d'uso che accetti registrandoti. Se `AI_PROVIDER` è
@@ -519,6 +520,78 @@ Dal menu apri la pagina **Assistente AI** (`/assistente-ai`). Scrivi la domanda 
 e premi "Chiedi". Dentro una conversazione puoi fare domande di seguito ("e il mese prima?"): le
 ultime coppie domanda/risposta vengono rinviate al provider insieme alla nuova domanda, così il
 contesto non va ripetuto. Per cambiare argomento premi "Nuova conversazione".
+
+### Mentre aspetti la risposta
+
+Una domanda può richiedere da pochi secondi a un paio di minuti, perché l'assistente può leggere i
+dati in più passaggi. Finché aspetti vedi la domanda, un contatore dei secondi e una frase che
+cambia con il tempo ("Analisi in corso…", poi "Sto ancora lavorando…", "Le domande ampie richiedono
+più passaggi…" e così via). Una piccola indicazione compare anche nel menu laterale, quindi puoi
+cambiare pagina: la risposta arriva comunque e la ritrovi in **Assistente AI**. Finché una domanda è
+in corso il pulsante "Chiedi" è disabilitato in tutta l'app, così non se ne avviano due insieme.
+
+Ogni domanda finisce con un esito visibile, mai in silenzio:
+
+- **Risposta**: compare sotto la domanda, con il nome del modello che l'ha data.
+- **«Servizio AI momentaneamente non disponibile, riprova tra poco.»** (errore 503): il provider è
+  sovraccarico o non raggiungibile in questo momento. Non è un difetto dell'app né dei tuoi dati:
+  riprova fra poco, oppure scegli "Automatico" (vedi sotto).
+- **«La domanda ha superato il tempo massimo di attesa…»** (errore 504): il server si è fermato dopo
+  circa due minuti e mezzo. Riprova, anche con una domanda più stretta (per esempio un solo mese).
+- **«Nessuna risposta entro 3 minuti…»**: la pagina smette di aspettare. Il testo della domanda torna
+  nel campo e puoi rifarla; se la risposta arriva dopo, compare un avviso che dice di non rifarla e
+  un link per aprire la conversazione.
+
+### Data e fuso orario
+
+A ogni domanda l'app dice al provider **la data di oggi e il giorno della settimana**, calcolati nel
+tuo fuso orario, così "questo mese" o "ieri" significano ciò che intendi tu. Non viene inviato altro
+della tua ora o della tua posizione. Il fuso si cambia da **Impostazioni** → «Data e ora» → «Fuso
+orario» (nome IANA, per esempio `Europe/Rome`, che è il valore predefinito); un nome non valido viene
+rifiutato con un messaggio accanto al campo e non viene salvato. Vale dalla domanda successiva e anche
+per la finestra della dashboard.
+
+### Scegliere il modello
+
+In **Impostazioni** → «AI» il menu «Modello» propone:
+
+- **Automatico** (consigliato): prova i modelli gratuiti in ordine e passa al successivo se quello
+  in uso è sovraccarico o non risponde. Per ogni risposta la pagina mostra quale modello ha risposto.
+- un modello preciso dell'elenco: l'app usa sempre e solo quello. Il modello in uso è indicato con
+  «(in uso)» anche se nel frattempo è uscito dall'elenco.
+- i modelli nuovi scoperti presso Google, mostrati in fondo come **«(da verificare)»** e non
+  selezionabili finché non superano la verifica.
+
+**In produzione l'elenco parte dai soli modelli di base**: gli altri modelli di Google entrano nel
+menu solo con «Verifica modelli», mai in automatico.
+
+**«Verifica modelli»** ricontrolla, con una breve prova ciascuno, tutti i modelli elencati da
+Google. Dopo la verifica una riga riassume gli esiti e ogni modello ha il suo testo:
+
+- **aggiunto all'elenco**: un modello nuovo che risponde entra nel menu e nella catena di
+  "Automatico" (anche uno prima escluso che è tornato disponibile);
+- **confermato, resta nell'elenco**: già in elenco e ancora funzionante;
+- **non più utilizzabile, tolto dall'elenco**: Google lo rifiuta in modo definitivo (non esiste più, o
+  non è utilizzabile con questo piano o con l'app); esce dal menu e da "Automatico", anche se era di
+  base;
+- **nessuna risposta, mantenuto**: un modello già in elenco che in questo momento non risponde
+  (servizio sovraccarico) resta dov'è;
+- **Google non ha risposto (servizio sovraccarico): riprova più tardi**: un modello nuovo che non ha
+  risposto resta "da verificare".
+
+La verifica **consuma quota** del tuo piano (alcune chiamate di prova per ogni modello): usala di rado, quando cerchi
+un modello nuovo o dopo un periodo di disservizi. Può durare fino a circa due minuti: non chiudere la
+pagina. Una sola verifica alla volta; se ne parte una seconda, risponde subito che una è già in
+corso. Gli esiti si salvano in un file nei dati dell'app (non nel database né nel repository).
+
+### Piano gratuito: cosa aspettarsi
+
+Con una chiave del piano **gratuito** di Google le quote dei modelli "Flash" sono basse e il
+provider è spesso sovraccarico nelle ore di punta: gli errori 503 di cui sopra sono normali, e
+"Automatico" serve proprio a questo. Inoltre, per i servizi **non a pagamento** i dati inviati al
+provider (le tue domande e i risultati letti dal database) sono soggetti ai termini di Google per quei
+servizi, che possono prevederne l'uso per migliorare i loro prodotti: se non ti sta bene, usa una
+chiave a pagamento o lascia l'assistente disattivato. Vedi anche la «Nota privacy» più sotto.
 
 ### Conversazioni e storico
 
@@ -535,8 +608,9 @@ sinistra, con titolo e data dell'ultimo messaggio:
   (dettagli in [SECURITY.md](SECURITY.md)).
 - Se una conversazione non esiste più (per esempio dopo un restore da un backup precedente) compare
   un avviso e parte una conversazione nuova.
-- Se la risposta riporta "potrebbe essere parziale", i dati letti sono stati troncati: controlla la
-  traccia dei tool prima di fidarti del numero.
+- Se compare l'avviso «Risposta parziale: raggiunto il limite di passaggi di analisi», l'assistente
+  ha esaurito i passaggi concessi e risponde con quello che ha letto fin lì: restringi la domanda e
+  controlla gli strumenti usati prima di fidarti del numero.
 
 **Quanta memoria ha.** Il numero di coppie rinviate a ogni domanda si regola da **Impostazioni**
 (`/impostazioni`, voce «Turni massimi di cronologia», default 6; `0` = nessuna memoria, ogni domanda
@@ -562,10 +636,11 @@ Esempi di domande realistiche:
 - "Quali sono le categorie di spesa più alte del 2026?"
 - "Trovami le transazioni sopra i 200 euro sul conto corrente a gennaio."
 
-### La traccia dei tool: perché è sempre mostrata
+### La traccia dei tool: perché è sempre disponibile
 
-Sotto la risposta trovi sempre un riquadro "Tool utilizzati", con il nome di ogni tool chiamato,
-gli argomenti (filtri) usati e un riassunto del risultato. Non è un dettaglio tecnico opzionale:
+Sotto la risposta trovi sempre la voce «Strumenti usati (N)», **chiusa** per non occupare spazio:
+cliccala per aprirla e vedere il nome di ogni tool chiamato, gli argomenti (filtri) usati e un
+riassunto del risultato. Non è un dettaglio tecnico opzionale:
 i modelli linguistici possono sbagliare l'aritmetica o interpretare male un filtro, quindi ogni
 numero che vedi in risposta deve restare **ricontrollabile** — puoi verificare da quali dati e con
 quali filtri è stata costruita la risposta, invece di doverti fidare a scatola chiusa.
@@ -584,7 +659,8 @@ Quando invii una domanda, il backend può interrogare il database e passare i ri
 provider AI per costruire la risposta. Questi risultati possono includere le **note libere che hai
 scritto tu** nei campi commento e tag delle transazioni (utile per rispondere a domande tipo
 "quanto ho speso per il regalo di X", ma può contenere dettagli personali). Questo invio avviene
-**solo quando premi "Chiedi"**, mai in background o in automatico. Per il dettaglio completo su
+**solo quando premi "Chiedi"**, mai in background o in automatico (fa eccezione "Verifica modelli",
+che parla con Google solo quando la premi). Per il dettaglio completo su
 cosa esce dalla rete locale, verso chi e come rendere il flusso più restrittivo, vedi
 [SECURITY.md](SECURITY.md).
 
