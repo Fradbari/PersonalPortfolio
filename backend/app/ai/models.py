@@ -27,6 +27,11 @@ OUTCOME_ADMITTED = "admitted"  # la sonda a due passaggi e' riuscita: il modello
 OUTCOME_EXCLUDED = "excluded"  # 400/403/404, o 429 con quota zero: non utilizzabile sul piano gratuito
 OUTCOME_RETRY = "retry"  # 503, timeout, altri 429, caso non classificato: da riprovare
 OUTCOMES = (OUTCOME_ADMITTED, OUTCOME_EXCLUDED, OUTCOME_RETRY)
+# Esiti SOLO riportati da `POST /ai/models/verify`, mai scritti nel file (T8f-ter, ADR-0040 p.13):
+# "removed" = esito definitivo su un modello che era nell'elenco (si scrive come "excluded");
+# "kept" = nessuna risposta (503, timeout, altro 429) su un modello che era nell'elenco: resta com'e'.
+OUTCOME_REMOVED = "removed"
+OUTCOME_KEPT = "kept"
 
 # Seed: modelli proponibili all'utente anche senza verifiche (intersecati con `client.models.list()`
 # da `GET /ai/models`).

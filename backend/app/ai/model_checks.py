@@ -30,7 +30,10 @@ from app.ai.models import (
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
     OUTCOME_EXCLUDED,
+    OUTCOME_REMOVED,
+    OUTCOME_RETRY,
     OUTCOMES,
+    auto_chain,
     is_candidate,
 )
 from app.config import settings
@@ -75,12 +78,19 @@ def record_outcomes(outcomes: dict[str, str], now: datetime | None = None) -> bo
     unendole a quelle gia' valide. Ritorna True se il file e' stato scritto, False se la scrittura e'
     fallita (cartella assente, sola lettura, disco pieno, ...): mai un'eccezione, il chiamante lo dice
     all'utente. Il file vecchio resta intatto e nessun file temporaneo resta in giro. Si scartano le voci
-    il cui nome non e' un candidato o il cui esito e' sconosciuto."""
+    il cui nome non e' un candidato o il cui esito e' sconosciuto (T8f-ter: "kept" non si scrive;
+    "removed" si scrive come "excluded"). Un "da riprovare" non declassa mai un esito definitivo gia'
+    scritto (ammesso o escluso): un'assenza di risposta non dice nulla sul modello."""
     stamp = (now or datetime.now(timezone.utc)).isoformat()
     checks = load_checks()
     for name, outcome in outcomes.items():
-        if is_candidate(name) and outcome in OUTCOMES:
-            checks[name] = {"outcome": outcome, "at": stamp}
+        if outcome == OUTCOME_REMOVED:
+            outcome = OUTCOME_EXCLUDED
+        if not (is_candidate(name) and outcome in OUTCOMES):
+            continue
+        if outcome == OUTCOME_RETRY and checks.get(name, {}).get("outcome") in (OUTCOME_ADMITTED, OUTCOME_EXCLUDED):
+            continue
+        checks[name] = {"outcome": outcome, "at": stamp}
     payload = json.dumps({"version": _FILE_VERSION, "checks": checks}, ensure_ascii=False, indent=2, sort_keys=True)
 
     path = checks_path()
@@ -108,10 +118,16 @@ def admitted_models() -> list[str]:
     return sorted(name for name, entry in load_checks().items() if entry["outcome"] == OUTCOME_ADMITTED)
 
 
+def excluded_models() -> list[str]:
+    """Nomi con esito "escluso", ordinati."""
+    return sorted(name for name, entry in load_checks().items() if entry["outcome"] == OUTCOME_EXCLUDED)
+
+
 def allowed_models(seed: Iterable[str] = MODEL_ALLOWLIST) -> set[str]:
-    """Seed + ammessi: i modelli che l'app puo' usare e salvare in `ai_model`, senza chiamare Google
-    (la validazione in scrittura non fa rete, ADR-0040 p.11)."""
-    return set(seed) | set(admitted_models())
+    """(Seed + ammessi) meno gli esclusi: i modelli che l'app puo' usare e salvare in `ai_model`, senza
+    chiamare Google (la validazione in scrittura non fa rete, ADR-0040 p.11). T8f-ter: un esito
+    definitivo toglie anche un modello del seed (finche' una nuova verifica non lo riammette)."""
+    return (set(seed) | set(admitted_models())) - set(excluded_models())
 
 
 def selectable_names(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST) -> list[str]:
@@ -120,9 +136,10 @@ def selectable_names(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIS
 
 
 def new_candidates(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST) -> list[str]:
-    """Candidati da verificare: nomi elencati da Google che la regola riconosce, non nel seed e senza
-    esito definitivo (assenti dal file o "da riprovare"), ordinati. Un "ammesso" o un "escluso" non
-    compaiono: il primo e' gia' selezionabile, il secondo non si riprova da solo."""
+    """Candidati "da verificare" mostrati nella pagina: nomi elencati da Google che la regola riconosce,
+    non nel seed e senza esito definitivo (assenti dal file o "da riprovare"), ordinati. Un "ammesso" o un
+    "escluso" non compaiono (il primo e' gia' selezionabile). NB: non e' l'elenco delle sonde: la verifica
+    prova TUTTI i candidati elencati, vedi `verification_targets`."""
     seed_names = set(seed)
     checks = load_checks()
     definitive = (OUTCOME_ADMITTED, OUTCOME_EXCLUDED)
@@ -133,3 +150,28 @@ def new_candidates(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST)
         and name not in seed_names
         and checks.get(name, {}).get("outcome") not in definitive
     )
+
+
+def verification_targets(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST) -> list[str]:
+    """Modelli che `POST /ai/models/verify` prova (T8f-ter): TUTTI i candidati elencati da Google, anche
+    quelli del seed, gli ammessi e gli esclusi (e' l'unico modo di riprovare un escluso). Ordine, perche'
+    la scadenza globale taglia la coda: prima i modelli in uso (seed/ammessi, di solito rapidi e li' un
+    esito definitivo conta di piu'), poi i nuovi o "da riprovare", per ultimi gli esclusi; dentro ogni
+    gruppo l'ordine della catena di `auto`."""
+    allowed = allowed_models(seed)
+    excluded = set(excluded_models())
+    candidates = {name for name in set(listed) if is_candidate(name)}
+    in_use = candidates & allowed
+    stale = candidates & excluded
+    pending = candidates - in_use - stale
+    return [*auto_chain(in_use), *auto_chain(pending), *auto_chain(stale)]
+
+
+def auto_models(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST) -> tuple[str, ...]:
+    """Catena di `auto` per un elenco di Google dato (T8f-ter): (seed + ammessi - esclusi) ∩ elencati,
+    nell'ordine di `auto_chain`. Un modello assente dall'elenco non entra nella catena. Se resta vuota
+    ripiega sui modelli di base presenti nell'elenco, anche se esclusi (ultima risorsa); se mancano
+    anche quelli la catena e' vuota e il chiamante risponde con il messaggio fisso."""
+    listed_set = set(listed)
+    chain = auto_chain(allowed_models(seed) & listed_set)
+    return chain or auto_chain(set(seed) & listed_set)

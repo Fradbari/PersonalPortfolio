@@ -47,6 +47,8 @@ from app.ai.models import (
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
     OUTCOME_EXCLUDED,
+    OUTCOME_KEPT,
+    OUTCOME_REMOVED,
     OUTCOME_RETRY,
     auto_chain,
 )
@@ -375,15 +377,29 @@ class GeminiProvider(AIProvider):
         return self.models_overview().models
 
     def verify_models(self) -> list[ModelVerdict]:
-        """Sonda IN SEQUENZA i candidati nuovi o "da riprovare" (ADR-0040 p.13, C), nell'ordine della
-        catena di `auto` (il piu' utile per primo: la scadenza taglia i meno utili). Scadenza globale
-        `VERIFY_DEADLINE_SECONDS`; i candidati che non ci stanno risultano "da riprovare" con
-        `probed=False` (non vanno persistiti). Nessuna scrittura qui: il router persiste. Errore
-        dell'elenco -> `AIProviderUnavailable` senza testo."""
+        """Sonda IN SEQUENZA TUTTI i candidati elencati da Google (ADR-0040 p.13, C; T8f-ter): nuovi, da
+        riprovare, ammessi, esclusi e modelli di base. Ordine di `verification_targets` (in uso, poi nuovi,
+        poi esclusi: la scadenza taglia la coda). Scadenza globale `VERIFY_DEADLINE_SECONDS`; i candidati
+        che non ci stanno risultano "da riprovare" con `probed=False` (non vanno persistiti).
+
+        Esito riportato per un modello che era GIA' nell'elenco (seed non escluso o ammesso): un esito
+        definitivo diventa "removed" (esce da menu e catena), un esito temporaneo diventa "kept" (resta:
+        il sovraccarico di Google e' transitorio, `auto` lo salta). Per un modello fuori dall'elenco
+        restano gli esiti della sonda. Nessuna scrittura qui: il router persiste. Errore dell'elenco ->
+        `AIProviderUnavailable` senza testo."""
         deadline = self._clock() + VERIFY_DEADLINE_SECONDS
         client, listed = self._listing()
-        to_probe = auto_chain(model_checks.new_candidates(listed, MODEL_ALLOWLIST))
-        return [self._probe_model(client, name, deadline) for name in to_probe]
+        in_use = model_checks.allowed_models(MODEL_ALLOWLIST)
+        verdicts: list[ModelVerdict] = []
+        for name in model_checks.verification_targets(listed, MODEL_ALLOWLIST):
+            verdict = self._probe_model(client, name, deadline)
+            if name in in_use and verdict.probed:
+                if verdict.outcome == OUTCOME_EXCLUDED:
+                    verdict = ModelVerdict(name, OUTCOME_REMOVED)
+                elif verdict.outcome == OUTCOME_RETRY:
+                    verdict = ModelVerdict(name, OUTCOME_KEPT)
+            verdicts.append(verdict)
+        return verdicts
 
     def _probe_model(self, client: Any, name: str, deadline: float) -> ModelVerdict:
         """Sonda a due passaggi di un modello (la stessa di T8e, ADR-0040 p.12): 1) prompt con un tool
@@ -462,6 +478,27 @@ class GeminiProvider(AIProvider):
             return None
         return min(self.REQUEST_TIMEOUT_SECONDS, remaining)
 
+    def _auto_chain(self, client: Any) -> tuple[str, ...]:
+        """Catena di `auto` per UNA domanda (ADR-0040 p.13, F; T8f-ter). Con l'elenco di Google (una
+        `models.list`, 10 s al massimo, dentro la scadenza della domanda) la catena e'
+        (seed + ammessi - esclusi) ∩ elencati: un modello ritirato da Google non costa piu' un 404 a ogni
+        domanda. Catena vuota -> modelli di base presenti nell'elenco; se mancano anche quelli, messaggio
+        fisso di "non disponibile". Elenco non ottenibile o vuoto (rete, forma inattesa): nessuna
+        informazione, quindi la catena del file senza intersezione (quella di prima), mai un errore per
+        questo: la domanda puo' funzionare lo stesso."""
+        try:
+            listed = self._listed_names(client)
+        except Exception as exc:  # noqa: BLE001 - solo per il log (classe e stato), mai il testo
+            _classify_provider_exception(exc)
+            listed = []
+        if not listed:
+            return auto_chain(model_checks.allowed_models(MODEL_ALLOWLIST)) or AUTO_CHAIN
+        chain = model_checks.auto_models(listed, MODEL_ALLOWLIST)
+        if not chain:
+            logger.warning("Catena di `auto` vuota: nessun modello utilizzabile nell'elenco di Google")
+            raise AIProviderUnavailable(_UNAVAILABLE_ERROR_MESSAGE)
+        return chain
+
     def answer(self, question: str, session, history: list[ChatTurn] | None = None) -> AIAnswer:
         # La scadenza globale si fissa all'ingresso (ADR-0040 p.10), prima di qualsiasi lavoro.
         deadline = self._clock() + ASK_DEADLINE_SECONDS
@@ -471,13 +508,10 @@ class GeminiProvider(AIProvider):
         # Con `auto` (ADR-0040 p.12) la catena e' fissa per la domanda; il passaggio al modello
         # successivo vale solo sulla prima chiamata (vedi il loop). Con un modello esplicito la catena
         # ha un solo elemento. La catena di `auto` e' calcolata da seed + modelli ammessi dalla verifica
-        # (ADR-0040 p.13, F), con il file riletto a ogni domanda (poche righe, nessuna rete in piu');
-        # con il solo seed e' la catena di T8e. Mai vuota: ripiego sulla catena del seed.
+        # meno gli esclusi, intersecati con l'elenco di Google (ADR-0040 p.13, F; T8f-ter): vedi `_auto_chain`.
         configured_model = self._effective_model(session)
         if configured_model == AUTO_MODEL:
-            chain: tuple[str, ...] = (
-                auto_chain(model_checks.allowed_models(MODEL_ALLOWLIST)) or AUTO_CHAIN
-            )
+            chain: tuple[str, ...] = self._auto_chain(client)
         else:
             chain = (configured_model,)
         model_index = 0

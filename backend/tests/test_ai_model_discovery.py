@@ -29,6 +29,8 @@ from app.ai.models import (
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
     OUTCOME_EXCLUDED,
+    OUTCOME_KEPT,
+    OUTCOME_REMOVED,
     OUTCOME_RETRY,
     auto_chain,
     is_candidate,
@@ -267,10 +269,52 @@ def test_selectable_is_seed_union_admitted_intersected_with_the_listing_and_sort
     assert model_checks.selectable_names(listed) == sorted([_NEW_STABLE, _SEED_LITE])
 
 
-def test_selectable_keeps_a_seed_model_even_if_the_file_says_excluded():
+def test_selectable_drops_a_seed_model_when_the_file_says_excluded_t8f_ter():
+    """T8f-ter (rettifica di T8f): un esito definitivo toglie anche un modello di base."""
     model_checks.record_outcomes({_SEED_LITE: OUTCOME_EXCLUDED}, now=_NOW)
 
-    assert model_checks.selectable_names([_SEED_LITE]) == [_SEED_LITE]
+    assert model_checks.selectable_names([_SEED_LITE, _SEED_PREVIEW]) == [_SEED_PREVIEW]
+    assert _SEED_LITE not in model_checks.allowed_models()
+
+
+def test_a_retry_never_downgrades_an_admitted_or_excluded_entry():
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED, _NEW_LITE: OUTCOME_EXCLUDED}, now=_NOW)
+
+    assert model_checks.record_outcomes({_NEW_STABLE: OUTCOME_RETRY, _NEW_LITE: OUTCOME_RETRY}, now=_NOW) is True
+
+    loaded = model_checks.load_checks()
+    assert loaded[_NEW_STABLE]["outcome"] == OUTCOME_ADMITTED
+    assert loaded[_NEW_LITE]["outcome"] == OUTCOME_EXCLUDED
+
+
+def test_removed_is_stored_as_excluded_and_kept_is_never_stored():
+    model_checks.record_outcomes({_SEED_LITE: OUTCOME_REMOVED, _NEW_STABLE: OUTCOME_KEPT}, now=_NOW)
+
+    assert model_checks.load_checks() == {_SEED_LITE: {"outcome": OUTCOME_EXCLUDED, "at": _NOW.isoformat()}}
+
+
+def test_verification_targets_are_all_listed_candidates_in_use_first_excluded_last():
+    model_checks.record_outcomes(
+        {_NEW_LITE: OUTCOME_EXCLUDED, "gemini-3.9-flash": OUTCOME_ADMITTED, _NEW_STABLE_2: OUTCOME_RETRY}, now=_NOW
+    )
+    listed = [_NEW_LITE, "gemini-3.9-flash", _NEW_STABLE_2, _NEW_STABLE, _SEED_LITE, _SEED_PREVIEW, "gemini-2.5-flash"]
+
+    # In uso (seed + ammessi): catena di `auto`; poi nuovi/da riprovare; poi gli esclusi. Mai i non candidati.
+    assert model_checks.verification_targets(listed) == [
+        "gemini-3.9-flash", _SEED_PREVIEW, _SEED_LITE, _NEW_STABLE_2, _NEW_STABLE, _NEW_LITE,
+    ]
+
+
+def test_auto_models_intersects_the_listing_and_falls_back_to_the_base_models_present():
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+
+    # Ammesso ma non elencato: fuori dalla catena. Seed non elencato: fuori.
+    assert model_checks.auto_models([_SEED_LITE, _NEW_STABLE_2]) == (_SEED_LITE,)
+    # Catena vuota (tutto escluso): ripiego sui modelli di base elencati, anche se esclusi.
+    model_checks.record_outcomes({_SEED_LITE: OUTCOME_EXCLUDED, _SEED_PREVIEW: OUTCOME_EXCLUDED}, now=_NOW)
+    assert model_checks.auto_models([_SEED_LITE, _NEW_STABLE_2]) == (_SEED_LITE,)
+    # Nemmeno quelli elencati: vuota.
+    assert model_checks.auto_models([_NEW_STABLE_2]) == ()
 
 
 def test_new_candidates_are_listed_candidates_not_in_seed_and_not_definitively_verified():
@@ -451,7 +495,7 @@ def _outcomes(provider) -> dict[str, str]:
 
 
 def test_a_healthy_new_model_is_admitted_with_the_two_step_probe_in_the_adapter_form(monkeypatch):
-    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE, _NEW_STABLE])
+    provider, client = _client_and_provider(monkeypatch, [_NEW_STABLE])
 
     verdicts = provider.verify_models()
 
@@ -475,7 +519,8 @@ def test_a_healthy_new_model_is_admitted_with_the_two_step_probe_in_the_adapter_
     assert step2["tools"] == step1["tools"] and step2["system_instruction"] == step1["system_instruction"]
 
 
-def test_only_new_candidates_are_probed_in_chain_order_never_the_seed_the_excluded_or_the_admitted(monkeypatch):
+def test_every_listed_candidate_is_probed_in_use_first_new_next_excluded_last_never_a_non_candidate(monkeypatch):
+    """T8f-ter: la verifica prova TUTTI i candidati elencati (seed, ammessi, esclusi, da riprovare, nuovi)."""
     model_checks.record_outcomes(
         {_NEW_LITE: OUTCOME_EXCLUDED, "gemini-3.9-flash": OUTCOME_ADMITTED, _NEW_STABLE_2: OUTCOME_RETRY}, now=_NOW
     )
@@ -486,18 +531,77 @@ def test_only_new_candidates_are_probed_in_chain_order_never_the_seed_the_exclud
 
     verdicts = provider.verify_models()
 
-    # Il "da riprovare" si riprova. Ordine = quello della catena di `auto` (il piu' utile per primo, cosi'
-    # la scadenza globale taglia i meno utili) e strettamente in sequenza: i due passaggi di un modello,
-    # poi il successivo.
-    assert [v.model for v in verdicts] == [_NEW_STABLE_2, _NEW_STABLE]
-    assert client.interactions.models == [_NEW_STABLE_2, _NEW_STABLE_2, _NEW_STABLE, _NEW_STABLE]
+    # Ordine: in uso (catena di `auto`), poi nuovi o da riprovare, poi gli esclusi; strettamente in
+    # sequenza (i due passaggi di un modello, poi il successivo). Il non candidato non si prova.
+    order = ["gemini-3.9-flash", _SEED_PREVIEW, _SEED_LITE, _NEW_STABLE_2, _NEW_STABLE, _NEW_LITE]
+    assert [v.model for v in verdicts] == order
+    assert client.interactions.models == [name for name in order for _ in (1, 2)]
+    assert all(v.outcome == OUTCOME_ADMITTED for v in verdicts)  # un modello escluso e sano rientra
 
 
-def test_no_new_candidates_means_no_probe_and_no_call(monkeypatch):
-    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE, _SEED_PREVIEW, "gemini-2.5-pro"])
+def test_no_listed_candidate_means_no_probe_and_no_call(monkeypatch):
+    provider, client = _client_and_provider(monkeypatch, ["gemini-2.5-pro", "gemini-3.5-flash-image"])
 
     assert provider.verify_models() == []
     assert client.interactions.calls == []
+
+
+def test_an_admitted_model_with_a_definitive_error_is_removed_and_stored_as_excluded(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    provider, _ = _client_and_provider(
+        monkeypatch, [_NEW_STABLE], respond=_by_model({_NEW_STABLE: _sdk_exc("NotFoundError", 404)})
+    )
+
+    assert _outcomes(provider) == {_NEW_STABLE: OUTCOME_REMOVED}
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [_sdk_exc("InternalServerError", 503), _sdk_exc("APITimeoutError"), _sdk_exc("RateLimitError", 429, "retry later")],
+)
+def test_an_admitted_model_with_a_temporary_error_is_kept(monkeypatch, exc):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    provider, _ = _client_and_provider(monkeypatch, [_NEW_STABLE], respond=_by_model({_NEW_STABLE: exc}))
+
+    verdicts = provider.verify_models()
+
+    assert [(v.model, v.outcome, v.probed) for v in verdicts] == [(_NEW_STABLE, OUTCOME_KEPT, True)]
+
+
+def test_a_base_model_with_a_definitive_error_is_removed_and_with_a_temporary_one_kept(monkeypatch):
+    provider, _ = _client_and_provider(
+        monkeypatch,
+        [_SEED_LITE, _SEED_PREVIEW],
+        respond=_by_model(
+            {_SEED_LITE: _sdk_exc("PermissionDeniedError", 403), _SEED_PREVIEW: _sdk_exc("InternalServerError", 503)}
+        ),
+    )
+
+    assert _outcomes(provider) == {_SEED_LITE: OUTCOME_REMOVED, _SEED_PREVIEW: OUTCOME_KEPT}
+
+
+def test_an_excluded_model_with_a_temporary_error_stays_excluded_in_the_report_as_retry(monkeypatch):
+    model_checks.record_outcomes({_NEW_LITE: OUTCOME_EXCLUDED}, now=_NOW)
+    provider, _ = _client_and_provider(
+        monkeypatch, [_NEW_LITE], respond=_by_model({_NEW_LITE: _sdk_exc("InternalServerError", 503)})
+    )
+
+    assert _outcomes(provider) == {_NEW_LITE: OUTCOME_RETRY}
+
+
+def test_an_unprobed_admitted_model_cut_by_the_deadline_stays_retry_and_unprobed(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    provider, _ = _client_and_provider(
+        monkeypatch, [_NEW_STABLE, _NEW_STABLE_2], advance=gemini_module.VERIFY_DEADLINE_SECONDS
+    )
+
+    verdicts = provider.verify_models()
+
+    # Il primo modello conclude il passo 1 ma il tempo finisce prima del passo 2: non provato, non "kept".
+    assert [(v.model, v.outcome, v.probed) for v in verdicts] == [
+        (_NEW_STABLE, OUTCOME_RETRY, False),
+        (_NEW_STABLE_2, OUTCOME_RETRY, False),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -721,7 +825,8 @@ def test_post_verify_probes_persists_and_returns_only_name_and_outcome(monkeypat
     assert resp.status_code == 200
     body = resp.json()
     assert body["message"] is None
-    assert body["results"] == [  # ordine della catena
+    assert body["results"] == [  # in uso (anche il modello di base), poi nuovi in ordine di catena
+        {"model": _SEED_LITE, "outcome": "admitted"},
         {"model": _NEW_STABLE_2, "outcome": "retry"},
         {"model": _NEW_STABLE, "outcome": "admitted"},
         {"model": _NEW_LITE, "outcome": "excluded"},
@@ -729,6 +834,7 @@ def test_post_verify_probes_persists_and_returns_only_name_and_outcome(monkeypat
     assert _EXC_TEXT not in resp.text and _KEY not in resp.text
     persisted = json.loads(model_checks.checks_path().read_text(encoding="utf-8"))
     assert {n: e["outcome"] for n, e in persisted["checks"].items()} == {
+        _SEED_LITE: "admitted",
         _NEW_LITE: "excluded",
         _NEW_STABLE_2: "retry",
         _NEW_STABLE: "admitted",
@@ -744,7 +850,7 @@ def test_post_verify_probes_persists_and_returns_only_name_and_outcome(monkeypat
     assert len(client.interactions.calls) == calls_after_verify
 
 
-def test_post_verify_probes_only_what_is_still_to_be_verified(monkeypatch):
+def test_post_verify_probes_everything_again_each_time_t8f_ter(monkeypatch):
     provider, client = _client_and_provider(monkeypatch, [_SEED_LITE, _NEW_STABLE])
     http, _ = _app(provider)
     http.post("/ai/models/verify")
@@ -752,8 +858,70 @@ def test_post_verify_probes_only_what_is_still_to_be_verified(monkeypatch):
 
     second = http.post("/ai/models/verify")
 
-    assert second.json() == {"results": [], "message": None}
-    assert len(client.interactions.calls) == first_round  # nulla da sondare: nessuna chiamata
+    assert second.json() == {
+        "results": [{"model": _NEW_STABLE, "outcome": "admitted"}, {"model": _SEED_LITE, "outcome": "admitted"}],
+        "message": None,
+    }
+    assert len(client.interactions.calls) == 2 * first_round  # ammessi e di base si riprovano
+
+
+def test_post_verify_removes_an_admitted_model_that_now_fails_definitively_from_menu_and_chain(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    provider, _ = _client_and_provider(
+        monkeypatch,
+        [_SEED_LITE, _NEW_STABLE],
+        respond=_by_model({_NEW_STABLE: _sdk_exc("NotFoundError", 404)}),
+    )
+    http, _ = _app(provider)
+
+    body = http.post("/ai/models/verify").json()
+
+    assert {"model": _NEW_STABLE, "outcome": "removed"} in body["results"]
+    assert model_checks.load_checks()[_NEW_STABLE]["outcome"] == OUTCOME_EXCLUDED
+    assert http.get("/ai/models").json()["models"] == [_SEED_LITE]
+    assert model_checks.auto_models([_SEED_LITE, _NEW_STABLE]) == (_SEED_LITE,)
+
+
+def test_post_verify_keeps_an_admitted_model_on_a_503_and_leaves_the_file_untouched(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    before = model_checks.checks_path().read_text(encoding="utf-8")
+    provider, _ = _client_and_provider(
+        monkeypatch,
+        [_NEW_STABLE],
+        respond=_by_model({_NEW_STABLE: _sdk_exc("InternalServerError", 503)}),
+    )
+    http, _ = _app(provider)
+
+    body = http.post("/ai/models/verify").json()
+
+    assert body == {"results": [{"model": _NEW_STABLE, "outcome": "kept"}], "message": None}
+    assert model_checks.checks_path().read_text(encoding="utf-8") == before
+    assert http.get("/ai/models").json()["models"] == [_NEW_STABLE]
+
+
+def test_post_verify_readmits_an_excluded_model_that_now_answers(monkeypatch):
+    model_checks.record_outcomes({_NEW_LITE: OUTCOME_EXCLUDED}, now=_NOW)
+    provider, _ = _client_and_provider(monkeypatch, [_NEW_LITE])
+    http, _ = _app(provider)
+
+    body = http.post("/ai/models/verify").json()
+
+    assert body["results"] == [{"model": _NEW_LITE, "outcome": "admitted"}]
+    assert http.get("/ai/models").json()["models"] == [_NEW_LITE]
+
+
+def test_post_verify_removes_a_base_model_that_fails_definitively(monkeypatch):
+    provider, _ = _client_and_provider(
+        monkeypatch,
+        [_SEED_LITE, _SEED_PREVIEW],
+        respond=_by_model({_SEED_LITE: _sdk_exc("BadRequestError", 400)}),
+    )
+    http, _ = _app(provider)
+
+    body = http.post("/ai/models/verify").json()
+
+    assert {"model": _SEED_LITE, "outcome": "removed"} in body["results"]
+    assert http.get("/ai/models").json()["models"] == [_SEED_PREVIEW]
 
 
 def test_post_verify_without_a_configured_provider_is_a_200_with_the_fixed_message():
@@ -871,6 +1039,14 @@ def test_validate_accepts_auto_the_seed_and_the_admitted_and_rejects_the_rest():
         assert str(excinfo.value) == _UNLISTED_AI_MODEL_MESSAGE
 
 
+def test_validate_rejects_a_base_model_the_verification_excluded():
+    model_checks.record_outcomes({_SEED_LITE: OUTCOME_EXCLUDED}, now=_NOW)
+
+    with pytest.raises(ValueError):
+        validate_ai_model(_SEED_LITE)
+    assert validate_ai_model(_SEED_PREVIEW) == _SEED_PREVIEW
+
+
 def test_validate_with_a_corrupt_file_falls_back_to_the_seed():
     model_checks.checks_path().write_text("{rotto", encoding="utf-8")
 
@@ -934,3 +1110,88 @@ def test_an_excluded_or_retry_model_never_enters_the_chain(monkeypatch):
         provider.answer("domanda", None)
 
     assert client.interactions.models == list(AUTO_CHAIN)
+
+
+# --- catena di `auto` e elenco di Google (T8f-ter) ---------------------------------
+
+
+def _always_503(n, kwargs):
+    raise _sdk_exc("InternalServerError", 503)
+
+
+def test_auto_skips_a_model_absent_from_the_google_listing(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED, _NEW_STABLE_2: OUTCOME_ADMITTED}, now=_NOW)
+    # 3.8 ritirato da Google e il preview di base non elencato: restano 3.6 e il lite di base.
+    provider, client = _client_and_provider(monkeypatch, [_NEW_STABLE, _SEED_LITE], respond=_always_503)
+
+    with pytest.raises(AIProviderUnavailable):
+        provider.answer("domanda", None)
+
+    assert client.interactions.models == [_NEW_STABLE, _SEED_LITE]
+    assert client.models.list_calls == 1  # una sola `models.list` per domanda
+
+
+def _plain_answer(n, kwargs):
+    return SimpleNamespace(id="i", output_text="ok", steps=[])
+
+
+def test_auto_never_lists_the_models_for_an_explicit_model(monkeypatch):
+    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE], respond=_plain_answer)
+    monkeypatch.setattr(gemini_module.settings, "ai_model", _SEED_PREVIEW)
+
+    provider.answer("domanda", None)
+
+    assert client.models.list_calls == 0
+    assert client.interactions.models == [_SEED_PREVIEW]
+
+
+def test_auto_drops_an_excluded_base_model_from_the_chain(monkeypatch):
+    model_checks.record_outcomes({_SEED_PREVIEW: OUTCOME_EXCLUDED}, now=_NOW)
+    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE, _SEED_PREVIEW], respond=_always_503)
+
+    with pytest.raises(AIProviderUnavailable):
+        provider.answer("domanda", None)
+
+    assert client.interactions.models == [_SEED_LITE]
+
+
+def test_auto_with_an_empty_chain_falls_back_to_the_base_models_present_in_the_listing(monkeypatch):
+    model_checks.record_outcomes({_SEED_LITE: OUTCOME_EXCLUDED, _SEED_PREVIEW: OUTCOME_EXCLUDED}, now=_NOW)
+    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE, _NEW_STABLE_2], respond=_always_503)
+
+    with pytest.raises(AIProviderUnavailable):
+        provider.answer("domanda", None)
+
+    assert client.interactions.models == [_SEED_LITE]
+
+
+def test_auto_with_no_usable_model_in_the_listing_gives_the_fixed_message_and_no_call(monkeypatch):
+    provider, client = _client_and_provider(monkeypatch, [_NEW_STABLE_2, "gemini-2.5-pro"])
+
+    with pytest.raises(AIProviderUnavailable) as excinfo:
+        provider.answer("domanda", None)
+
+    assert str(excinfo.value) == "provider Gemini non disponibile o sovraccarico"
+    assert client.interactions.calls == []
+
+
+def test_auto_with_a_failing_listing_uses_the_file_chain_without_intersection(monkeypatch):
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
+    provider, client = _client_and_provider(
+        monkeypatch, [], respond=_always_503, list_error=_sdk_exc("APITimeoutError")
+    )
+
+    with pytest.raises(AIProviderUnavailable) as excinfo:
+        provider.answer("domanda", None)
+
+    assert client.interactions.models == [_NEW_STABLE, _SEED_PREVIEW, _SEED_LITE]
+    assert _EXC_TEXT not in str(excinfo.value)
+
+
+def test_a_saved_model_that_left_the_listing_stays_in_use(monkeypatch):
+    provider, client = _client_and_provider(monkeypatch, [_SEED_LITE], respond=_plain_answer)
+    monkeypatch.setattr(gemini_module.settings, "ai_model", _NEW_STABLE)  # non piu' elencato
+
+    answer = provider.answer("domanda", None)
+
+    assert client.interactions.models == [_NEW_STABLE] and answer.model == _NEW_STABLE

@@ -33,6 +33,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.ai import model_checks
+from app.ai.models import OUTCOME_KEPT
 from app.ai.provider import (
     AIProvider,
     AIProviderDeadline,
@@ -144,9 +145,11 @@ _VERIFY_LOCK = threading.Lock()
 
 @router.post("/ai/models/verify")
 def verify_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_resolve_provider_for_models)):
-    """Verifica a un clic dei candidati nuovi (ADR-0040 p.13, C): sonda in sequenza, con la sonda a
-    due passaggi di T8e, i modelli elencati da Google che la regola riconosce e che non hanno ancora un
-    esito definitivo, e ne persiste l'esito accanto al DB (`model_checks`, scrittura atomica). Sempre 200:
+    """Verifica a un clic (ADR-0040 p.13, C; T8f-ter): sonda in sequenza, con la sonda a due passaggi di
+    T8e, TUTTI i modelli elencati da Google che la regola riconosce (nuovi, da riprovare, ammessi, esclusi,
+    di base) e ne persiste l'esito accanto al DB (`model_checks`, scrittura atomica). Esiti: `admitted`,
+    `excluded`, `retry`, e per un modello gia' in elenco `removed` (esito definitivo: esce) o `kept`
+    (nessuna risposta: resta). Sempre 200:
     `{"results": [{"model", "outcome"}], "message": ...}`, con messaggio fisso se il provider non e'
     configurato o non risponde. Risposta e file: solo nome ed esito (mai testo d'eccezione, mai la
     chiave). Le sole scritture sono nel file delle verifiche: nessuna sul DB, nessun tool del modello.
@@ -170,7 +173,8 @@ def verify_ai_models(resolved: tuple[AIProvider | None, str | None] = Depends(_r
             logger.warning("Verifica dei modelli AI fallita (%s)", type(exc).__name__)
             return {"results": [], "message": _MODELS_UNAVAILABLE_MESSAGE}
         results = [{"model": v.model, "outcome": v.outcome} for v in verdicts]
-        probed = {v.model: v.outcome for v in verdicts if v.probed}
+        # "kept" (nessuna risposta su un modello gia' in elenco) non cambia nulla: non si scrive.
+        probed = {v.model: v.outcome for v in verdicts if v.probed and v.outcome != OUTCOME_KEPT}
         saved = True if not probed else model_checks.record_outcomes(probed)
     finally:
         _VERIFY_LOCK.release()
