@@ -50,8 +50,8 @@ interface AiModelsResponse {
 }
 
 // `removed` = esito definitivo su un modello che era in elenco; `kept` = nessuna risposta su un modello
-// che era in elenco (T8f-ter): restano com'erano.
-type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry' | 'removed' | 'kept'
+// che era in elenco; `confirmed` = la sonda riesce su un modello che era gia' in elenco (T8f-ter).
+type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry' | 'removed' | 'kept' | 'confirmed'
 
 // Risposta di POST /ai/models/verify (ADR-0040 p.13): solo nome ed esito per i modelli provati
 // in questa chiamata, mai testo di errore del provider; `message` e' un testo fisso.
@@ -70,11 +70,13 @@ const AI_VERIFY_OUTCOME_TEXTS: Record<AiVerifyOutcome, string> = {
   excluded: "non utilizzabile con questo piano o con l'app",
   removed: "non più utilizzabile, tolto dall'elenco",
   kept: 'nessuna risposta, mantenuto',
+  confirmed: "confermato, resta nell'elenco",
 }
 
 function verifySummary(results: AiVerifyResponse['results']): string {
   const count = (outcome: AiVerifyOutcome) => results.filter((r) => r.outcome === outcome).length
-  const parts = [`${count('admitted')} aggiunti o confermati`, `${count('retry')} da riprovare`]
+  const parts = [`${count('admitted')} aggiunti`, `${count('retry')} da riprovare`]
+  if (count('confirmed') > 0) parts.push(`${count('confirmed')} confermati`)
   if (count('kept') > 0) parts.push(`${count('kept')} mantenuti`)
   const excluded = count('excluded')
   if (excluded > 0) parts.push(`${excluded} esclusi`)

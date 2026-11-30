@@ -29,6 +29,7 @@ from pathlib import Path
 from app.ai.models import (
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
+    OUTCOME_CONFIRMED,
     OUTCOME_EXCLUDED,
     OUTCOME_REMOVED,
     OUTCOME_RETRY,
@@ -86,6 +87,8 @@ def record_outcomes(outcomes: dict[str, str], now: datetime | None = None) -> bo
     for name, outcome in outcomes.items():
         if outcome == OUTCOME_REMOVED:
             outcome = OUTCOME_EXCLUDED
+        elif outcome == OUTCOME_CONFIRMED:
+            outcome = OUTCOME_ADMITTED
         if not (is_candidate(name) and outcome in OUTCOMES):
             continue
         if outcome == OUTCOME_RETRY and checks.get(name, {}).get("outcome") in (OUTCOME_ADMITTED, OUTCOME_EXCLUDED):
@@ -174,4 +177,10 @@ def auto_models(listed: Iterable[str], seed: Iterable[str] = MODEL_ALLOWLIST) ->
     anche quelli la catena e' vuota e il chiamante risponde con il messaggio fisso."""
     listed_set = set(listed)
     chain = auto_chain(allowed_models(seed) & listed_set)
-    return chain or auto_chain(set(seed) & listed_set)
+    if chain:
+        return chain
+    fallback = auto_chain(set(seed) & listed_set)
+    if fallback:
+        # Solo nomi di modelli nel log: `auto` usa modelli che il menu non mostra piu'.
+        logger.warning("Catena di `auto` vuota: ripiego sui modelli di base elencati (%s)", ", ".join(fallback))
+    return fallback

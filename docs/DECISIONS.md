@@ -2260,14 +2260,46 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
        vieta le chiamate al provider in scrittura.
     8. `/impostazioni`: sotto il campo Modello, se ci sono candidati nuovi, una riga con i nomi e il
        pulsante "Verifica modelli"; nessun nuovo pannello (ADR-0027).
+  - **Rettifica T8f-ter di p.13** (2026-11-30; l'ADR resta `Proposed`), dopo la prova dell'utente: i punti
+    3, 5, 6 e 7 si leggono così, il resto di p.13 è invariato.
+    3-ter. **Verifica**: `POST /ai/models/verify` sonda TUTTI i candidati presenti in `models.list`: nuovi,
+       da riprovare, ammessi, esclusi e modelli di base (seed). È l'unico modo di riprovare un escluso:
+       non si cancella più il file. Ordine: prima i modelli in uso (seed non esclusi e ammessi), poi i
+       nuovi o da riprovare, per ultimi gli esclusi; dentro ogni gruppo l'ordine della catena di `auto`
+       (la scadenza globale taglia la coda). Scadenza globale (120 s) e una verifica alla volta invariate.
+    3-quater. **Esiti su un modello già in elenco** (seed non escluso o ammesso): definitivo (400, 403,
+       404, 429 con quota zero) → `removed`, scritto come "escluso", il modello esce dal menu e dalla
+       catena anche se è di base; temporaneo (503, timeout, altri 429, caso non classificato) → `kept`,
+       nulla si scrive e il modello resta (il sovraccarico di Google è transitorio e `auto` lo salta).
+       Su un modello fuori dall'elenco restano gli esiti di p.13: ammesso (anche un escluso che torna
+       sano), escluso, da riprovare; un "da riprovare" non declassa mai un esito definitivo già scritto.
+       La sonda che riesce su un modello già in elenco si riporta `confirmed` (si scrive come "ammesso",
+       la pagina dice "confermato, resta nell'elenco"), distinto da `admitted` (modello nuovo aggiunto).
+       Un escluso con risposta temporanea resta escluso (nessun declassamento) e la pagina dice "riprova
+       più tardi": limite noto, il testo non distingue il caso.
+    5-ter. **Elenco e catena** = (seed ∪ ammessi − esclusi) ∩ `models.list`: un modello assente da
+       `models.list` non compare né nel menu né nella catena di `auto`. La catena si calcola con una
+       `models.list` per domanda (tentativo singolo, 10 s al massimo, dentro la scadenza della domanda;
+       con un modello esplicito non si elenca nulla). Catena vuota → i modelli di base presenti
+       nell'elenco, anche se esclusi (ultima risorsa); se mancano anche quelli → messaggio fisso di "non
+       disponibile", nessuna chiamata. **Lettura dichiarata**: se `models.list` non risponde o è vuoto non
+       c'è informazione, quindi si usa la catena del file senza intersezione (quella di prima) invece di
+       negare la domanda.
+    7-ter. **Validazione e valore in uso**: `ai_model` accetta `auto` o un modello di (seed ∪ ammessi −
+       esclusi), ancora senza rete (p.11). Il valore già salvato che esce dall'elenco **resta in uso**,
+       e la pagina lo mostra come voce corrente "(in uso)". Il pulsante "Verifica modelli" c'è sempre
+       che l'elenco di Google sia disponibile, perché la verifica non riguarda più solo i nuovi.
   - **Conseguenze di p.13**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto, nessun
-    tool nuovo. Un "escluso" non si riprova da solo (per riprovarlo si cancella il file). Costo
-    accettato: un modello ammesso e poi sparito da Google si può ancora salvare; la prima domanda lo
-    scopre col 404 e `auto` passa al successivo; fino a quando non si cancella il file delle verifiche un
-    ammesso ritirato da Google resta in testa alla catena e costa una chiamata a domanda (limite noto,
-    review opus M1). Una sola verifica alla volta (lock di processo, app con un solo worker): la seconda
-    risponde subito con un messaggio fisso. Eccezione dichiarata a test esistenti: il JSON esatto di
-    `GET /ai/models` guadagna `new_candidates`.
+    tool nuovo. Costo accettato: un modello ammesso e poi sparito da Google si può ancora salvare (la
+    validazione non fa rete); in `auto` non pesa più (T8f-ter lo esclude con l'intersezione), con un modello
+    esplicito la prima domanda lo scopre col 404. Una verifica con molti candidati dura di più: il tetto
+    resta 120 s e i candidati che non ci stanno si riprovano al clic successivo. Una sola verifica alla volta
+    (lock di processo, app con un solo worker): la seconda risponde subito con un messaggio fisso.
+    Eccezione dichiarata a test esistenti: il JSON esatto di `GET /ai/models` guadagna `new_candidates`.
+    Limiti noti di T8f-ter (review Opus, Minor accettati): la `models.list` per domanda in `auto` può costare
+    fino a 10 s dentro la scadenza della domanda; se la chiamata fallisce si usa la catena del file senza
+    intersezione (registrato solo nel log); il ripiego sui modelli di base esclusi scrive un avviso nel log
+    con i soli nomi, ma non lo mostra all'utente.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

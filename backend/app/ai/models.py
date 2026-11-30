@@ -30,8 +30,10 @@ OUTCOMES = (OUTCOME_ADMITTED, OUTCOME_EXCLUDED, OUTCOME_RETRY)
 # Esiti SOLO riportati da `POST /ai/models/verify`, mai scritti nel file (T8f-ter, ADR-0040 p.13):
 # "removed" = esito definitivo su un modello che era nell'elenco (si scrive come "excluded");
 # "kept" = nessuna risposta (503, timeout, altro 429) su un modello che era nell'elenco: resta com'e'.
+# "confirmed" = la sonda riesce su un modello che era gia' nell'elenco (si scrive come "admitted").
 OUTCOME_REMOVED = "removed"
 OUTCOME_KEPT = "kept"
+OUTCOME_CONFIRMED = "confirmed"
 
 # Seed: modelli proponibili all'utente anche senza verifiche (intersecati con `client.models.list()`
 # da `GET /ai/models`).

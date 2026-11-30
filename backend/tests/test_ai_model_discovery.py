@@ -29,6 +29,7 @@ from app.ai.models import (
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
     OUTCOME_EXCLUDED,
+    OUTCOME_CONFIRMED,
     OUTCOME_KEPT,
     OUTCOME_REMOVED,
     OUTCOME_RETRY,
@@ -536,7 +537,15 @@ def test_every_listed_candidate_is_probed_in_use_first_new_next_excluded_last_ne
     order = ["gemini-3.9-flash", _SEED_PREVIEW, _SEED_LITE, _NEW_STABLE_2, _NEW_STABLE, _NEW_LITE]
     assert [v.model for v in verdicts] == order
     assert client.interactions.models == [name for name in order for _ in (1, 2)]
-    assert all(v.outcome == OUTCOME_ADMITTED for v in verdicts)  # un modello escluso e sano rientra
+    # In uso e sano = "confirmed"; nuovo o escluso e sano = "admitted" (un escluso che risponde rientra).
+    assert {v.model: v.outcome for v in verdicts} == {
+        "gemini-3.9-flash": OUTCOME_CONFIRMED,
+        _SEED_PREVIEW: OUTCOME_CONFIRMED,
+        _SEED_LITE: OUTCOME_CONFIRMED,
+        _NEW_STABLE_2: OUTCOME_ADMITTED,
+        _NEW_STABLE: OUTCOME_ADMITTED,
+        _NEW_LITE: OUTCOME_ADMITTED,
+    }
 
 
 def test_no_listed_candidate_means_no_probe_and_no_call(monkeypatch):
@@ -589,7 +598,7 @@ def test_an_excluded_model_with_a_temporary_error_stays_excluded_in_the_report_a
     assert _outcomes(provider) == {_NEW_LITE: OUTCOME_RETRY}
 
 
-def test_an_unprobed_admitted_model_cut_by_the_deadline_stays_retry_and_unprobed(monkeypatch):
+def test_a_model_in_use_cut_by_the_deadline_is_kept_unprobed_and_a_new_one_stays_retry(monkeypatch):
     model_checks.record_outcomes({_NEW_STABLE: OUTCOME_ADMITTED}, now=_NOW)
     provider, _ = _client_and_provider(
         monkeypatch, [_NEW_STABLE, _NEW_STABLE_2], advance=gemini_module.VERIFY_DEADLINE_SECONDS
@@ -597,11 +606,18 @@ def test_an_unprobed_admitted_model_cut_by_the_deadline_stays_retry_and_unprobed
 
     verdicts = provider.verify_models()
 
-    # Il primo modello conclude il passo 1 ma il tempo finisce prima del passo 2: non provato, non "kept".
+    # Il primo modello conclude il passo 1 ma il tempo finisce prima del passo 2: non provato (non si scrive).
+    # Un modello in elenco non e' mai "da riprovare": resta ("kept"); uno nuovo si riprova.
     assert [(v.model, v.outcome, v.probed) for v in verdicts] == [
-        (_NEW_STABLE, OUTCOME_RETRY, False),
+        (_NEW_STABLE, OUTCOME_KEPT, False),
         (_NEW_STABLE_2, OUTCOME_RETRY, False),
     ]
+
+
+def test_confirmed_is_stored_as_admitted():
+    model_checks.record_outcomes({_NEW_STABLE: OUTCOME_CONFIRMED}, now=_NOW)
+
+    assert model_checks.load_checks()[_NEW_STABLE]["outcome"] == OUTCOME_ADMITTED
 
 
 @pytest.mark.parametrize(
@@ -826,7 +842,7 @@ def test_post_verify_probes_persists_and_returns_only_name_and_outcome(monkeypat
     body = resp.json()
     assert body["message"] is None
     assert body["results"] == [  # in uso (anche il modello di base), poi nuovi in ordine di catena
-        {"model": _SEED_LITE, "outcome": "admitted"},
+        {"model": _SEED_LITE, "outcome": "confirmed"},
         {"model": _NEW_STABLE_2, "outcome": "retry"},
         {"model": _NEW_STABLE, "outcome": "admitted"},
         {"model": _NEW_LITE, "outcome": "excluded"},
@@ -859,7 +875,7 @@ def test_post_verify_probes_everything_again_each_time_t8f_ter(monkeypatch):
     second = http.post("/ai/models/verify")
 
     assert second.json() == {
-        "results": [{"model": _NEW_STABLE, "outcome": "admitted"}, {"model": _SEED_LITE, "outcome": "admitted"}],
+        "results": [{"model": _NEW_STABLE, "outcome": "confirmed"}, {"model": _SEED_LITE, "outcome": "confirmed"}],
         "message": None,
     }
     assert len(client.interactions.calls) == 2 * first_round  # ammessi e di base si riprovano

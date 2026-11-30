@@ -46,6 +46,7 @@ from app.ai.models import (
     AUTO_MODEL,
     MODEL_ALLOWLIST,
     OUTCOME_ADMITTED,
+    OUTCOME_CONFIRMED,
     OUTCOME_EXCLUDED,
     OUTCOME_KEPT,
     OUTCOME_REMOVED,
@@ -393,11 +394,15 @@ class GeminiProvider(AIProvider):
         verdicts: list[ModelVerdict] = []
         for name in model_checks.verification_targets(listed, MODEL_ALLOWLIST):
             verdict = self._probe_model(client, name, deadline)
-            if name in in_use and verdict.probed:
-                if verdict.outcome == OUTCOME_EXCLUDED:
+            if name in in_use:
+                # Un modello in elenco non diventa mai "da riprovare": o conferma, o esce, o resta
+                # (anche se la scadenza non ha lasciato tempo di provarlo: `probed` resta False e non si scrive).
+                if verdict.outcome == OUTCOME_ADMITTED:
+                    verdict = ModelVerdict(name, OUTCOME_CONFIRMED)
+                elif verdict.outcome == OUTCOME_EXCLUDED:
                     verdict = ModelVerdict(name, OUTCOME_REMOVED)
                 elif verdict.outcome == OUTCOME_RETRY:
-                    verdict = ModelVerdict(name, OUTCOME_KEPT)
+                    verdict = ModelVerdict(name, OUTCOME_KEPT, probed=verdict.probed)
             verdicts.append(verdict)
         return verdicts
 
