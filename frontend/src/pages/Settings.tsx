@@ -40,14 +40,32 @@ interface EditableValues {
   ai_model: string
 }
 
-// Risposta di GET /ai/models (ADR-0040 p.11): sempre 200, lista vuota + messaggio
-// fisso se il provider non e' configurato o non risponde.
+// Risposta di GET /ai/models (ADR-0040 p.11 e p.13): sempre 200, lista vuota + messaggio
+// fisso se il provider non e' configurato o non risponde. `new_candidates` = nomi (solo nomi)
+// elencati da Google e non ancora verificati: la verifica parte solo da un clic dell'utente.
 interface AiModelsResponse {
   models: string[]
+  new_candidates: string[]
+  message: string | null
+}
+
+type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry'
+
+// Risposta di POST /ai/models/verify (ADR-0040 p.13): solo nome ed esito per i modelli provati
+// in questa chiamata, mai testo di errore del provider; `message` e' un testo fisso.
+interface AiVerifyResponse {
+  results: { model: string; outcome: AiVerifyOutcome }[]
   message: string | null
 }
 
 const AI_MODELS_UNAVAILABLE_MESSAGE = 'Elenco dei modelli non disponibile in questo momento.'
+const AI_VERIFY_FAILED_MESSAGE = 'Verifica non riuscita: riprova tra poco.'
+
+const AI_VERIFY_OUTCOME_LABELS: Record<AiVerifyOutcome, string> = {
+  admitted: 'ammesso',
+  excluded: 'escluso',
+  retry: 'da riprovare',
+}
 
 // Il server risponde 422 con un messaggio fisso per campo: quelli del nome del modello (forma
 // non valida, modello non selezionabile) iniziano cosi' (backend/app/services/settings.py),
@@ -185,6 +203,15 @@ export function Settings() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
   })
 
+  // Verifica dei modelli nuovi (ADR-0040 p.13): parte solo dal clic, mai da un GET. Puo' durare
+  // un paio di minuti (il server ha un limite globale di 120 s): nessun timeout lato client, il
+  // pulsante resta disabilitato e lo stato di attesa e' visibile. A fine verifica (anche in errore)
+  // l'elenco dei modelli si rilegge: i modelli ammessi entrano nel menu, gli esclusi escono dai nuovi.
+  const verifyMutation = useMutation({
+    mutationFn: () => api.post<AiVerifyResponse>('/ai/models/verify'),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['ai-models'] }),
+  })
+
   if (isLoading) return <p>Caricamento...</p>
   if (error) return <p className="text-destructive">Errore: {(error as Error).message}</p>
 
@@ -204,6 +231,11 @@ export function Settings() {
   const modelItem = findSetting(data, 'ai_model')
   const currentModel = String(modelItem?.value ?? '')
   const availableModels = modelsQuery.data?.models ?? []
+  const newCandidates = modelsQuery.data?.new_candidates ?? []
+  // Il blocco di verifica resta visibile anche quando l'elenco dei nuovi si svuota subito dopo la
+  // verifica, finche' l'utente vede gli esiti (o l'attesa, o l'errore).
+  const showVerify =
+    newCandidates.length > 0 || verifyMutation.isPending || verifyMutation.isError || verifyMutation.isSuccess
   // Dopo "Automatico" l'elenco filtrato dal server (solo modelli gratuiti provati). Il valore
   // effettivo sta sempre nel menu come voce "in uso", anche se non e' in elenco (es. salvato
   // prima del filtro o preso dal .env): resta in uso finche' l'utente non cambia. `auto` e'
@@ -367,6 +399,48 @@ export function Settings() {
             Automatico prova i modelli gratuiti in ordine se uno è sovraccarico.
           </p>
           {modelsMessage ? <p className="mt-1 text-xs text-muted-foreground">{modelsMessage}</p> : null}
+          {showVerify ? (
+            <div className="mt-2 space-y-1 text-xs">
+              {newCandidates.length > 0 ? (
+                <p className="text-muted-foreground">Nuovi modelli Google: {newCandidates.join(', ')}</p>
+              ) : null}
+              {newCandidates.length > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={verifyMutation.isPending}
+                  onClick={() => verifyMutation.mutate()}
+                >
+                  Verifica modelli
+                </Button>
+              ) : null}
+              {verifyMutation.isPending ? (
+                <p role="status" className="text-muted-foreground">
+                  Verifica in corso: può richiedere un paio di minuti, non chiudere la pagina.
+                </p>
+              ) : null}
+              {verifyMutation.isError ? (
+                <p role="alert" className="text-destructive">
+                  {AI_VERIFY_FAILED_MESSAGE}
+                </p>
+              ) : null}
+              {verifyMutation.data ? (
+                <div role="status" className="text-muted-foreground">
+                  {verifyMutation.data.results.length > 0 ? (
+                    <ul>
+                      {verifyMutation.data.results.map((r) => (
+                        <li key={r.model}>
+                          {r.model}: {AI_VERIFY_OUTCOME_LABELS[r.outcome] ?? r.outcome}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {verifyMutation.data.message ? <p>{verifyMutation.data.message}</p> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {aiModelError ? (
             <p id="ai-model-error" role="alert" className="mt-1 text-xs text-destructive">
               {aiModelError}
