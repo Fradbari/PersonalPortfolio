@@ -2263,7 +2263,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   - **Conseguenze di p.13**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto, nessun
     tool nuovo. Un "escluso" non si riprova da solo (per riprovarlo si cancella il file). Costo
     accettato: un modello ammesso e poi sparito da Google si può ancora salvare; la prima domanda lo
-    scopre col 404 e `auto` passa al successivo. Eccezione dichiarata a test esistenti: il JSON esatto di
+    scopre col 404 e `auto` passa al successivo; fino a quando non si cancella il file delle verifiche un
+    ammesso ritirato da Google resta in testa alla catena e costa una chiamata a domanda (limite noto,
+    review opus M1). Una sola verifica alla volta (lock di processo, app con un solo worker): la seconda
+    risponde subito con un messaggio fisso. Eccezione dichiarata a test esistenti: il JSON esatto di
     `GET /ai/models` guadagna `new_candidates`.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
