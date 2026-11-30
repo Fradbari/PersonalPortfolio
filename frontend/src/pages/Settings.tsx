@@ -61,10 +61,18 @@ interface AiVerifyResponse {
 const AI_MODELS_UNAVAILABLE_MESSAGE = 'Elenco dei modelli non disponibile in questo momento.'
 const AI_VERIFY_FAILED_MESSAGE = 'Verifica non riuscita: riprova tra poco.'
 
-const AI_VERIFY_OUTCOME_LABELS: Record<AiVerifyOutcome, string> = {
-  admitted: 'ammesso',
-  excluded: 'escluso',
-  retry: 'da riprovare',
+// Testo fisso per esito (T8f-bis): mai un codice d'errore, un testo d'eccezione o un nome tecnico.
+const AI_VERIFY_OUTCOME_TEXTS: Record<AiVerifyOutcome, string> = {
+  admitted: "aggiunto all'elenco",
+  retry: 'Google non ha risposto (servizio sovraccarico): riprova più tardi',
+  excluded: "non utilizzabile con questo piano o con l'app",
+}
+
+function verifySummary(results: AiVerifyResponse['results']): string {
+  const count = (outcome: AiVerifyOutcome) => results.filter((r) => r.outcome === outcome).length
+  const parts = [`${count('admitted')} aggiunti`, `${count('retry')} da riprovare`]
+  if (count('excluded') > 0) parts.push(`${count('excluded')} esclusi`)
+  return parts.join(', ')
 }
 
 // Il server risponde 422 con un messaggio fisso per campo: quelli del nome del modello (forma
@@ -393,6 +401,15 @@ export function Settings() {
                   {name === currentModel ? ' (in uso)' : ''}
                 </option>
               ))}
+              {/* Candidati non ancora ammessi (T8f-bis): visibili ma disabilitati, quindi non
+                  selezionabili ne' inviabili; entrano tra le opzioni attive solo con la sonda superata. */}
+              {newCandidates
+                .filter((name) => !modelOptions.includes(name))
+                .map((name) => (
+                  <option key={`candidate-${name}`} value={name} disabled>
+                    {name} (da verificare)
+                  </option>
+                ))}
             </select>
           </label>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -428,13 +445,16 @@ export function Settings() {
               {verifyMutation.data ? (
                 <div role="status" className="text-muted-foreground">
                   {verifyMutation.data.results.length > 0 ? (
-                    <ul>
-                      {verifyMutation.data.results.map((r) => (
-                        <li key={r.model}>
-                          {r.model}: {AI_VERIFY_OUTCOME_LABELS[r.outcome] ?? r.outcome}
-                        </li>
-                      ))}
-                    </ul>
+                    <>
+                      <p>{verifySummary(verifyMutation.data.results)}</p>
+                      <ul>
+                        {verifyMutation.data.results.map((r) => (
+                          <li key={r.model}>
+                            {r.model}: {AI_VERIFY_OUTCOME_TEXTS[r.outcome] ?? AI_VERIFY_OUTCOME_TEXTS.retry}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
                   ) : null}
                   {verifyMutation.data.message ? <p>{verifyMutation.data.message}</p> : null}
                 </div>
