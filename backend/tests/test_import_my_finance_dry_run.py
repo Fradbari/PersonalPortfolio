@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app import maintenance
 from app import db as app_db
@@ -42,6 +42,16 @@ def test_nessuna_scrittura_ne_categoria_pending_ne_conto(import_env, make_my_fin
     assert body["ok"] and body["rows"]["new"] == 1 and body["unmapped_categories_count"] == 1
     assert counts(import_env) == before
     assert before["category_pending"] == 0
+
+
+def test_nessuno_statement_di_scrittura_nemmeno_annullato_dal_rollback(import_env, make_my_finance_xlsx):
+    """Il rollback nasconderebbe un `add`+`flush` nei conteggi, ma in produzione prenderebbe il lock di
+    scrittura SQLite fuori dalla sezione scrittore (review M1): si controllano gli statement emessi."""
+    statements: list[str] = []
+    event.listen(import_env.engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
+    data = make_my_finance_xlsx(spese=[spesa(1, 10.0, "CategoriaNonMappata", "ContoNuovo")])
+    assert import_env.post(DRY, data).json()["ok"]
+    assert statements and all(s.lstrip().upper().startswith(("SELECT", "PRAGMA")) for s in statements), statements
 
 
 def test_replica_e_sezione_scrittore_non_toccate(import_env, make_my_finance_xlsx, monkeypatch):

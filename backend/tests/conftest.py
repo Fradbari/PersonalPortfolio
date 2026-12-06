@@ -318,6 +318,6 @@ def import_env(monkeypatch):
         return client.post(path, files={"file": (name, data, "application/octet-stream")})
 
     try:
-        yield SimpleNamespace(client=client, Session=Session, post=post)
+        yield SimpleNamespace(client=client, Session=Session, engine=engine, post=post)
     finally:
         engine.dispose()

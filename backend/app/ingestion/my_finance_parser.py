@@ -7,11 +7,14 @@ robusto a riordini futuri delle colonne nell'export.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, BinaryIO
 
 import pandas as pd
 from openpyxl import load_workbook
+
+logger = logging.getLogger(__name__)
 
 # sheet -> transactions.type (ADR-0007: Bonifici non è nella mappa, quindi mai letto)
 SHEET_TYPE_MAP: dict[str, str] = {
@@ -43,6 +46,7 @@ def _clean_str(value: Any) -> str | None:
 
 
 REQUIRED_COLUMNS = (COL_DATE, COL_CATEGORY, COL_ACCOUNT, COL_AMOUNT)
+UNREADABLE_REASON = "Il file non è un .xlsx leggibile."
 
 
 def validate_my_finance_xlsx(file: str | BinaryIO) -> list[str]:
@@ -55,7 +59,7 @@ def validate_my_finance_xlsx(file: str | BinaryIO) -> list[str]:
     try:
         workbook = load_workbook(file, read_only=True, data_only=True)
     except Exception:  # zip rotto, non xlsx, file vuoto: il motivo per l'utente è uno solo
-        return ["Il file non è un .xlsx leggibile."]
+        return [UNREADABLE_REASON]
     try:
         reasons: list[str] = []
         for sheet in SHEET_TYPE_MAP:
@@ -67,6 +71,9 @@ def validate_my_finance_xlsx(file: str | BinaryIO) -> list[str]:
             if missing:
                 reasons.append(f"Foglio «{sheet}»: colonne mancanti in riga 2: {', '.join(missing)}.")
         return reasons
+    except Exception:  # in read-only il foglio si legge solo qui: zip con parte corrotta, chartsheet
+        logger.warning("Validazione My Finance: lettura dei fogli fallita", exc_info=True)
+        return [UNREADABLE_REASON]
     finally:
         workbook.close()
         if hasattr(file, "seek"):

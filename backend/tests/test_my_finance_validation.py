@@ -5,8 +5,10 @@ File sintetici generati da codice (fixture `make_my_finance_xlsx`, conftest): da
 from __future__ import annotations
 
 import io
+import zipfile
 from datetime import datetime
 
+from openpyxl import Workbook
 from sqlalchemy import func, select
 
 from app.ingestion.my_finance_parser import validate_my_finance_xlsx
@@ -38,6 +40,27 @@ def test_colonna_mancante_in_ogni_foglio(make_my_finance_xlsx):
 def test_file_non_xlsx_e_file_vuoto():
     assert validate_my_finance_xlsx(io.BytesIO(b"non-e-uno-zip")) == ["Il file non è un .xlsx leggibile."]
     assert validate_my_finance_xlsx(io.BytesIO(b"")) == ["Il file non è un .xlsx leggibile."]
+
+
+def test_foglio_corrotto_e_chartsheet_sono_motivi_non_eccezioni(make_my_finance_xlsx):
+    """In read-only i fogli si leggono solo alla riga 2: un errore li' deve diventare un motivo (review I1)."""
+    data = make_my_finance_xlsx(spese=[SPESA], entrate=[ENTRATA])
+    broken = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(broken, "w") as dst:
+        for item in src.infolist():
+            body = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/sheet"):
+                body = body[: len(body) // 2]  # XML troncato: l'errore esce solo scorrendo le righe
+            dst.writestr(item, body)
+    assert validate_my_finance_xlsx(io.BytesIO(broken.getvalue())) == ["Il file non è un .xlsx leggibile."]
+
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    workbook.create_chartsheet("Spese")
+    workbook.create_sheet("Entrate")
+    chart = io.BytesIO()
+    workbook.save(chart)
+    assert validate_my_finance_xlsx(io.BytesIO(chart.getvalue())) == ["Il file non è un .xlsx leggibile."]
 
 
 def test_import_reale_400_con_motivo_chiaro_e_nessuna_scrittura(import_env, make_my_finance_xlsx):
