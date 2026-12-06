@@ -91,15 +91,11 @@ sul container: aggira il pavimento.
 
 ## Regole non negoziabili
 
-- **FastAPI unico writer** su SQLite; Metabase legge solo la replica (ADR-0004).
-- **Nessuna modifica di schema senza `alembic revision`** (ADR-0003). Numero e `down_revision` si
-  fissano **al merge**, non alla scrittura: `alembic heads` deve restituire **una sola** riga.
-- **Hash dedup** solo su campi stabili, mai editabili (ADR-0005). Unica eccezione tracciata: il
-  suffisso `#n` delle ripetizioni manuali volute (ADR-0028) — l'importer confronta sempre l'hash
-  base, mai il suffisso.
-- **Nessun secret o identificatore di risorsa privata in una risposta HTTP** (ADR-0027): whitelist
-  esplicita su `/settings`, blacklist permanente per `AI_API_KEY`, `GOOGLE_OAUTH_TOKEN_PATH`,
-  `GDRIVE_BACKUP_FOLDER_ID`. `GOOGLE_API_KEY` non esiste in questo progetto.
+Le regole del progetto (FastAPI unico writer, `alembic revision` per ogni cambio di schema con una
+sola head, hash di dedup su campi stabili, nessun secret in una risposta HTTP, nessun dato
+personale reale nel repository) sono in [../CLAUDE.md](../CLAUDE.md), con le motivazioni in
+[../docs/DECISIONS.md](../docs/DECISIONS.md). Qui resta quella specifica del backend:
+
 - **Nessun tool di scrittura esposto al modello AI** (ADR-0023/0032): la persistenza delle
   conversazioni è scritta dal router, mai da un tool.
 

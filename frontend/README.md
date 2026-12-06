@@ -47,7 +47,7 @@ pagina (elenco completo per router in [../backend/README.md](../backend/README.m
 | Route | Componente | Endpoint principali |
 |---|---|---|
 | `/` | `Dashboard.tsx` | `GET /insights/panels` (più `GET /insights` per il saldo per conto) |
-| `/transazioni` | `Transactions.tsx` | `GET` `PUT` `DELETE /transactions`, `POST /transactions` (form manuale), `GET /categories`, `GET /accounts` |
+| `/transazioni` | `Transactions.tsx` | `GET` `POST /transactions` (`POST` = form manuale), `PUT` `DELETE /transactions/{id}`, `GET /categories`, `GET /accounts` |
 | `/import` | `Import.tsx` | `POST /import/my-finance`, `POST /import/historical/dry-run`, `POST /import/historical/commit` |
 | `/categorie-pending` | `CategoriesPending.tsx` | `GET /categories/pending`, `POST /categories/pending/{id}/resolve` |
 | `/conti` | `Accounts.tsx` | `GET /accounts/overview`, `PATCH` `DELETE /accounts/{id}`, `POST /accounts/{id}/merge` |

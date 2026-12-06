@@ -43,7 +43,7 @@ operazione conclusa, che legge Metabase. *Dry-run*: anteprima di un import che n
 
 ## Architettura
 
-Due container (`pp-backend` e `pp-metabase`) e quattro cartelle montate dall'host. Il backend è
+Due container (`pp-backend` e `pp-metabase`) e cinque cartelle montate dall'host. Il backend è
 l'**unico writer** sul database; tutto il resto legge.
 
 ```mermaid
@@ -66,6 +66,7 @@ flowchart LR
         REP[("replica/: copia in sola lettura")]
         BK[("backups/: .db e .xlsx")]
         SEC[("secrets/: token Drive, sola lettura")]
+        MBD[("metabase-data/: metadati Metabase")]
     end
 
     GD["Google Drive, opzionale"]
@@ -79,6 +80,7 @@ flowchart LR
     AI -->|"legge"| DB
     DB -->|"rigenerata a operazione conclusa"| REP
     REP -->|"legge"| MB
+    MB -->|"legge e scrive"| MBD
     API -->|"backup"| BK
     BK -.->|"upload"| GD
     SEC -.-> API
@@ -88,8 +90,8 @@ flowchart LR
 ```
 
 Le linee tratteggiate sono le uscite o gli ingressi opzionali. La replica non è in tempo reale: si
-rigenera dopo un import, un restore o un'operazione sui dati, non a ogni modifica di una singola
-transazione.
+rigenera a operazione conclusa, non a ogni modifica di una singola transazione (quali operazioni la
+rigenerano: [docs/USER_GUIDE.md](docs/USER_GUIDE.md#importante-i-dati-sono-su-una-replica-non-in-tempo-reale)).
 
 ## Le pagine dell'interfaccia
 
@@ -105,7 +107,7 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 | Conti | `/conti` | Rinomini un conto, ne unisci due, elimini un conto senza transazioni |
 | Backup | `/backup-restore` | Backup manuale, test di Google Drive, elenco e restore, «Zona pericolosa» (elimina un mese, azzera i dati) |
 | Assistente AI | `/assistente-ai` | Domande in linguaggio naturale, conversazioni salvate in locale e riprendibili |
-| Impostazioni | `/impostazioni` | L'unico punto di configurazione: tema, backup, modello AI, fuso orario |
+| Impostazioni | `/impostazioni` | L'unico punto di configurazione: tema, URL Metabase, anno minimo dell'import, backup, assistente AI, fuso orario |
 
 ## Stack
 
@@ -221,8 +223,8 @@ mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i p
   (ADR-0009).
 - **Metabase** parte vuota: la connessione alla replica e le dashboard non sono versionate nel
   repository e vanno create al primo accesso (procedura in [docs/USER_GUIDE.md](docs/USER_GUIDE.md)).
-  Legge una replica che si rigenera solo a operazione conclusa (import, restore, operazioni sui
-  dati), quindi non è in tempo reale: dettagli in [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
+  Legge una replica che si rigenera solo a operazione conclusa, quindi non è in tempo reale:
+  dettagli in [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 - **Raspberry Pi (arm64)**: build e runbook pronti, ma non provati su hardware reale.
 
 ## Privacy

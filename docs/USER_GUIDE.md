@@ -402,7 +402,7 @@ del database.
 L'app espone una SPA React (servita dallo stesso container FastAPI, nessuna porta separata) raggiungibile
 dalla root del backend (es. `http://localhost:8000/`). Affianca Metabase senza sostituirla: stesso backend,
 ma letture **live** sul database (non sulla replica read-only usata da Metabase), così i dati mostrati sono
-sempre aggiornati all'ultima transazione importata.
+sempre aggiornati all'ultima modifica.
 
 ### Pagine disponibili
 
@@ -608,8 +608,9 @@ conviene rifare a mano ciò che è stato perso.
 L'interfaccia React non sostituisce Metabase: sono due UI parallele e indipendenti sullo stesso backend
 FastAPI (ADR-0004, ADR-0019). Metabase continua a leggere dalla replica read-only del database (rigenerata a fine
 operazione, non in continuo) ed è pensata per l'esplorazione dashboard/BI più avanzata; l'interfaccia React legge invece
-sempre i dati live e aggiunge le funzioni di scrittura (modifica/cancellazione transazioni, resolve categorie
-pending, rename conti, trigger backup/restore) che Metabase, essendo solo di lettura, non offre.
+sempre i dati live e aggiunge tutte le funzioni di scrittura descritte sopra (inserimento, modifica e
+cancellazione di transazioni, categorie pending, gestione dei conti, backup e restore, operazioni sui
+dati) che Metabase, essendo solo di lettura, non offre.
 
 ---
 
