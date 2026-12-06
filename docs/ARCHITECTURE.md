@@ -624,25 +624,31 @@ STATO
   lettura: 2 conti (<conto> <conteggio> con alias "<conto>", <conto> <conteggio>), totale <conteggio>, 1 riga in
   `account_aliases`, hash_dedup distinti <conteggio>, integrity_check ok, FK check vuoto. Backup preventivo
   dell'unione: <file-backup>.
-- Blocco 2 `ai-chat-ux`: **chiuso sul branch `ai-chat-ux`, in attesa di merge** (T1-T10; ADR-0040
+- Blocco 2 `ai-chat-ux`: **MERGIATO su master (`29a21bf`, `--no-ff`, 2026-12-06, non pushato); produzione
+  a 0008 / 0.1.0-phase14.3** (ricostruita il 2026-12-06 a stack fermo: <conteggio> transazioni, 2 conti, 20
+  categorie, 1 alias, 6 impostazioni, 1 chat_session, 6 chat_messages, invariati prima/dopo;
+  integrity_check ok, FK check vuoto; backup in data/archive/<file-backup>,
+  da non cancellare; immagine `personalportfolio-backend:pre-phase14.3` conservata, id b431285c…).
+  Da fare dall'utente in /impostazioni: "Automatico" + una "Verifica modelli". Prossimo: Blocco 3.
+  Il branch `ai-chat-ux` resta. Dettaglio (T1-T10; ADR-0040
   `Accepted` con le rettifiche p.8-13; `app.version` `0.1.0-phase14.3`, `phase` `"14"`, nessuna
   revision: `alembic heads` = `0008`). Nuovo: data e fuso dell'utente verso il provider (`/impostazioni`
   → "Fuso orario"), attesa visibile e messaggi 503/504, scelta del modello (`ai_model`, ottava chiave di
   `/settings`; "Automatico" con catena di ripiego) con elenco da Google e "Verifica modelli" a un clic,
   traccia dei tool chiusa, risposta mai vuota al cap. Piano
-  `docs/superpowers/plans/ai-chat-ux-plan.md`. Merge, push e rebuild solo su istruzione dell'utente.
+  `docs/superpowers/plans/ai-chat-ux-plan.md`. Push solo su istruzione dell'utente.
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
 - master c3e9283 = Blocco C + rimedio Drive ADR-0035 + `debt-sweep` (ADR-0036/0037), pushato su
   origin/master (2026-10-24); anche il branch data-ops mergiato (`fb913e5`) è pushato:
-  `origin/master` = `b498d58`. Sono solo locali il commit del PLAN del Blocco 2 (`7a4bfc2`, su
-  master) e il branch `ai-chat-ux`. Push solo su richiesta esplicita.
+  `origin/master` = `b498d58`. Sono solo locali il merge del Blocco 2 (`29a21bf`) con i commit
+  del branch `ai-chat-ux` e il commit del PLAN (`7a4bfc2`). Push solo su richiesta esplicita.
 - Drive: OAuth (scope drive.file, cartella creata dall'app), SA rimossa dal codice, probe ok dal vivo.
   Non provati dal vivo: cartella creata a mano → 404, rotazione del token. Resta la revoca della
   vecchia chiave SA (utente).
 - DB vivo data/portfolio.db a 0008, in caricamento mese per mese da parte dell'utente (<conteggio>
-  transazioni; conti uniti il 2026-11-29: <conto> <conteggio>, <conto> <conteggio>). Archivio data/archive/<file-backup>: non cancellarlo, non migrarlo. I backup
+  transazioni al 2026-12-06; conti uniti il 2026-11-29: <conto> <conteggio>, <conto> <conteggio>). Archivio data/archive/<file-backup>: non cancellarlo, non migrarlo. I backup
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);

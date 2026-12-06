@@ -42,8 +42,12 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
-pushato: `origin/master` = `b498d58`); produzione a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
+**Fase corrente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`29a21bf`, `--no-ff`, 2026-12-06, non
+pushato); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in
+`data/archive/<file-backup>`, immagine `:pre-phase14.3` conservata, conteggi
+invariati <conteggio>/2/20/1/6/1/6). Da fare dall'utente in `/impostazioni`: "Automatico" + una "Verifica
+modelli". Prossimo: Blocco 3. **Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
+pushato: `origin/master` = `b498d58`); produzione era a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
 superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
 ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi. Il DB vivo è passato a `0008` (§9 eseguita:
 backup in `data/archive/<file-backup>`, conteggi invariati <conteggio>, FK check
@@ -51,21 +55,21 @@ vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008`
 (si rimuove solo dopo un periodo di stabilità deciso dall'utente, mai d'iniziativa); `:pre-0007`
 **rimossa il 2026-11-29 su decisione dell'utente**. **Conti uniti dall'utente da `/conti` il
 2026-11-29** (verificato in sola lettura: 2 conti, <conto> <conteggio> + <conto> <conteggio> = <conteggio> transazioni,
-1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso sul branch
-`ai-chat-ux`, in attesa di merge** (T1-T10, review finale Opus fatta; ADR-0040 `Accepted` con le
+1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso, mergiato
+(`29a21bf`), il branch `ai-chat-ux` resta** (T1-T10, review finale Opus fatta; ADR-0040 `Accepted` con le
 rettifiche p.8-13; `app.version` `0.1.0-phase14.3`, `phase` `"14"`, nessuna revision, `alembic heads` =
 `0008`; **1080 test + 2 skip**). Il Blocco 3 è ancora pianificato (ADR-0041 `Proposed`).
 Blocchi in ordine:
 1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
    15 (ADR-0038, ADR-0039): [docs/superpowers/plans/data-ops-plan.md](docs/superpowers/plans/data-ops-plan.md);
-2. **`ai-chat-ux`** (chiuso sul branch, in attesa di merge) — chat AI a livello minimo, nessuno
+2. **`ai-chat-ux`** (chiuso e mergiato, non pushato) — chat AI a livello minimo, nessuno
    schema: data e fuso, attesa visibile, modello selezionabile (ADR-0040):
    [docs/superpowers/plans/ai-chat-ux-plan.md](docs/superpowers/plans/ai-chat-ux-plan.md);
 3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Prossimo: merge del Blocco 2 (poi il Blocco 3), solo su istruzione dell'utente. F7 resta parcheggiata.
+Prossimo: Blocco 3 e push di master, solo su istruzione dell'utente. F7 resta parcheggiata.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
 (2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
