@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, BinaryIO
 
 import pandas as pd
+from openpyxl import load_workbook
 
 # sheet -> transactions.type (ADR-0007: Bonifici non è nella mappa, quindi mai letto)
 SHEET_TYPE_MAP: dict[str, str] = {
@@ -39,6 +40,37 @@ def _clean_str(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+REQUIRED_COLUMNS = (COL_DATE, COL_CATEGORY, COL_ACCOUNT, COL_AMOUNT)
+
+
+def validate_my_finance_xlsx(file: str | BinaryIO) -> list[str]:
+    """Motivi (in italiano) per cui `file` non è un export My Finance leggibile; lista vuota = ok.
+
+    Controlla: `.xlsx` apribile, fogli `Spese` ed `Entrate` presenti, in riga 2 le colonne
+    obbligatorie (stessi nomi esatti che usa `parse_my_finance_xlsx`). Messaggi fissi: mai il testo
+    dell'eccezione né il path. Lascia `file` riavvolto, pronto per il parser.
+    """
+    try:
+        workbook = load_workbook(file, read_only=True, data_only=True)
+    except Exception:  # zip rotto, non xlsx, file vuoto: il motivo per l'utente è uno solo
+        return ["Il file non è un .xlsx leggibile."]
+    try:
+        reasons: list[str] = []
+        for sheet in SHEET_TYPE_MAP:
+            if sheet not in workbook.sheetnames:
+                reasons.append(f"Foglio «{sheet}» mancante.")
+                continue
+            header = next(workbook[sheet].iter_rows(min_row=2, max_row=2, values_only=True), ())
+            missing = [col for col in REQUIRED_COLUMNS if col not in header]
+            if missing:
+                reasons.append(f"Foglio «{sheet}»: colonne mancanti in riga 2: {', '.join(missing)}.")
+        return reasons
+    finally:
+        workbook.close()
+        if hasattr(file, "seek"):
+            file.seek(0)
 
 
 def parse_my_finance_xlsx(file: str | BinaryIO) -> tuple[list[dict], int]:

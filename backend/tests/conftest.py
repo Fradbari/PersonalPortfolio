@@ -248,3 +248,76 @@ def fake_backup(monkeypatch):
 
     monkeypatch.setattr(maintenance, "create_backup", _fake_create_backup)
     return state
+
+
+MY_FINANCE_HEADER = ["Data e ora", "Categoria", "Conto", "Importo in valuta predefinita", "Valuta predefinita"]
+
+
+@pytest.fixture
+def make_my_finance_xlsx():
+    """Costruisce i byte di un export My Finance SINTETICO (openpyxl, dati inventati, mai su disco).
+
+    `make(spese=[...], entrate=[...], header=MY_FINANCE_HEADER, sheets=("Spese", "Entrate"))`: ogni riga e'
+    `(datetime, categoria, conto, importo)`; riga 1 = titolo, riga 2 = header, poi i dati (ADR-0013).
+    `sheets` permette di omettere un foglio, `header` di togliere una colonna."""
+    import io
+
+    from openpyxl import Workbook
+
+    def make(spese=(), entrate=(), *, header=MY_FINANCE_HEADER, sheets=("Spese", "Entrate")) -> bytes:
+        workbook = Workbook()
+        workbook.remove(workbook.active)
+        for name, rows in (("Spese", spese), ("Entrate", entrate)):
+            if name not in sheets:
+                continue
+            sheet = workbook.create_sheet(name)
+            sheet.append(["Periodo di prova"])
+            sheet.append(list(header))
+            for date, category, account, amount in rows:
+                sheet.append([date, category, account, amount, "EUR"])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return buffer.getvalue()
+
+    return make
+
+
+@pytest.fixture
+def import_env(monkeypatch):
+    """App con solo il router `imports` su un DB in-memory (`create_all`), parser VERI (nessun finto).
+
+    Espone `client`, `Session` (per seminare/contare) e `post(path, data)` che carica `data` come
+    `export.xlsx`. Il dry-run storico leggerebbe `get_effective` dal DB reale: lo si fissa a 2026."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from types import SimpleNamespace
+
+    from app.db import get_session
+    from app.routers import imports as imports_router
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
+
+    def override_get_session():
+        session = Session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app = FastAPI()
+    app.include_router(imports_router.router)
+    app.dependency_overrides[get_session] = override_get_session
+    monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))
+    client = TestClient(app)
+
+    def post(path: str, data: bytes, name: str = "export.xlsx"):
+        return client.post(path, files={"file": (name, data, "application/octet-stream")})
+
+    try:
+        yield SimpleNamespace(client=client, Session=Session, post=post)
+    finally:
+        engine.dispose()

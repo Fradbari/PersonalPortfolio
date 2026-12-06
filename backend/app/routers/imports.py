@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app import maintenance
 from app.db import Base, get_session
 from app.ingestion.master_sheet_parser import parse_master_sheet_xlsx
-from app.ingestion.my_finance_parser import parse_my_finance_xlsx
+from app.ingestion.my_finance_parser import parse_my_finance_xlsx, validate_my_finance_xlsx
 from app.ingestion.reconciliation import (
     ACCOUNT_ALIAS_CONFLICT_DETAIL,
     account_name_family,
@@ -118,10 +118,13 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (export My Finance).")
 
-    content = file.file.read()
+    buffer = io.BytesIO(file.file.read())
+    reasons = validate_my_finance_xlsx(buffer)
+    if reasons:
+        raise HTTPException(status_code=400, detail=" ".join(reasons))
     try:
-        rows, skipped_invalid_rows = parse_my_finance_xlsx(io.BytesIO(content))
-    except Exception as exc:  # file non è un export My Finance valido (sheet/colonne mancanti, ecc.)
+        rows, skipped_invalid_rows = parse_my_finance_xlsx(buffer)
+    except Exception as exc:  # il formato ha superato la validazione ma il parse fallisce comunque
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
     # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e

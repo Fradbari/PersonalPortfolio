@@ -480,6 +480,7 @@ def test_import_after_reset_with_an_alias_name_lands_on_the_canonical_account(en
         }
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
 
     resp = env.client.post("/import/my-finance", files={"file": XLSX_UPLOAD})
 
@@ -539,6 +540,7 @@ def test_reset_cannot_slip_between_the_import_reads_and_its_writes(wal, fake_bac
         for i in range(3)
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
 
     settled = threading.Event()  # "l'azzeramento e' finito" oppure "ha trovato il lock occupato"
     read_done = threading.Event()

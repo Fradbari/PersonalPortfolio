@@ -101,6 +101,7 @@ def env(monkeypatch, fake_backup):
         return {"rows": rows, "skipped": [], "monthly_reference": []}
 
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", _fake_my_finance)
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
     monkeypatch.setattr(imports_router, "parse_master_sheet_xlsx", _fake_master_sheet)
     # Nessun patch per nome: dopo R-23 (T4b) `imports.py` rigenera la replica via
     # `maintenance.refresh_replica_best_effort`, che chiama `app.db.refresh_read_only_replica` come
