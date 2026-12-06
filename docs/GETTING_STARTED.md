@@ -4,24 +4,28 @@ Guida avvio da zero. Per la guida funzionale (cosa fare una volta avviato) vedi
 [USER_GUIDE.md](USER_GUIDE.md). Per la panoramica del progetto vedi il [README](../README.md); per
 l'indice di tutti i documenti [docs/README.md](README.md).
 
+**Indice**: [Prerequisiti](#prerequisiti) · [1. Clone e configurazione](#1-clone-e-configurazione) ·
+[2. Avvio](#2-avvio) · [3. Primo accesso](#3-primo-accesso) ·
+[4. Hook pre-commit](#4-hook-pre-commit-solo-per-chi-contribuisce) · [5. Problemi comuni](#5-problemi-comuni)
+
 ## Prerequisiti
 
 - **Docker** + **Docker Compose** (v2, comando `docker compose`, non `docker-compose`). Su
   Windows: Docker Desktop, avviato prima di iniziare.
 - **Git**.
-- **Credenziali Google Drive (opzionali)** — solo se vuoi il backup automatico su Drive
-  (Fase 4). Senza, il backup locale funziona comunque (degradazione graceful, ADR-0018 p.3).
+- **Credenziali Google Drive (opzionali)** — solo se vuoi il backup automatico su Drive.
+  Senza, il backup locale funziona comunque (degradazione graceful, ADR-0018 p.3).
   Serve un client OAuth Google (tipo Desktop app) e un token generato una tantum con
   `scripts/gdrive_oauth_setup.py` (ADR-0035) —
   procedura completa in [SECURITY.md § Backup su Google Drive](SECURITY.md#backup-su-google-drive-oauth-utente-fase-4-adr-0018-rimedio-adr-0035).
-- **Chiave AI (opzionale)** — solo per la query in linguaggio naturale (Fase 6). Senza,
+- **Chiave AI (opzionale)** — solo per la query in linguaggio naturale. Senza,
   l'endpoint `/ai/query` risponde 400 con un messaggio esplicito, il resto dell'app resta invariato.
 
 ## 1. Clone e configurazione
 
 ```bash
 git clone <url-repo>
-cd PersonalPortfolio
+cd <cartella-del-clone>
 
 # attiva il pre-commit hook (ADR-0011) — fallo subito, prima del primo commit.
 # Serve solo se contribuisci al codice; cosa controlla e come completarlo: SECURITY.md
@@ -52,15 +56,29 @@ docker compose up -d --build
 `--build` serve al primo avvio e dopo ogni `git pull` che tocca codice; se non è cambiato nulla
 il rebuild è no-op. Per riavvii successivi senza modifiche basta `docker compose up -d`.
 
+Cosa succede, in sintesi:
+
+```mermaid
+flowchart TD
+    A["git clone e cd nella cartella"] --> B["docker compose up -d --build"]
+    B --> C["Build dell'immagine backend: frontend compilato e dipendenze Python"]
+    C --> D["pp-backend parte: alembic upgrade head, poi uvicorn"]
+    D --> E{"/health risponde 200?"}
+    E -->|"sì, di norma entro circa 90 secondi"| F["Apri http://localhost:8000"]
+    E -->|"no"| G["docker compose logs backend, vedi Problemi comuni"]
+    D --> H["pp-metabase parte: healthy dopo qualche minuto"]
+    H --> I["Apri http://localhost:3000 e crea l'account Metabase"]
+```
+
 Verifica health:
 ```bash
 curl http://localhost:8000/health
 ```
 (In PowerShell `curl` è un alias di un altro comando: usa `curl.exe`, oppure apri l'indirizzo nel
-browser.) Risposta attesa: `200` con `{"status":"ok","phase":"..."}`. Entrambi i container devono risultare
-`healthy` (`docker compose ps`) — il backend tipicamente entro ~90s (`start_period`), Metabase
-può impiegare diversi minuti al primo avvio (JVM, `start_period: 900s`, più lento su Raspberry
-Pi che su desktop, ADR-0024).
+browser.) Risposta attesa: `200` con `{"status":"ok","phase":"..."}`. Entrambi i container devono
+risultare `healthy` (`docker compose ps`) — il backend tipicamente entro ~90s (`start_period`),
+Metabase può impiegare diversi minuti al primo avvio (JVM, `start_period: 900s`, più lento su
+Raspberry Pi che su desktop, ADR-0024).
 
 ## 3. Primo accesso
 
@@ -70,10 +88,14 @@ Pi che su desktop, ADR-0024).
 | **UI React** | `http://localhost:8000` | **Stessa porta del backend** — build statico servito dal container FastAPI (ADR-0019), nessun servizio separato in produzione |
 | **Metabase** | `http://localhost:3000` | Parte vuota: il primo accesso richiede di creare l'account Metabase e di collegare la replica come database SQLite (procedura in [USER_GUIDE.md](USER_GUIDE.md), sezione «Dashboard Metabase»; non è gestito da questo repo) |
 
-**Nota sulla porta 5173**: esiste solo in modalità sviluppo (`npm run dev` dentro `frontend/`,
-Vite dev server con hot-reload). In produzione (il `docker compose up` sopra) non è esposta:
-la UI React è servita insieme al backend sulla 8000. Vedi [frontend/README.md](../frontend/README.md)
-per lo sviluppo locale del frontend fuori Docker.
+> [!NOTE]
+> La porta 5173 esiste solo in modalità sviluppo (`npm run dev` dentro `frontend/`, Vite dev server
+> con hot-reload). In produzione (il `docker compose up` sopra) non è esposta: la UI React è servita
+> insieme al backend sulla 8000. Vedi [frontend/README.md](../frontend/README.md) per lo sviluppo
+> locale del frontend fuori Docker.
+
+Al primo avvio il database è vuoto: da qui in poi segui la [guida utente](USER_GUIDE.md), a partire
+dall'import del file mensile.
 
 ## 4. Hook pre-commit (solo per chi contribuisce)
 
@@ -85,28 +107,62 @@ sviluppatore tiene aggiornato. Cosa controlla, come completare l'elenco e come p
 finto: [SECURITY.md § Test del hook](SECURITY.md#test-del-hook) e la sezione «Dati personali nel
 repository pubblico».
 
-## 5. Risoluzione problemi comuni
+## 5. Problemi comuni
 
-**Porta occupata** (`8000` o `3000` già in uso): cambia `BACKEND_PORT`/`METABASE_PORT` in `.env`,
-poi `docker compose up -d --build`.
+<details>
+<summary><strong>Porta occupata</strong> (8000 o 3000 già in uso)</summary>
 
-**Secrets mancanti**: l'app parte comunque. Drive e AI restano disattivi con errore esplicito
-sulle rispettive funzionalità (degradazione graceful) — nessun crash, nessun impatto sul resto.
+Cambia `BACKEND_PORT`/`METABASE_PORT` in `.env`, poi `docker compose up -d --build`.
 
-**Migrazione DB non applicata / schema disallineato**: le migrazioni Alembic girano dentro il
-container backend, non servono comandi manuali per il normale avvio. Se serve intervenire a mano:
+</details>
+
+<details>
+<summary><strong>Secret mancanti</strong></summary>
+
+L'app parte comunque. Drive e AI restano disattivi con errore esplicito sulle rispettive
+funzionalità (degradazione graceful) — nessun crash, nessun impatto sul resto.
+
+</details>
+
+<details>
+<summary><strong>Migrazione DB non applicata o schema disallineato</strong></summary>
+
+Le migrazioni Alembic girano dentro il container backend, non servono comandi manuali per il
+normale avvio. Se serve intervenire a mano:
+
 ```bash
 docker compose exec backend alembic upgrade head
 ```
-Non modificare mai lo schema a mano (`ALTER TABLE` diretto) — ogni cambio richiede una
+
+Non modificare mai lo schema a mano (`ALTER TABLE` diretto): ogni cambio richiede una
 `alembic revision -m "descrizione"` (ADR-0003, regola non negoziabile in CLAUDE.md).
 
-**Metabase resta `unhealthy` a lungo**: normale nei primi minuti (JVM lenta ad avviarsi,
-specie su Raspberry Pi). Il `start_period: 900s` in `docker-compose.yml` è intenzionalmente
-alto per non uccidere un avvio lento — se supera i 10 minuti vedi il protocollo di misura in
-[RASPBERRY-PI.md](RASPBERRY-PI.md) (ADR-0025).
+</details>
 
-**Replica Metabase vuota/non aggiornata**: la replica si rigenera a fine import, dopo un restore,
-dopo le operazioni sui dati (cancellazione di un mese, azzeramento, unione o eliminazione conti) e
-dopo la cancellazione di una chat, non in continuo: modifiche e inserimenti di singole transazioni
-non la aggiornano. È un meccanismo a snapshot, non realtime (ADR-0004).
+<details>
+<summary><strong>Metabase resta <code>unhealthy</code> a lungo</strong></summary>
+
+Normale nei primi minuti (JVM lenta ad avviarsi, specie su Raspberry Pi). Il `start_period: 900s`
+in `docker-compose.yml` è intenzionalmente alto per non uccidere un avvio lento — se supera i 10
+minuti vedi il protocollo di misura in [RASPBERRY-PI.md](RASPBERRY-PI.md) (ADR-0025).
+
+</details>
+
+<details>
+<summary><strong>Replica Metabase vuota o non aggiornata</strong></summary>
+
+La replica si rigenera a fine import, dopo un restore, dopo le operazioni sui dati (cancellazione
+di un mese, azzeramento, unione o eliminazione conti) e dopo la cancellazione di una chat, non in
+continuo: modifiche e inserimenti di singole transazioni non la aggiornano. È un meccanismo a
+snapshot, non realtime (ADR-0004).
+
+</details>
+
+<details>
+<summary><strong>Il backend non risponde su <code>/health</code></strong></summary>
+
+Guarda i log: `docker compose logs backend`. Durante i primi ~90 secondi il container risulta
+`starting`: è normale. Se si riavvia in continuazione, il messaggio d'errore nei log indica di
+solito la causa.
+
+</details>
