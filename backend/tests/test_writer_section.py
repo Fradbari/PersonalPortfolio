@@ -396,6 +396,8 @@ INSIDE_WRITER = {
 INSIDE_EXCLUSIVE = {("POST", "/backup/restore")}
 OUTSIDE = {
     ("POST", "/import/historical/dry-run"),
+    # ux-import-dashboard T2 (ADR-0042): legge il DB vivo in sola lettura, non scrive: niente sezione scrittore.
+    ("POST", "/import/my-finance/dry-run"),
     ("PUT", "/transactions/{transaction_id}"),
     ("DELETE", "/transactions/{transaction_id}"),
     ("PATCH", "/accounts/{account_id}"),

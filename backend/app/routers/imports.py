@@ -34,7 +34,7 @@ from app.ingestion.reconciliation import (
     resolve_account_name,
     resolve_category,
 )
-from app.models import CategoryPending, ImportBatch, Transaction
+from app.models import CategoryMap, CategoryPending, ImportBatch, Transaction
 from app.services.settings import get_effective
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,25 @@ def _raw_row_hash(row: dict) -> str:
     """Hash che si salva per la riga: calcolato sul nome RAW del file, mai sul canonico
     (ADR-0039 p.3-4). Esplicito, non `family_hashes[0]` (R-16): non dipende dall'ordine della famiglia."""
     return compute_hash_dedup(row["date"], row["amount"], row["category_raw"], row["account_raw"], row["type"])
+
+
+def _split_new_duplicates(
+    rows: list[dict], family_hashes: list[list[str]], existing_hashes: set[str]
+) -> tuple[list[dict], int]:
+    """Separa le righe da importare dai duplicati: `(righe_nuove, n_duplicati)`. Condiviso da import
+    reale e dry-run My Finance, che quindi non possono divergere.
+
+    Duplicata = un hash della famiglia e' in `existing_hashes`. Evita anche che due righe con la
+    stessa famiglia nello stesso file (stessi campi stabili, trade-off di ADR-0005; con alias anche due
+    nomi dello stesso conto unito, ADR-0039 p.5) tentino un doppio insert: la seconda e' un duplicato.
+    Muta `existing_hashes`, aggiungendo l'hash del nome raw (quello che si salva)."""
+    new_rows: list[dict] = []
+    for row, row_family_hashes in zip(rows, family_hashes):
+        if any(h in existing_hashes for h in row_family_hashes):
+            continue
+        existing_hashes.add(_raw_row_hash(row))
+        new_rows.append(row)
+    return new_rows, len(rows) - len(new_rows)
 
 
 def _account_conflict_409(exc: IntegrityError) -> HTTPException | None:
@@ -144,6 +163,78 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     return {**result, "skipped_invalid_rows": skipped_invalid_rows}
 
 
+def _sum_by_type(rows: list[dict]) -> dict[str, float]:
+    totals = {"expense": 0.0, "income": 0.0}
+    for row in rows:
+        totals[row["type"]] += row["amount"]
+    return {kind: round(total, 2) for kind, total in totals.items()}
+
+
+@router.post("/my-finance/dry-run")
+def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_session)):
+    """Test dell'import My Finance (ADR-0042): cosa farebbe `POST /import/my-finance`, senza scrivere.
+
+    Legge il DB VIVO in sola lettura, perche' "nuove / gia' presenti" dipende dalle righe esistenti e
+    da `account_aliases` (famiglia di hash, ADR-0039): solo `_prepare_dedup` e SELECT. Mai
+    `resolve_category` (creerebbe `CategoryPending`), `get_or_create_account`, `session.add`,
+    `maintenance.writer` ne' refresh della replica; `rollback()` in `finally`. E' una fotografia: l'import
+    reale resta l'autorita'. Gli esiti del file non sono errori HTTP: 200 con `ok: false` e i `reasons`
+    (frasi fisse, mai testo d'eccezione ne' path)."""
+    report: dict = {
+        "ok": False,
+        "reasons": [],
+        "warnings": [],
+        "months": [],
+        "month": None,
+        "totals": _sum_by_type([]),
+        "new_totals": _sum_by_type([]),
+        "rows": {"valid": 0, "new": 0, "duplicates": 0, "invalid": 0},
+        "unmapped_categories_count": 0,
+    }
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        report["reasons"] = ["Atteso un file .xlsx (export My Finance)."]
+        return report
+
+    buffer = io.BytesIO(file.file.read())
+    reasons = validate_my_finance_xlsx(buffer)
+    if reasons:
+        report["reasons"] = reasons
+        return report
+    try:
+        rows, invalid = parse_my_finance_xlsx(buffer)
+    except Exception:  # dettaglio solo nel log: la risposta ha una frase fissa
+        logger.warning("Dry-run My Finance: parse fallito dopo la validazione", exc_info=True)
+        report["reasons"] = ["Impossibile leggere il file: formato non riconosciuto."]
+        return report
+    report["rows"]["invalid"] = invalid
+    if not rows:
+        report["reasons"] = ["Nessuna riga valida nel file."]
+        return report
+
+    try:
+        _, family_hashes, existing_hashes = _prepare_dedup(session, rows)
+        new_rows, duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+        mapped = set(
+            session.execute(select(CategoryMap.source_name).where(CategoryMap.source == SOURCE)).scalars()
+        )
+    finally:
+        session.rollback()  # sola lettura: nessuna transazione resta aperta
+
+    months = sorted({f"{row['date']:%Y-%m}" for row in rows})
+    if len(months) > 1:
+        report["warnings"].append(f"Il file contiene più mesi ({', '.join(months)}): controlla che sia l'export giusto.")
+    report.update(
+        ok=True,
+        months=months,
+        month=months[0] if len(months) == 1 else None,
+        totals=_sum_by_type(rows),
+        new_totals=_sum_by_type(new_rows),
+        unmapped_categories_count=len({row["category_raw"] for row in new_rows} - mapped),
+    )
+    report["rows"].update(valid=len(rows), new=len(new_rows), duplicates=duplicates)
+    return report
+
+
 def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -> dict:
     """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa."""
     # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
@@ -160,16 +251,12 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
     session.flush()  # assegna batch.id
 
     imported = 0
-    skipped_duplicates = 0
     pending_categories: list[str] = []
     category_cache: dict[str, int | None] = {}
     known_accounts: set[str] = set()
 
-    for row, row_family_hashes in zip(rows, family_hashes):
-        if any(h in existing_hashes for h in row_family_hashes):
-            skipped_duplicates += 1
-            continue
-
+    new_rows, skipped_duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+    for row in new_rows:
         category_raw = row["category_raw"]
         if category_raw in category_cache:
             category_id = category_cache[category_raw]
@@ -188,7 +275,6 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
             get_or_create_account(session, account)
             known_accounts.add(account)
 
-        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -202,14 +288,9 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
                 tag=row["tag"],
                 source=SOURCE,
                 import_batch_id=batch.id,
-                hash_dedup=row_hash,
+                hash_dedup=_raw_row_hash(row),
             )
         )
-        # Evita che due righe con la stessa famiglia nello stesso file (stessi campi stabili,
-        # trade-off accettato in ADR-0005; con alias anche due nomi dello stesso conto unito,
-        # ADR-0039 p.5) tentino un doppio insert e violino l'unique constraint: la seconda
-        # viene trattata come duplicato. Entra l'hash del nome raw, quello che si salva.
-        existing_hashes.add(row_hash)
         imported += 1
 
     batch.row_count = imported
