@@ -190,8 +190,8 @@ scrive, dove). Nessun Drive reale.
 
 #### Esiti CP2 (registrati 2026-10-23)
 
-Backup preventivo del DB reale eseguito prima del rebuild (`data/archive/portfolio-pre-oauth-20261023.db`,
-integrity_check `ok`, 514 transazioni · 3 conti · 20 categorie, revisione `0006`). Esiti riportati
+Backup preventivo del DB reale eseguito prima del rebuild (`data/archive/<file-backup>`,
+integrity_check `ok`, <conteggio> transazioni · 3 conti · 20 categorie, revisione `0006`). Esiti riportati
 dall'utente: passi 3-4 (probe `ok`) · 5 (`drive_uploaded: true`, coppia nella cartella) · 6 (rotazione su
 Drive corretta, `backup_retention` ripristinato) · 7 (probe `ok` dopo lo spostamento della cartella) ·
 passo 8 (avviso "app non verificata"): **non comparso** (app registrata). Passo 9 (revoca chiave SA, rimozione

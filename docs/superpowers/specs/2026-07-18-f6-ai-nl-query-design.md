@@ -167,8 +167,8 @@ ADR-0022).
   test sui filtri.
 - Nessuna Alembic revision, nessuna migrazione da testare.
 - Verifica E2E manuale in browser a fine implementazione (pattern F1-F5): domanda reale con chiave
-  valida, con la risposta **confrontata contro i totali noti del dataset** (F2: 331 transazioni,
-  uscite 9937.70 €, entrate 19497.14 €).
+  valida, con la risposta **confrontata contro i totali noti del dataset** (F2: <conteggio> transazioni,
+  uscite <importo>, entrate <importo>).
 
 ## Documentazione aggiornata in questa sessione
 

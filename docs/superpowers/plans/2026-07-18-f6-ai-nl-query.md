@@ -293,8 +293,8 @@ Adapter Gemini (`providers/gemini.py`):
 - [ ] **Step 3: `/health` risponde `"phase": "6"`**
 - [ ] **Step 4: Domanda reale con chiave valida** su `http://localhost:8000/assistente-ai`
       (container di produzione, non dev server). Poni almeno tre domande di cui **conosci già la
-      risposta** e confrontala coi totali noti del dataset F2: **331 transazioni, uscite 9937.70 €,
-      entrate 19497.14 €**. Se i numeri non tornano, è un fallimento del task, non un capriccio del
+      risposta** e confrontala coi totali noti del dataset F2: **<conteggio> transazioni, uscite <importo>,
+      entrate <importo>**. Se i numeri non tornano, è un fallimento del task, non un capriccio del
       modello: indaga se il tool ha restituito dati troncati o filtrati male.
 - [ ] **Step 5: Verifica del guardrail read-only** — nessun tool di scrittura è raggiungibile dal
       modello; il conteggio delle transazioni prima e dopo la sessione di domande è identico.

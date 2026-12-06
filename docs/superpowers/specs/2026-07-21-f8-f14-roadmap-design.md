@@ -245,8 +245,8 @@ Oggi si implementa il donut.
   fallisce la prima volta che il modello chiama il tool, cioè in produzione.
 - **M13.2 — Pannelli React.** Metabase resta **invariata**: ADR-0004 e ADR-0019 non sono superati.
 
-**Milestone F13** — ogni numero mostrato quadra con i totali noti del dataset F2 (331 transazioni,
-uscite 9937.70 €, entrate 19497.14 €); tutti i pannelli leggibili in dark.
+**Milestone F13** — ogni numero mostrato quadra con i totali noti del dataset F2 (<conteggio> transazioni,
+uscite <importo>, entrate <importo>); tutti i pannelli leggibili in dark.
 
 ---
 

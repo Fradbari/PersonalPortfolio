@@ -526,7 +526,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
       fake Drive service (ADR-0018 p.7: mock ammesso solo per dipendenza esterna non deterministica e
       a pagamento, mai per DB o business logic). Tool registry e service layer testati **senza mock**
       su DB di test reale. Verifica E2E finale con risposta confrontata contro i totali noti del
-      dataset (F2: 331 transazioni, uscite 9937.70 €, entrate 19497.14 €).
+      dataset (F2: <conteggio> transazioni, uscite <importo>, entrate <importo>).
   13. **Sottoagente**: `ai-agent` creato in `.claude/agents/`, mappato in CLAUDE.md.
 - Conseguenze: nessuna modifica di schema in F6. Un refactor non previsto dalla spec originale
   (service layer insights) diventa prerequisito del layer AI, ma paga anche fuori dall'AI: `/insights`
@@ -948,7 +948,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Status: Accepted — Fase: F12 — Data: 2026-07-21
 - Contesto: `list_transactions` (`backend/app/routers/transactions.py:36-70`) filtra oggi solo per
   `year_month`, `category_id`, `account`, `type`, senza alcuna ricerca testuale. Il dataset reale è
-  di 331 transazioni con crescita di circa 50/mese: su questi volumi un `LIKE '%termine%'` sarebbe
+  di <conteggio> transazioni con crescita di circa 50/mese: su questi volumi un `LIKE '%termine%'` sarebbe
   istantaneo. L'utente ha scelto comunque **FTS5**, accettando il costo di un secondo indice da
   mantenere coerente, in cambio di ranking, query booleane, match per prefisso e di una base
   riusabile per un eventuale retrieval AI futuro. Due fatti del progetto rendono la scelta non
@@ -1053,7 +1053,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Conseguenze: nessuna revision Alembic in F13. Il service layer di F6 si consolida come punto unico
   di aggregazione, il che paga oltre F13. Rischio residuo: la dashboard React e le card SQL di
   Metabase (F3) calcolano gli stessi indicatori con motori diversi — la verifica incrociata contro i
-  totali noti del dataset F2 (331 transazioni, uscite 9937.70 €, entrate 19497.14 €) resta il
+  totali noti del dataset F2 (<conteggio> transazioni, uscite <importo>, entrate <importo>) resta il
   controllo che li tiene allineati.
 - **Rettifica (2026-07-25, spec di dettaglio Blocco B, §3 D1)**: il punto 2 sopra ("estensione di
   `services/insights.py`, mai un secondo service layer") resta valido, ma il piano dava per scontato
@@ -1901,8 +1901,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Piano: `docs/superpowers/plans/data-ops-plan.md`
 - Contesto: ADR-0006 importa i conti as-is e li promette "rinominabili/accorpabili in dashboard";
   oggi esiste solo la rinomina di `display_name`. Sul DB vivo (query di sola lettura autorizzata
-  dall'utente) ci sono tre conti: `principale` (331 transazioni, storico, nome fissato da
-  ADR-0012), `Principale` (233, My Finance) e `Finance` (11, My Finance). I primi due sono lo stesso
+  dall'utente) ci sono tre conti: `<conto>` (<conteggio> transazioni, storico, nome fissato da
+  ADR-0012), `<conto>` (<conteggio>, My Finance) e `<conto>` (<conteggio>, My Finance). I primi due sono lo stesso
   conto reale con due nomi raw diversi, e il `display_name` del primo coincide con il `name` del
   secondo. Il nome del conto entra nell'hash di dedup (ADR-0005/0013): riscrivere l'hash è vietato
   (regola 4), e senza memoria del nome vecchio il prossimo import ricreerebbe il conto unito.

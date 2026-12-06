@@ -27,7 +27,7 @@ L'utente carica i dati mese per mese. Mancano tre strumenti, tutti dall'app:
   ADR-0037 vieta;
 - **R2 — cancellazione di un mese**: togliere un mese caricato male e ricaricarlo;
 - **R3 — conti**: unire due conti che sono lo stesso conto reale ed eliminare un conto vuoto. Caso
-  reale sul DB vivo: `principale` (storico) e `Principale` (My Finance).
+  reale sul DB vivo: `<conto>` (storico) e `<conto>` (My Finance).
 
 Tre debiti aperti toccano la stessa superficie e si chiudono qui: **7** (replica non rigenerata dopo
 la cancellazione di chat), **15** (path interni nelle risposte HTTP), **12** (dialog a 375 px).
@@ -40,7 +40,7 @@ la cancellazione di chat), **15** (path interni nelle risposte HTTP), **12** (di
 | `alembic heads` | `0007` |
 | Suite | 447 test + 2 skip |
 | `/health` | `phase: "14"`, `app.version = "0.1.0-phase14.1"` |
-| DB vivo (query di sola lettura autorizzata dall'utente) | 3 conti: `principale` 331 transazioni (master sheet, gen-giu 2026, `display_name` "Principale"), `Principale` 233 (My Finance, lug-ott 2026), `Finance` 11 (My Finance, lug-ott 2026); nessuna transazione orfana |
+| DB vivo (query di sola lettura autorizzata dall'utente) | 3 conti: `<conto>` <conteggio> transazioni (master sheet, gen-giu 2026, `display_name` "<conto>"), `<conto>` <conteggio> (My Finance, lug-ott 2026), `<conto>` <conteggio> (My Finance, lug-ott 2026); nessuna transazione orfana |
 
 Il prompt di avvio EXEC (§11) chiede di riconfermare le prime quattro righe prima di T1. Se non
 corrispondono: STOP.
@@ -623,7 +623,7 @@ Il main presenta, con output reale:
   - `COUNT(*)` di `transactions`, `accounts`, `categories`, `chat_sessions`, `chat_messages` uguali a
     quelli letti sulla copia **prima** dell'avvio (registrati nel ledger, prima e dopo);
   - `account_aliases` presente e vuota, con i 4 trigger in `sqlite_master`;
-- **prova delle operazioni sulla copia**, via API su 8001: merge `principale` → `Principale` (sulla
+- **prova delle operazioni sulla copia**, via API su 8001: merge `<conto>` → `<conto>` (sulla
   copia il verso è indifferente; quello reale lo sceglie l'utente dopo il merge del branch) con
   `COUNT(accounts)` 3 → 2, una riga in `account_aliases`, transazioni invariate, hash invariati
   (confronto di un digest dell'insieme ordinato); anteprima e cancellazione di un mese con
@@ -830,7 +830,7 @@ mostra l'id annotato; `alembic current` = `0007`, `version` `0.1.0-phase14.1`. D
 si ricostruisce da `master`: la produzione resta su `:pre-0008` fino a un branch di fix.
 
 **Dopo la verifica**: l'utente unisce i conti reali dalla pagina `/conti`, scegliendo il verso
-(`principale` → `Principale` o il contrario). Claude non lo fa. Su richiesta, una verifica in sola
+(`<conto>` → `<conto>` o il contrario). Claude non lo fa. Su richiesta, una verifica in sola
 lettura: 2 conti, 1 alias, totale delle transazioni invariato.
 
 `:pre-0008` resta come rete di sicurezza finché l'utente non decide altrimenti, come `:pre-0007`.
@@ -893,8 +893,8 @@ STOP finale: niente merge, push, rebuild o DB vivo senza ok esplicito. Dubbi →
 **Stato**: T1-T14 completati sul branch `data-ops` (base `master` `103d239`), CP1 e CP2 superati,
 poi **mergiato il 2026-11-29 (`fb913e5`), non pushato**; produzione a `0008` / `0.1.0-phase14.2` (vedi in fondo). Lo stato qui sotto è quello di EXEC 4.
 
-- **CP2** (prove dell'utente su `http://localhost:8001`, 2026-11-28): OK unione conti (564
-  transazioni, alias `principale`), anteprima + eliminazione di aprile 2026 (47 → 0), azzeramento con
+- **CP2** (prove dell'utente su `http://localhost:8001`, 2026-11-28): OK unione conti (<conteggio>
+  transazioni, alias `<conto>`), anteprima + eliminazione di aprile 2026 (47 → 0), azzeramento con
   `AZZERA`, annullamento via restore, tema chiaro/scuro, 375 px, tastiera, tre dialog preesistenti,
   "Nuova transazione" a 375 px, console pulita. **Non provato dall'utente: "Elimina conto"** (provato
   da Claude solo via API: conto con transazioni → 409 con conteggio, conto vuoto → 200). Difetti D1-D3
@@ -918,9 +918,9 @@ poi **mergiato il 2026-11-29 (`fb913e5`), non pushato**; produzione a `0008` / `
   docstring; R-12, R-40 senza modifiche; commit `8f58225`, registro senza voci aperte); merge `--no-ff`
   `fb913e5` su `master`, 692 + 2 skip, `alembic heads` = `0008`, `git grep -i patrimon` vuoto. DB vivo
   passato a `0008` con §9 passi 0-5: `foreign_key_check` vuoto e `integrity_check` ok prima e dopo,
-  conteggi invariati (575 transazioni, 3 conti, 20 categorie, 1 chat_session, 6 chat_messages),
+  conteggi invariati (<conteggio> transazioni, 3 conti, 20 categorie, 1 chat_session, 6 chat_messages),
   `account_aliases` vuota con 4 trigger, `RestartCount` 0, `/health` ok, `0.1.0-phase14.2`. Backup
-  preventivo `data/archive/portfolio-pre-0008-20261129.{db,xlsx}` (a `0007`, `drive_uploaded` true);
+  preventivo `data/archive/<file-backup>` (a `0007`, `drive_uploaded` true);
   `:pre-0008` = `b549d357…` (immagine di prima), `:pre-0007` intatto. Verifica visiva dell'utente su
   `/conti` e `/backup-restore` ok. Pulizia: stack `pp-dataops` (`down -v`), immagini
   `personal-portfolio-backend:dataops` e `:dataops-arm64`, le due directory di scratch (sotto la temp

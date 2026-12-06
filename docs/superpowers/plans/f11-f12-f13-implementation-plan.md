@@ -478,8 +478,8 @@ Oltre ai criteri per task:
 
 - Build del **container di produzione** e navigazione reale delle pagine — non solo dev server — in
   **dark e light**, console pulita.
-- Ogni numero dei sei pannelli incrociato contro i totali noti del dataset F2: **331 transazioni,
-  uscite 9937.70 €, entrate 19497.14 €**.
+- Ogni numero dei sei pannelli incrociato contro i totali noti del dataset F2: **<conteggio> transazioni,
+  uscite <importo>, entrate <importo>**.
 - `docker compose config` valido, `/health` con `phase` aggiornata.
 - **Suite permanente dei trigger FTS** (T3) inclusa nel run di regressione — l'unica cosa che
   impedisce a un task futuro di riaprire D4 senza accorgersene.
