@@ -602,6 +602,8 @@ Personal Portfolio (finanza personale, Docker). Fonte di verità: CLAUDE.md. Leg
 sotto → STOP e chiedi.
 
 STATO
+- Documentazione per il repository pubblico (README, guide, diagrammi Mermaid) rivista, mergiata e
+  pushata su master il 2026-12-06 (branch `docs-readme`, chiuso). Nessuna modifica di codice.
 - Blocco 1 `data-ops` CHIUSO e MERGIATO su master (merge --no-ff `fb913e5`, 2026-11-29, pushato;
   il branch `data-ops` resta). T1-T14, CP1 e CP2 superati, review finale Opus, ADR-0038 e ADR-0039
   Accepted: 692 test + 2 skip, alembic heads = 0008, phase "14" / 0.1.0-phase14.2. Poi Blocco 2

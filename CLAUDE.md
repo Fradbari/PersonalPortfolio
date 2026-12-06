@@ -73,7 +73,8 @@ Blocchi in ordine:
 3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Prossimo: Blocco 3 e push di master, solo su istruzione dell'utente. F7 resta parcheggiata.
+Prossimo: Blocco 3, solo su istruzione dell'utente. F7 resta parcheggiata. Documentazione per il
+repository pubblico (README, guide, diagrammi) mergiata e pushata su master il 2026-12-06.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
 (2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano
