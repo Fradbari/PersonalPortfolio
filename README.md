@@ -8,6 +8,21 @@ backup automatici e un assistente AI che risponde a domande in italiano sui tuoi
 Si avvia con un solo comando Docker e non dipende da servizi a pagamento: i dati restano in un
 file SQLite sul tuo disco.
 
+## Indice
+
+- [Cosa fa](#cosa-fa)
+- [Architettura](#architettura)
+- [Le pagine dell'interfaccia](#le-pagine-dellinterfaccia)
+- [Stack](#stack)
+- [Avvio rapido (Windows)](#avvio-rapido-windows)
+- [Configurazione](#configurazione)
+- [Struttura del repository](#struttura-del-repository)
+- [Dove leggere cosa](#dove-leggere-cosa)
+- [Come è stato costruito](#come-è-stato-costruito)
+- [Stato e versione](#stato-e-versione)
+- [Limiti noti](#limiti-noti)
+- [Privacy](#privacy)
+
 ## Cosa fa
 
 - **Import** dell'export mensile My Finance e migrazione una tantum dello storico (con anteprima
@@ -20,21 +35,77 @@ file SQLite sul tuo disco.
 - **Assistente AI** (opzionale, disattivo di default): domande in linguaggio naturale; il modello
   può solo *leggere* i dati, mai scriverli.
 
-```
- export My Finance (.xlsx) ──┐
-                             ├──►  FastAPI (ETL + dedup)  ──►  SQLite (WAL)
- foglio storico (.xlsx)    ──┘      unico writer sul DB          │
-                                                                 ├──►  UI React (letture live)
-                                                                 ├──►  replica read-only ──► Metabase
-                                                                 ├──►  backup .db + .xlsx ──► disco / Google Drive
-                                                                 └──►  assistente AI (solo lettura) ◄──► Gemini
-```
-
 **Termini usati nei documenti.** *Replica*: copia in sola lettura del database, rigenerata a
 operazione conclusa, che legge Metabase. *Dry-run*: anteprima di un import che non scrive nulla.
 *ADR*: Architecture Decision Record, una decisione tecnica motivata, raccolta in
 [docs/DECISIONS.md](docs/DECISIONS.md). *Fase / Blocco*: tappe della roadmap, descritte in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Architettura
+
+Due container (`pp-backend` e `pp-metabase`) e quattro cartelle montate dall'host. Il backend è
+l'**unico writer** sul database; tutto il resto legge.
+
+```mermaid
+flowchart LR
+    MF["Export My Finance (.xlsx)"]
+    HS["Foglio storico (.xlsx)"]
+
+    subgraph Docker["docker compose"]
+        direction LR
+        subgraph BE["pp-backend: FastAPI, porta 8000"]
+            ETL["Import: ETL e dedup"]
+            API["API e interfaccia React"]
+            AI["Assistente AI, solo lettura"]
+        end
+        MB["pp-metabase, porta 3000"]
+    end
+
+    subgraph Host["Cartelle dell'host"]
+        DB[("data/: SQLite in WAL")]
+        REP[("replica/: copia in sola lettura")]
+        BK[("backups/: .db e .xlsx")]
+        SEC[("secrets/: token Drive, sola lettura")]
+    end
+
+    GD["Google Drive, opzionale"]
+    GEM["Gemini, opzionale"]
+    USER(("Browser"))
+
+    MF --> ETL
+    HS --> ETL
+    ETL -->|"scrive"| DB
+    API -->|"legge e scrive"| DB
+    AI -->|"legge"| DB
+    DB -->|"rigenerata a operazione conclusa"| REP
+    REP -->|"legge"| MB
+    API -->|"backup"| BK
+    BK -.->|"upload"| GD
+    SEC -.-> API
+    AI -.->|"domanda e risultati letti"| GEM
+    USER --> API
+    USER --> MB
+```
+
+Le linee tratteggiate sono le uscite o gli ingressi opzionali. La replica non è in tempo reale: si
+rigenera dopo un import, un restore o un'operazione sui dati, non a ogni modifica di una singola
+transazione.
+
+## Le pagine dell'interfaccia
+
+L'interfaccia (React, servita dal backend su **http://localhost:8000**) ha otto pagine. Il
+dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
+
+| Pagina | Percorso | Cosa ci fai |
+|---|---|---|
+| Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese) |
+| Transazioni | `/transazioni` | Elenco paginato con filtri nell'indirizzo, ricerca testuale, inserimento manuale, modifica ed eliminazione |
+| Import | `/import` | Caricamento del file mensile My Finance; import storico con dry-run e commit |
+| Categorie pending | `/categorie-pending` | Assegni una categoria canonica alle voci non riconosciute durante l'import |
+| Conti | `/conti` | Rinomini un conto, ne unisci due, elimini un conto senza transazioni |
+| Backup | `/backup-restore` | Backup manuale, test di Google Drive, elenco e restore, «Zona pericolosa» (elimina un mese, azzera i dati) |
+| Assistente AI | `/assistente-ai` | Domande in linguaggio naturale, conversazioni salvate in locale e riprendibili |
+| Impostazioni | `/impostazioni` | L'unico punto di configurazione: tema, backup, modello AI, fuso orario |
 
 ## Stack
 
@@ -105,6 +176,30 @@ data/ replica/ backups/ secrets/ metabase-data/   volumi runtime, non versionati
 | le regole non negoziabili del progetto | [CLAUDE.md](CLAUDE.md) |
 | installarla su Raspberry Pi | [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md) (non ancora validata su hardware) |
 | tutto l'indice dei documenti | [docs/README.md](docs/README.md) |
+
+## Come è stato costruito
+
+Il progetto è cresciuto per fasi, ognuna con un piano e un registro di decisioni (ADR) che spiega le
+scelte. Qui solo il quadro; lo stato vivo e i dettagli sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+i piani storici in `docs/superpowers/`.
+
+| Fase | Contenuto | ADR principali |
+|---|---|---|
+| F0 | Fondazione, sicurezza, hook pre-commit | 0003 (migrazioni), 0004 (unico writer, replica), 0011 (secret) |
+| F1-F2 | Import My Finance e migrazione dello storico, dedup per hash | 0005 (hash stabili), 0013, 0015 |
+| F3 | Dashboard Metabase su replica read-only | 0004, 0017 |
+| F4 | Backup locale e su Google Drive, restore | 0018, poi 0035 (OAuth utente) |
+| F5 | Interfaccia React servita da FastAPI | 0019 |
+| F6 | Assistente AI in sola lettura | 0023 |
+| F7 | Raspberry Pi arm64: predisposto, parcheggiato in attesa dell'hardware | 0024, 0025 |
+| F8-F14 | Tema scuro, impostazioni, inserimento manuale, filtri e ricerca, nuove dashboard, test di Drive, storico delle chat | 0026-0034 |
+| Debito tecnico | Rientro del debito, logging | 0036, 0037 |
+| Blocco 1 `data-ops` | Azzeramento dati, cancellazione di un mese, unione ed eliminazione conti | 0038, 0039 |
+| Blocco 2 `ai-chat-ux` | Chat AI: data e fuso, attesa visibile, modello selezionabile | 0040 |
+| Blocco 3 `metabase-optional` | Metabase spenta di default (pianificato) | 0041 (proposto) |
+
+Il registro completo degli ADR, con motivazioni e alternative scartate, è in
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Stato e versione
 
