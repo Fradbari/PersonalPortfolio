@@ -7,10 +7,29 @@ Guida funzionale: cosa puoi fare con l'app, una volta avviata. Per l'avvio da ze
 Tutti i nomi di conti, categorie, importi, date e file negli esempi di questa guida sono
 **inventati**: servono solo a mostrare il formato.
 
-**Indice rapido per pagina dell'interfaccia** (sezione «Interfaccia React»): Dashboard ·
-Transazioni · Import · Categorie pending · Conti · Backup (con «Zona pericolosa») · Assistente AI ·
-Impostazioni. Le sezioni qui sotto, dedicate a import, backup e assistente AI, spiegano in
-dettaglio le funzioni a cui quelle pagine rimandano.
+## Indice
+
+- [Import mensile My Finance](#import-mensile-my-finance)
+- [Migrazione storico (una tantum)](#migrazione-storico-una-tantum)
+- [Dashboard Metabase](#dashboard-metabase) ·
+  [i dati sono su una replica](#importante-i-dati-sono-su-una-replica-non-in-tempo-reale)
+- [Backup e ripristino](#backup-e-ripristino) ·
+  [Test di Google Drive](#test-di-connessione-a-google-drive) · [Restore](#restore)
+- [Interfaccia React](#interfaccia-react), una sezione per pagina:
+  [Dashboard](#dashboard-) · [Transazioni](#transazioni-transazioni) · [Import](#import-import) ·
+  [Categorie pending](#categorie-pending-categorie-pending) · [Conti](#conti-conti) ·
+  [Backup](#backup-backup-restore) · [Assistente AI](#assistente-ai-assistente-ai) ·
+  [Impostazioni](#impostazioni-impostazioni)
+  - [Conferme a 2 step](#conferme-a-2-step-per-azioni-distruttive)
+  - [Operazioni sui dati](#operazioni-sui-dati-conti-mesi-azzeramento-e-come-si-annullano)
+    (unione e eliminazione conti, cancellazione di un mese, azzeramento)
+- [Query AI in linguaggio naturale](#query-ai-in-linguaggio-naturale) ·
+  [scegliere il modello](#scegliere-il-modello) ·
+  [piano gratuito](#piano-gratuito-cosa-aspettarsi) · [conversazioni](#conversazioni-e-storico)
+- [Comandi utili da CLI](#comandi-utili-da-cli)
+
+Le sezioni su import, backup e assistente AI spiegano in dettaglio le funzioni a cui rimandano le
+pagine dell'interfaccia.
 
 ---
 
@@ -523,6 +542,14 @@ conto** (pagina Conti, `/conti`), **cancellazione di un mese** e **azzeramento d
 con le conseguenze, un pulsante rosso di conferma, un **backup preventivo** fatto prima di scrivere, e
 nessuna modifica se quel backup fallisce.
 
+> [!NOTE]
+> Il backup preventivo è la tua rete di sicurezza: il suo timestamp compare nel messaggio di esito e
+> serve per annullare l'operazione con un restore (vedi «Come si annulla», sotto).
+
+> [!WARNING]
+> Queste operazioni cancellano o ricollocano molti dati in un colpo solo e **non hanno un
+> «annulla»**: l'unica via di ritorno è il restore del backup preventivo.
+
 **Unire due conti** (`/conti`)
 
 1. Sulla riga del conto da far sparire (la *sorgente*) scegli il conto che resta (il *target*) nel menu
@@ -565,14 +592,16 @@ l'alias creato da un'unione sparisce insieme al resto). Il backup fa tornare lo 
 (ADR-0034) e la replica di Metabase viene riallineata. Se dopo l'operazione hai lavorato ancora, valuta se ti
 conviene rifare a mano ciò che è stato perso.
 
-**Attenzione: i backup preventivi contano nella retention.** Non vengono ruotati quando li crei, ma ogni
-backup manuale (o all'avvio) conserva solo le `backup_retention` coppie più recenti **di tutta la cartella
-`backups/`**, preventivi compresi. Il valore si legge e si cambia in Impostazioni (`/impostazioni`; il
-default è `12`). Esempio con un valore basso, `3`: dopo un'unione, una cancellazione di mese e un azzeramento
-hai tre preventivi; il successivo "Backup ora" crea la quarta coppia e **cancella la più vecchia**, cioè il
-preventivo dell'unione. Se vuoi poter annullare un'operazione, prima di fare un backup manuale o riavviare
-con "backup all'avvio" attivo, o alzi `backup_retention`, o copi altrove la coppia `.db`/`.xlsx` che ti
-serve. I preventivi restano solo in locale: non vengono caricati su Google Drive.
+> [!WARNING]
+> **I backup preventivi contano nella retention.** Non vengono ruotati quando li crei, ma ogni backup
+> manuale (o all'avvio) conserva solo le `backup_retention` coppie più recenti **di tutta la cartella
+> `backups/`**, preventivi compresi. Il valore si legge e si cambia in Impostazioni (`/impostazioni`;
+> il default è `12`). Esempio con un valore basso, `3`: dopo un'unione, una cancellazione di mese e un
+> azzeramento hai tre preventivi; il successivo "Backup ora" crea la quarta coppia e **cancella la più
+> vecchia**, cioè il preventivo dell'unione. Se vuoi poter annullare un'operazione, prima di fare un
+> backup manuale o riavviare con "backup all'avvio" attivo, o alzi `backup_retention`, o copi altrove
+> la coppia `.db`/`.xlsx` che ti serve. I preventivi restano solo in locale: non vengono caricati su
+> Google Drive.
 
 ### Rispetto a Metabase
 
@@ -680,10 +709,12 @@ corso. Gli esiti si salvano in un file nei dati dell'app (non nel database né n
 
 Con una chiave del piano **gratuito** di Google le quote dei modelli "Flash" sono basse e il
 provider è spesso sovraccarico nelle ore di punta: gli errori 503 di cui sopra sono normali, e
-"Automatico" serve proprio a questo. Inoltre, per i servizi **non a pagamento** i dati inviati al
-provider (le tue domande e i risultati letti dal database) sono soggetti ai termini di Google per quei
-servizi, che possono prevederne l'uso per migliorare i loro prodotti: se non ti sta bene, usa una
-chiave a pagamento o lascia l'assistente disattivato. Vedi anche la «Nota privacy» più sotto.
+"Automatico" serve proprio a questo.
+
+> [!WARNING]
+> Per i servizi **non a pagamento** di Google, i dati inviati (le tue domande e i risultati letti dal
+> database) possono essere usati per migliorare i loro prodotti. Se non ti sta bene, usa una chiave a
+> pagamento o lascia l'assistente disattivato. Dettagli nella «Nota privacy» più sotto.
 
 ### Conversazioni e storico
 
@@ -708,13 +739,8 @@ sinistra, con titolo e data dell'ultimo messaggio:
 (`/impostazioni`, voce «Turni massimi di cronologia», default 6; `0` = nessuna memoria, ogni domanda
 indipendente). Più è alto, più dati escono verso il provider a ogni domanda.
 
-Per un uso diretto via riga di comando (o da script), lo stesso endpoint è raggiungibile con:
-
-```bash
-curl -X POST http://localhost:8000/ai/query \
-  -H "Content-Type: application/json" \
-  -d '{"question": "Quanto ho speso in alimentari negli ultimi 3 mesi?"}'
-```
+Per un uso diretto via riga di comando (o da script) l'endpoint `POST /ai/query` è raggiungibile
+con `curl`: il comando è in «Comandi utili da CLI», in fondo.
 
 ### Cosa puoi chiedere
 
