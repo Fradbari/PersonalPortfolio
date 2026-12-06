@@ -624,7 +624,7 @@ STATO
   lettura: 2 conti (<conto> <conteggio> con alias "<conto>", <conto> <conteggio>), totale <conteggio>, 1 riga in
   `account_aliases`, hash_dedup distinti <conteggio>, integrity_check ok, FK check vuoto. Backup preventivo
   dell'unione: <file-backup>.
-- Blocco 2 `ai-chat-ux`: **MERGIATO su master (`29a21bf`, `--no-ff`, 2026-12-06, non pushato); produzione
+- Blocco 2 `ai-chat-ux`: **MERGIATO su master (`f5bacfb`, `--no-ff`, 2026-12-06, pushato dopo la riscrittura); produzione
   a 0008 / 0.1.0-phase14.3** (ricostruita il 2026-12-06 a stack fermo: <conteggio> transazioni, 2 conti, 20
   categorie, 1 alias, 6 impostazioni, 1 chat_session, 6 chat_messages, invariati prima/dopo;
   integrity_check ok, FK check vuoto; backup in data/archive/<file-backup>,
@@ -636,14 +636,19 @@ STATO
   → "Fuso orario"), attesa visibile e messaggi 503/504, scelta del modello (`ai_model`, ottava chiave di
   `/settings`; "Automatico" con catena di ripiego) con elenco da Google e "Verifica modelli" a un clic,
   traccia dei tool chiusa, risposta mai vuota al cap. Piano
-  `docs/superpowers/plans/ai-chat-ux-plan.md`. Push solo su istruzione dell'utente.
+  `docs/superpowers/plans/ai-chat-ux-plan.md`.
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
 - master c3e9283 = Blocco C + rimedio Drive ADR-0035 + `debt-sweep` (ADR-0036/0037), pushato su
   origin/master (2026-10-24); anche il branch data-ops mergiato (`fb913e5`) è pushato:
-  `origin/master` = `b498d58`. Sono solo locali il merge del Blocco 2 (`29a21bf`) con i commit
-  del branch `ai-chat-ux` e il commit del PLAN (`7a4bfc2`). Push solo su richiesta esplicita.
+  `origin/master` era `b498d58`. Il 2026-12-06 (repo PUBLIC, opzione (c) scelta dall'utente) i 48
+  commit non pubblicati (merge del Blocco 2 `f5bacfb` incluso) sono stati RISCRITTI con
+  `git filter-repo --refs origin/master..master` (segnaposto al posto dei dati personali; storia già
+  pubblicata intatta, push normale senza `--force`) e poi pushati. Gli hash citati nei documenti sono
+  quelli nuovi. ATTENZIONE: i rami locali `ai-chat-ux` e `backup/pre-rewrite-20261206` contengono
+  ancora i dati vecchi e NON si pushano mai (né si mergiano su master); `backup/*` si cancella
+  quando l'utente lo decide. Push di altri rami o tag solo su richiesta esplicita.
 - Drive: OAuth (scope drive.file, cartella creata dall'app), SA rimossa dal codice, probe ok dal vivo.
   Non provati dal vivo: cartella creata a mano → 404, rotazione del token. Resta la revoca della
   vecchia chiave SA (utente).
