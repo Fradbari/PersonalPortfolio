@@ -422,8 +422,19 @@ def import_historical_dry_run(file: UploadFile):
     min_year, _ = get_effective("import_min_year")
     try:
         parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
-    except Exception as exc:  # file/tab non nel formato master sheet atteso
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+    except Exception:  # file/tab non nel formato master sheet atteso: esito del file, non errore HTTP
+        logger.warning("Dry-run storico: parse fallito", exc_info=True)
+        return {
+            "ok": False,
+            "reasons": [f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}»."],
+            "period": None,
+            "totals": _sum_by_type([]),
+            "would_import": 0,
+            "skipped_duplicates": 0,
+            "skipped_rows": [],
+            "pending_categories": [],
+            "monthly_quadrature": [],
+        }
 
     temp_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, future=True)
     Base.metadata.create_all(temp_engine)
@@ -436,7 +447,14 @@ def import_historical_dry_run(file: UploadFile):
     finally:
         temp_engine.dispose()  # scarta la connessione/engine effimero a fine richiesta
 
+    dates = [row["date"] for row in parsed["rows"]]
     return {
+        # Campi additivi (ux-import-dashboard T3): `period` = intervallo di date del file, `totals` = cio'
+        # che il commit aggiungerebbe (righe non duplicate). Quelli sotto sono invariati.
+        "ok": bool(dates),
+        "reasons": [] if dates else ["Nessuna riga valida nel file."],
+        "period": {"from": f"{min(dates):%Y-%m-%d}", "to": f"{max(dates):%Y-%m-%d}"} if dates else None,
+        "totals": _sum_by_type(stats["imported_rows"]),
         "would_import": stats["imported"],
         "skipped_duplicates": stats["skipped_duplicates"],
         "skipped_rows": parsed["skipped"],
