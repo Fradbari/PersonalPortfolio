@@ -2,7 +2,15 @@
 
 Guida funzionale: cosa puoi fare con l'app, una volta avviata. Per l'avvio da zero vedi
 [GETTING_STARTED.md](GETTING_STARTED.md). Per il "perché" delle scelte tecniche vedi
-[DECISIONS.md](DECISIONS.md) (ADR).
+[DECISIONS.md](DECISIONS.md) (ADR). Panoramica del progetto: [README](../README.md).
+
+Tutti i nomi di conti, categorie, importi, date e file negli esempi di questa guida sono
+**inventati**: servono solo a mostrare il formato.
+
+**Indice rapido per pagina dell'interfaccia** (sezione «Interfaccia React»): Dashboard ·
+Transazioni · Import · Categorie pending · Conti · Backup (con «Zona pericolosa») · Assistente AI ·
+Impostazioni. Le sezioni qui sotto, dedicate a import, backup e assistente AI, spiegano in
+dettaglio le funzioni a cui quelle pagine rimandano.
 
 ---
 
@@ -13,7 +21,9 @@ portfolio.
 
 **Come si carica**
 
-Invia il file `.xlsx` esportato da My Finance a:
+Dall'interfaccia: pagina **Import** (`/import`), sezione «Import My Finance (mensile)», scegli il
+file e premi «Importa»; l'esito compare sotto il pulsante. Via API, invia il file `.xlsx`
+esportato da My Finance a:
 
 ```
 POST /import/my-finance
@@ -43,6 +53,7 @@ attesa di una decisione tua. Nessun dato viene perso o bloccato in attesa.
 
 Per risolvere le categorie in sospeso:
 
+- Dall'interfaccia: pagina **Categorie pending** (`/categorie-pending`), vedi sotto.
 - `GET /categories/pending` mostra l'elenco delle categorie ancora da mappare.
 - `POST /categories/pending/{id}/resolve` associa la categoria grezza a una categoria
   canonica (esistente o nuova, a tua scelta): tutte le transazioni già importate con quella
@@ -79,7 +90,8 @@ che il conteggio `imported` corrisponda a quello che ti aspettavi dal mese appen
 
 La migrazione dei dati storici (dal foglio Google "master sheet" con l'andamento delle spese
 per anno) è un'operazione **una tantum**, pensata per essere eseguita una volta sola per
-portare nel sistema lo storico pregresso, a partire dal 2026. Non è pensata per uso
+portare nel sistema lo storico pregresso, a partire dall'anno impostato in «Anno minimo import
+storico» (Impostazioni, default 2026). Non è pensata per uso
 ricorrente come l'import mensile.
 
 Trattandosi di dato finanziario storico e di un'operazione che, una volta confermata, **non
@@ -161,17 +173,21 @@ La porta è configurabile tramite la variabile d'ambiente `METABASE_PORT` (defau
 **Primo accesso**: al primissimo avvio Metabase chiede di creare un account amministratore locale
 (nome, email, password) — è l'onboarding standard di Metabase, un'operazione una tantum, tutta in
 rete locale (nessun dato lascia la tua LAN, coerente con l'esposizione solo-locale del progetto).
-La connessione al database ("Personal Portfolio") è già configurata: punta alla replica read-only
-in `/replica/portfolio_replica.db`, non serve aggiungerla a mano. Se in fase di setup Metabase
-dovesse chiedertela comunque, seleziona motore **SQLite** e il path indicato sopra.
+Il repository **non include** la configurazione di Metabase: connessione al database e dashboard
+vivono nel volume `metabase-data/`, che non è versionato. Su un'installazione nuova Metabase parte
+quindi vuota. Dopo aver creato l'account, aggiungi un database di tipo **SQLite** con percorso
+`/replica/portfolio_replica.db` (la replica read-only, montata nel container); se la replica non
+esiste ancora, compare dopo il primo import. Poi crea le tue domande e la tua dashboard dalla
+tabella `transactions`.
 
 Nota: la prima partenza del container Metabase può richiedere alcuni minuti (di più su Raspberry
 Pi che su un PC/desktop) — è la JVM che si avvia, non un errore. Se il browser non risponde subito,
 attendi e ricarica.
 
-### Cosa mostra: dashboard "Personal Portfolio - Overview"
+### Cosa mostra: esempio di dashboard
 
-La dashboard principale contiene quattro card:
+Come punto di partenza, il progetto è stato sviluppato con una dashboard "Personal Portfolio -
+Overview" di quattro card (da ricreare a mano nella tua istanza, non è inclusa nel repository):
 
 - **Entrate vs uscite per mese** — confronto mensile tra entrate e uscite, per vedere a colpo
   d'occhio i mesi in attivo o in passivo.
@@ -186,18 +202,20 @@ La dashboard principale contiene quattro card:
 
 Metabase **non legge mai il database principale** dell'app (quello su cui scrivi importando file o
 modificando transazioni). Legge una **copia separata, di sola lettura** ("replica"), che viene
-rigenerata automaticamente **solo al completamento di un import** (fine di `import_batch`, mai a
-metà scrittura — questo garantisce che la copia sia sempre coerente, mai a metà di
-un'operazione).
+rigenerata automaticamente **solo a operazione conclusa**: al termine di un import, dopo un restore e dopo le operazioni sui dati della pagina Backup e Conti
+(cancellazione di un mese, azzeramento, unione o eliminazione di un conto) o alle chat
+dell'assistente (eliminazione di una conversazione o azzeramento dello storico). Mai a metà scrittura:
+questo garantisce che la copia sia sempre coerente.
 
 Cosa significa in pratica:
 
-- Se modifichi/elimini una transazione o assegni una categoria pending dalla UI React, **la
-  dashboard Metabase non si aggiorna finché non fai un nuovo import** (anche minimo). Non è un bug:
+- Se modifichi/elimini una singola transazione, ne inserisci una a mano o assegni una categoria
+  pending dalla UI React, **la dashboard Metabase non si aggiorna finché non avviene uno degli
+  eventi sopra** (per esempio un nuovo import, anche minimo). Non è un bug:
   è la scelta progettuale per evitare che Metabase tenga aperto/blocchi il database live durante le
   tue operazioni quotidiane.
-- **Prima di guardare la dashboard per numeri freschi, fai un import** (anche di un file vuoto/di
-  aggiornamento, se disponibile) — questo rigenera la replica. In alternativa, per dati sempre
+- **Prima di guardare la dashboard per numeri freschi, ricarica l'ultimo export** (i duplicati
+  vengono saltati) — l'import rigenera la replica. In alternativa, per dati sempre
   aggiornati in tempo reale (incluse modifiche manuali, non solo import), usa la Dashboard della UI
   React del progetto, che legge direttamente il database live.
 - Se ti serve solo un controllo veloce e aggiornato senza aspettare un import, preferisci la
@@ -261,15 +279,13 @@ utile per verificare a colpo d'occhio se tutto è andato a buon fine.
 
 ### Backup automatico all'avvio
 
-Di norma il backup **non** parte da solo: l'unico modo per generarne uno è il pulsante/endpoint
-manuale sopra. Se vuoi che l'app esegua un backup ogni volta che si avvia (utile ad esempio prima
-di un aggiornamento), imposta nel file `.env`:
+Oltre ai backup preventivi che le operazioni sui dati creano da sole (vedi «Operazioni sui dati»),
+il backup **non** parte da solo: per generarne uno si usa il pulsante/endpoint manuale sopra. Se vuoi che l'app esegua un backup ogni volta che si avvia (utile ad esempio prima
+di un aggiornamento), attiva «Backup automatico all'avvio» in **Impostazioni** → «Backup» (vale dal
+riavvio successivo). In alternativa puoi impostare come valore iniziale la variabile d'ambiente
+`BACKUP_ON_STARTUP=true`; la scelta salvata in Impostazioni ha la precedenza.
 
-```
-BACKUP_ON_STARTUP=true
-```
-
-Default: `false` (disattivato). Quando attivo, il backup all'avvio gira in background e in modalità
+Default: disattivato. Quando attivo, il backup all'avvio gira in background e in modalità
 best-effort: se fallisce (es. Drive irraggiungibile), l'errore viene solo loggato e **non** impedisce
 l'avvio dell'applicazione.
 
@@ -314,9 +330,11 @@ questa sessione".
 ### Retention (rotazione automatica)
 
 Ad ogni backup (manuale o all'avvio), viene applicata una rotazione automatica sia in locale sia
-su Drive: si mantengono solo le **`BACKUP_RETENTION`** coppie `.db`+`.xlsx` più recenti (default:
-`12`); le coppie più vecchie oltre questo numero vengono cancellate automaticamente. Puoi
-modificare il valore impostando `BACKUP_RETENTION` nel file `.env`.
+su Drive: si mantengono solo le **`backup_retention`** coppie `.db`+`.xlsx` più recenti (default:
+`12`); le coppie più vecchie oltre questo numero vengono cancellate automaticamente. Il valore si
+cambia in **Impostazioni** → «Backup» → «Numero di backup da conservare» (vale dal backup
+successivo); come valore iniziale esiste anche la variabile d'ambiente `BACKUP_RETENTION`, ma la
+scelta salvata in Impostazioni ha la precedenza.
 
 ### Restore
 
@@ -335,6 +353,8 @@ Content-Type: application/json
   "confirm": true
 }
 ```
+
+(Il nome del file è un esempio inventato: usa uno di quelli restituiti da `GET /backup`.)
 
 Punti importanti:
 
@@ -367,55 +387,127 @@ sempre aggiornati all'ultima transazione importata.
 
 ### Pagine disponibili
 
+Il menu laterale ha otto voci. Ogni pagina ha qui sotto la sua sezione.
+
 | Pagina | URL | Scopo |
 |---|---|---|
-| Dashboard | `/` | Grafici riepilogativi: entrate/uscite mensili, spesa per categoria, saldo cumulato, saldo per conto. |
-| Transazioni | `/transazioni` | Elenco paginato delle transazioni, con filtri, modifica e cancellazione. |
+| Dashboard | `/` | KPI e grafici riepilogativi sui dati live. |
+| Transazioni | `/transazioni` | Elenco paginato con filtri avanzati, inserimento manuale, modifica e cancellazione. |
 | Import | `/import` | Caricamento file mensile "My Finance" e import storico (dry-run + commit). |
-| Categorie pending | `/categorie-pending` | Assegnazione manuale delle categorie non riconosciute automaticamente durante l'import. |
+| Categorie pending | `/categorie-pending` | Assegnazione manuale delle categorie non riconosciute durante l'import. |
 | Conti | `/conti` | Elenco conti con rinomina del nome visualizzato, unione di due conti ed eliminazione di un conto senza transazioni. |
-| Backup | `/backup-restore` | Esito dell'ultimo backup, backup manuale immediato, test di connessione a Google Drive, elenco backup disponibili, restore. |
-| Assistente AI | `/assistente-ai` | Domande in linguaggio naturale sui propri dati finanziari (solo lettura), con conversazioni salvate in locale e riprendibili. |
+| Backup | `/backup-restore` | Esito dell'ultimo backup, backup manuale, test di Google Drive, elenco backup e restore, «Zona pericolosa». |
+| Assistente AI | `/assistente-ai` | Domande in linguaggio naturale sui propri dati (solo lettura), con conversazioni salvate in locale e riprendibili. |
+| Impostazioni | `/impostazioni` | L'unico punto di configurazione dell'app: tutte le preferenze (vedi la sezione dedicata). |
 
-### Filtrare le transazioni
+### Dashboard (`/`)
 
-Nella pagina Transazioni (`/transazioni`) sono disponibili due filtri, applicati lato server come parametri
-della richiesta a `GET /transactions`:
+Mostra i dati **live**, ricalcolati sul database a ogni apertura della pagina (non sulla replica di
+Metabase). Dall'alto verso il basso:
 
-- **Mese** (`year_month`): selettore di tipo mese/anno; filtra le transazioni del mese scelto.
-- **Tipo** (`type`): "Tutti i tipi", "Uscite" (`expense`) o "Entrate" (`income`).
+- quattro schede riassuntive: **Entrate**, **Uscite**, **Netto**, **Tasso di risparmio**;
+- **Saldo cumulato**: entrate meno uscite, cumulate mese su mese, ultimi 12 mesi;
+- **Cash flow mensile**: entrate, uscite e netto di ogni mese, ultimi 12 mesi;
+- **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», ultimi 12 mesi;
+- **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, ultimi 12 mesi;
+- **Confronto mese su mese**: spese per categoria dell'ultimo mese che ha transazioni contro il
+  precedente (non il mese del calendario, quindi un mese ancora vuoto non svuota il pannello);
+- **Saldo per conto**: saldo attuale di ciascun conto.
 
-L'elenco è paginato (50 righe per pagina) con i pulsanti "Precedente"/"Successiva"; cambiare un filtro
-riporta automaticamente alla prima pagina. Da ogni riga si può:
+I dati arrivano da `GET /insights/panels` e `GET /insights`. I grafici seguono il tema chiaro/scuro
+scelto in Impostazioni. Sono complementari alle card di Metabase, non le sostituiscono.
 
-- **Modificare** commento, tag e categoria (unici campi editabili — gli altri, incluso quelli usati per il
-  dedup, non sono modificabili da UI);
-- **Eliminare** la transazione (operazione distruttiva, vedi conferma a 2 step più sotto).
+### Transazioni (`/transazioni`)
 
-### Gestire i conti
+L'elenco è paginato (50 righe per pagina, pulsanti «Precedente»/«Successiva»). Sopra la tabella:
 
-Nella pagina Conti (`/conti`) è mostrato l'elenco dei conti con il nome sorgente (quello che arriva
-dall'import) e il nome visualizzato. Cliccando "Rinomina" si può impostare un nome visualizzato
-personalizzato (`display_name`) per rendere l'etichetta più leggibile in dashboard e nell'elenco
-transazioni; il nome sorgente originale resta sempre visibile e non viene mai alterato. Due conti si
-possono unire e un conto senza transazioni si può eliminare: passi, conseguenze e annullamento sono nella
-sezione "Operazioni sui dati" più sotto.
+- **Filtri**, applicati lato server da `GET /transactions`: Mese, Dal / Al, Tipo (Uscite o Entrate),
+  Categoria, Conto, Importo min / max, Tag e **Cerca**, una ricerca full-text su commento, tag,
+  categoria grezza e conto. Si possono combinare; «Cancella filtri» li azzera. Cambiare un filtro
+  riporta alla prima pagina.
+- **I filtri vivono nell'indirizzo della pagina**: puoi salvare tra i preferiti una combinazione, e
+  il pulsante «indietro» del browser ripercorre le pagine dei risultati.
+- **Nuova transazione**: il pulsante accanto al titolo apre il form (Data, Importo, Valuta, Tipo,
+  Categoria, Conto, Commento, Tag); la transazione è registrata con origine «Manuale». Se esiste
+  già una transazione con gli stessi dati stabili (data, importo, categoria, conto, tipo) il form
+  mostra la «gemella» e chiede se inserire comunque («Inserisci comunque»); una data nel futuro va
+  confermata («Confermi la data?»).
 
-### Leggere gli insight/grafici
+Da ogni riga si può:
 
-La Dashboard (`/`) mostra quattro grafici alimentati da `GET /insights`:
+- **Modificare** commento, tag e categoria (unici campi editabili: gli altri, compresi quelli usati
+  per riconoscere i duplicati, non si modificano da interfaccia);
+- **Eliminare** la transazione (operazione distruttiva, vedi «Conferme a 2 step» più sotto).
 
-- **Entrate vs uscite (mensile)**: andamento a linee di entrate e uscite mese per mese.
-- **Spesa per categoria**: istogramma della spesa totale raggruppata per categoria.
-- **Saldo cumulato**: area chart del saldo netto accumulato nel tempo, mese su mese.
-- **Saldo per conto**: istogramma orizzontale con il saldo attuale di ciascun conto.
+### Import (`/import`)
 
-Sono gli stessi aggregati esposti dalle card SQL di Metabase (Fase 3), ricalcolati però al momento della
-richiesta sul database live, non sulla replica.
+Due sezioni, che usano gli stessi endpoint descritti in «Import mensile My Finance» e «Migrazione
+storico»:
+
+- **Import My Finance (mensile)**: scegli il file `.xlsx` e premi «Importa». Sotto il pulsante compare
+  l'esito (`imported`, `skipped_duplicates`, `skipped_invalid_rows`, `pending_categories`).
+- **Import storico (master sheet)**: scegli il file e premi «Dry-run» per l'anteprima, che non scrive
+  nulla; solo dopo un dry-run riuscito si abilita «Commit», che carica davvero i dati. Cambiando
+  file il dry-run va rifatto.
+
+### Categorie pending (`/categorie-pending`)
+
+Elenca le categorie viste in un import e non ancora mappate (colonne Fonte, Nome sorgente, Assegna a
+categoria). Scrivi il nome della categoria canonica, esistente o nuova, e premi «Assegna»: tutte le
+transazioni con quel nome vengono aggiornate e gli import futuri lo riconoscono da soli. A elenco
+vuoto compare «Nessuna categoria in coda.».
+
+### Conti (`/conti`)
+
+Mostra l'elenco dei conti con il nome sorgente (quello che arriva dall'import) e il nome visualizzato.
+«Rinomina» imposta un nome visualizzato personalizzato (`display_name`) per etichette più leggibili in
+dashboard e nell'elenco transazioni; il nome sorgente resta sempre visibile e non viene alterato. Due
+conti si possono unire e un conto senza transazioni si può eliminare: passi, conseguenze e
+annullamento sono nella sezione «Operazioni sui dati» più sotto.
+
+### Backup (`/backup-restore`)
+
+Dall'alto verso il basso:
+
+- **Ultimo backup**: data, origine, esito locale e su Drive (solo per la sessione corrente);
+- **Backup ora**: avvia subito un backup manuale;
+- **Google Drive** → «Test connessione Drive»: prova di scrittura reale, vedi «Test di connessione a
+  Google Drive»;
+- **Backup disponibili**: elenco delle coppie `.db`/`.xlsx` locali, con «Restore» e conferma a 2 step;
+- **Zona pericolosa** (riquadro rosso): «Elimina un mese» e «Azzera tutti i dati», entrambi con
+  backup preventivo, vedi «Operazioni sui dati».
+
+Il funzionamento di backup, retention e restore è nella sezione «Backup e ripristino» sopra.
+
+### Assistente AI (`/assistente-ai`)
+
+Campo di testo per la domanda, pulsante «Chiedi», elenco delle conversazioni salvate a sinistra,
+«Nuova conversazione» e «Azzera storico». Sotto ogni risposta la voce «Strumenti usati» mostra da
+quali dati è stata costruita. È opzionale e disattivata finché non configuri un provider: tutto, dal
+funzionamento al modello «Automatico», alla privacy, è nella sezione «Query AI in linguaggio
+naturale» più sotto.
+
+### Impostazioni (`/impostazioni`)
+
+L'unico punto di configurazione esposto all'utente: nessun'altra pagina ha un proprio pannello di
+impostazioni. Sezioni e campi:
+
+- **Aspetto**: tema chiaro, scuro o di sistema;
+- **Dashboard esterne**: URL di Metabase (usato solo come destinazione del link);
+- **Parametri ETL**: anno minimo dell'import storico;
+- **Backup**: numero di backup da conservare e backup automatico all'avvio;
+- **AI**: turni massimi di cronologia, **Modello** (con «Automatico») e «Verifica modelli»;
+- **Data e ora**: fuso orario (nome IANA, per esempio `Europe/Rome`).
+
+«Salva impostazioni» salva tutto insieme; se un valore non è valido non viene salvato nulla e il
+messaggio compare accanto al campo. Sotto ogni campo è indicato quando la modifica ha effetto
+(subito, dal prossimo backup, al riavvio...). Chiavi, token e identificativi di risorse private
+(per esempio la chiave dell'assistente AI) **non compaiono mai come campo**: si forniscono come variabili
+d'ambiente (vedi [SECURITY.md](SECURITY.md)) e la pagina mostra solo se sono configurati o no.
 
 ### Conferme a 2 step per azioni distruttive
 
-Le operazioni irreversibili — eliminazione di una transazione e restore di un backup — richiedono sempre
+Le operazioni irreversibili — eliminazione di una transazione, restore di un backup e (con finestre dedicate, vedi «Operazioni sui dati») cancellazione di un mese, azzeramento, unione o eliminazione di un conto, azzeramento dello storico chat — richiedono sempre
 una conferma esplicita a due passaggi in UI (ADR-0019 punto 6, a specchio del `confirm: true` obbligatorio
 già imposto lato backend su `/backup/restore`, ADR-0018 punto 5): un primo clic sul pulsante rosso
 ("Elimina" / "Restore") apre una finestra di dialogo con il dettaglio dell'operazione (data/importo/categoria
@@ -475,8 +567,8 @@ conviene rifare a mano ciò che è stato perso.
 
 **Attenzione: i backup preventivi contano nella retention.** Non vengono ruotati quando li crei, ma ogni
 backup manuale (o all'avvio) conserva solo le `backup_retention` coppie più recenti **di tutta la cartella
-`backups/`**, preventivi compresi. Il valore si legge e si cambia in Impostazioni (`/impostazioni`; nella
-verifica del 2026-11-28 era `3`). Esempio con `3`: dopo un'unione, una cancellazione di mese e un azzeramento
+`backups/`**, preventivi compresi. Il valore si legge e si cambia in Impostazioni (`/impostazioni`; il
+default è `12`). Esempio con un valore basso, `3`: dopo un'unione, una cancellazione di mese e un azzeramento
 hai tre preventivi; il successivo "Backup ora" crea la quarta coppia e **cancella la più vecchia**, cioè il
 preventivo dell'unione. Se vuoi poter annullare un'operazione, prima di fare un backup manuale o riavviare
 con "backup all'avvio" attivo, o alzi `backup_retention`, o copi altrove la coppia `.db`/`.xlsx` che ti
@@ -485,8 +577,8 @@ serve. I preventivi restano solo in locale: non vengono caricati su Google Drive
 ### Rispetto a Metabase
 
 L'interfaccia React non sostituisce Metabase: sono due UI parallele e indipendenti sullo stesso backend
-FastAPI (ADR-0004, ADR-0019). Metabase continua a leggere dalla replica read-only del database (aggiornata
-periodicamente) ed è pensata per l'esplorazione dashboard/BI più avanzata; l'interfaccia React legge invece
+FastAPI (ADR-0004, ADR-0019). Metabase continua a leggere dalla replica read-only del database (rigenerata a fine
+operazione, non in continuo) ed è pensata per l'esplorazione dashboard/BI più avanzata; l'interfaccia React legge invece
 sempre i dati live e aggiunge le funzioni di scrittura (modifica/cancellazione transazioni, resolve categorie
 pending, rename conti, trigger backup/restore) che Metabase, essendo solo di lettura, non offre.
 
@@ -506,7 +598,7 @@ tre variabili:
 - `AI_API_KEY` — la tua chiave personale del provider scelto, ottenibile dal sito del provider
   stesso;
 - `AI_MODEL` — l'identificativo del modello (es. una linea "flash-lite"), con un default già
-  proposto in `.env.example`. Una volta attiva la funzione, il modello si sceglie anche da
+  impostato. Una volta attiva la funzione, il modello si sceglie anche da
   **Impostazioni** (vedi «Scegliere il modello», sotto): la scelta salvata lì vale più di `AI_MODEL`.
 
 La chiave è **tua**: il progetto non fornisce né usa una chiave propria, e la spesa/uso del
