@@ -30,6 +30,29 @@ class AIAnswer:
     text: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     truncated: bool = False
+    # Modello che ha risposto (ADR-0040 p.12): non persistito. Default None: i fake dei test e gli
+    # adapter che non lo sanno dire restano validi.
+    model: str | None = None
+
+
+@dataclass
+class ModelOverview:
+    """Elenco dei modelli per `GET /ai/models` (ADR-0040 p.13): i selezionabili e i soli NOMI dei
+    candidati nuovi non ancora verificati. Nessun testo d'eccezione, nessun dettaglio del provider."""
+
+    models: list[str] = field(default_factory=list)
+    new_candidates: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ModelVerdict:
+    """Esito della sonda di un candidato (ADR-0040 p.13, C). `outcome` e' uno degli `OUTCOME_*` di
+    `app.ai.models`. `probed` e' False quando la scadenza globale ha impedito di concludere la sonda:
+    l'esito (sempre "da riprovare") e' riportato all'utente ma NON va persistito."""
+
+    model: str
+    outcome: str
+    probed: bool = True
 
 
 class AIProviderError(Exception):
@@ -41,6 +64,17 @@ class AIProviderNotConfigured(AIProviderError):
     """Config assente o incompleta: `AI_PROVIDER`/`AI_API_KEY`/`AI_MODEL` vuoti, o
     `AI_PROVIDER` non riconosciuto. Il router (Task 4) lo mappa a 400 — mai un
     crash dell'app (ADR-0018 p.3, ADR-0023 p.8)."""
+
+
+class AIProviderUnavailable(AIProviderError):
+    """Provider non disponibile o sovraccarico (stato 408/429/5xx, timeout, connessione).
+    Il router lo mappa a 503 con un messaggio fisso (ADR-0040 p.10). Nessun testo
+    d'eccezione dentro: il dettaglio tecnico resta solo nel log del server."""
+
+
+class AIProviderDeadline(AIProviderError):
+    """Scadenza globale per domanda esaurita (ADR-0040 p.10). Il router lo mappa a 504
+    con un messaggio fisso, distinto da quello del provider non disponibile."""
 
 
 @dataclass
@@ -56,6 +90,26 @@ class AIProvider(ABC):
         read-only del registry (`app.ai.tools`). `history` e' la conversazione
         precedente (ADR-0032); None/vuota = domanda senza memoria."""
         ...
+
+    def list_models(self) -> list[str]:
+        """Nomi dei modelli selezionabili dall'utente (ADR-0040 p.11). NON astratto: un
+        metodo astratto in piu' romperebbe ogni adapter e fake esistente. Il default e' la
+        lista vuota ("questo provider non sa elencarli"); un adapter che lo sa fare lo
+        ridefinisce e, in caso di errore, solleva `AIProviderUnavailable` senza testo."""
+        return []
+
+    def models_overview(self) -> ModelOverview:
+        """Selezionabili + candidati nuovi (ADR-0040 p.13). NON astratto, per la stessa ragione di
+        `list_models`: il default e' `list_models()` e nessun candidato, cosi' i fake dei test e gli
+        adapter senza verifica restano validi. Sola lettura: mai una sonda (una chiamata al modello)."""
+        return ModelOverview(models=list(self.list_models()), new_candidates=[])
+
+    def verify_models(self) -> list[ModelVerdict]:
+        """Sonda in sequenza i candidati nuovi o "da riprovare" e ne riporta l'esito (ADR-0040 p.13).
+        NON astratto: il default non sonda nulla. Un adapter che lo sa fare lo ridefinisce; in caso di
+        errore dell'elenco solleva `AIProviderUnavailable` senza testo. Non scrive: la persistenza la
+        fa il router (`app.ai.model_checks`), mai l'adapter e mai un tool."""
+        return []
 
 
 def get_provider() -> AIProvider:

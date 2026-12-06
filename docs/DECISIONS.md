@@ -826,6 +826,14 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   successiva. Default `Europe/Rome`, nessuna variabile d'ambiente. Lo spec di una chiave guadagna una
   voce opzionale `validate` (funzione che solleva `ValueError`, quindi 422 dal router), usata solo da
   `timezone`; le altre chiavi non cambiano.
+- Nota proposta 2026-11-29 (ADR-0040, seconda rettifica, Proposed; vale con la sua accettazione):
+  **ottava chiave in whitelist**, `ai_model` | immediato, dalla domanda successiva. Precedenza DB >
+  variabile `AI_MODEL` > default `gemini-3.1-flash-lite` (`env_attr: "ai_model"`, quindi `source`
+  vale `env` sia con la variabile impostata sia col default di `config.py`); `validate` sul formato
+  del nome. `/settings` resta l'unico punto di configurazione: il campo "Modello" sta nella sezione
+  AI di `/impostazioni`. Il nuovo `GET /ai/models` è una **lettura di sola consultazione** (nomi dei
+  modelli che la chiave può usare), non un pannello di impostazioni e non espone secret. La blacklist
+  non cambia (regola 7 di `CLAUDE.md`).
 
 ## ADR-0028 — Inserimento manuale (F11): `POST /transactions`, `source='manual'`, duplicato consapevole con ordinale `#n` (specializza ADR-0005/ADR-0013)
 
@@ -1991,7 +1999,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0040 — Chat AI, livello minimo: risposta mai vuota, avviso parziale corretto, attesa visibile, markdown come dato non fidato (specializza ADR-0023 p.5, p.7, p.11 e ADR-0032; rettifica ADR-0019 p.4)
 
-- Status: Proposed — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25 (rettifica 2026-11-29, in coda)
+- Status: Accepted — Fase: `ai-chat-ux` (Blocco 2) — Data: 2026-11-25 (accettata il 2026-11-30 alla chiusura del Blocco 2, con le rettifiche p.8-13 in coda; le righe "l'ADR resta `Proposed`" delle rettifiche sono la storia di quando furono scritte)
 - Piano: `docs/superpowers/plans/ai-chat-ux-plan.md`
 - Contesto: segnalato dall'utente: la chat sembra bloccata mentre lavora e a volte risponde vuoto.
   Causa verificata sul codice: l'adapter Gemini (`app/ai/providers/gemini.py`,
@@ -2094,6 +2102,218 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
     mezzanotte (ADR-0030 p.3); fra la mezzanotte italiana e quella UTC del primo giorno del mese la
     finestra di default dei pannelli segue il calendario dell'utente invece di quello UTC. Le
     "due dipendenze frontend nuove" delle conseguenze originali non ci sono più.
+- **Rettifica del p.4 (2026-11-29, dopo il checkpoint di EXEC 2; l'ADR resta `Proposed`)**. Difetto
+  D1, trovato dall'utente al CP con il proxy di ritardo: a fine attesa (risposta 200 il cui turno non
+  risulta nella conversazione ricaricata) la domanda è sparita, senza risposta e senza avviso. Causa
+  verificata sul codice: la textarea si svuota all'invio, la bolla di attesa sparisce a mutazione
+  chiusa e la pagina mostra solo ciò che sta nella conversazione ricaricata; in più la pagina non ha
+  un limite di attesa proprio. Regola, valida sempre: **ogni domanda finisce con un esito visibile**,
+  cioè una risposta, un errore oppure un avviso esplicito di mancata risposta; non sparisce mai in
+  silenzio. Sostituisce la frase dei 200 s del "p.4 esteso" e il Registro R-39 (errore a pagina
+  smontata). Decisioni:
+  - **Limite di attesa lato pagina**: una costante, `ASK_WAIT_LIMIT_MS` = 240 s, in
+    `frontend/src/lib/ask.ts`. Derivata da `gemini.py:107-108`: (`MAX_ITERATIONS` 5 + la chiamata
+    finale del p.1) × `REQUEST_TIMEOUT_SECONDS` 30 s = 180 s, più 60 s di margine. È un taglio della
+    pagina, non una garanzia sul server. Fatto verificato: `google-genai==2.12.1` ritenta da solo
+    (3 ritentativi con backoff su timeout di rete e su 408/409/429/5XX; `app/` non imposta
+    `retry_options`), quindi il massimo teorico del server supera i 180 s (circa 12 minuti con ogni
+    chiamata in timeout per 4 volte). Nessun valore finito lo copre: per questo l'arrivo tardivo
+    (sotto) è parte del progetto, e il limite si alza o i ritentativi si riducono solo per decisione
+    dell'utente.
+  - **Allo scadere**: l'attesa finisce; un avviso dice che non è arrivata risposta e che la domanda
+    potrebbe essere stata elaborata comunque (in quel caso sta nella conversazione); il testo torna
+    nella textarea e "Chiedi" si riattiva; l'indicatore nella sidebar sparisce. **Nessun pulsante
+    Annulla** e nessuna frase che affermi che il server si è fermato: non lo sappiamo e la richiesta
+    non si interrompe.
+  - **Risposta tardiva** (dopo il limite): la conversazione si aggiorna, senza navigazione forzata e
+    senza errori in console; un errore tardivo si ignora.
+  - **Risposta 200 con turno assente** dalla conversazione ricaricata (nel limite o dopo): la
+    risposta si mostra comunque, dai dati ricevuti, con una nota; mai lo schermo vuoto. Vale per la
+    conversazione a cui la risposta appartiene (`session_id`).
+  - **Pagina smontata**: l'esito si vede al ritorno su `/assistente-ai`. Un errore o un avviso di
+    mancata risposta arrivato a pagina smontata si mostra una volta sola al rimontaggio (rovescia
+    R-39); una risposta tardiva o 200 con turno assente si vede aprendo la sua conversazione.
+  - **Frase dei 200 s**: non dice più "puoi riprovare" (con "Chiedi" spento sarebbe incoerente); dice
+    che a 4 minuti la pagina smette di aspettare e che si potrà rifare la domanda.
+  - **Conseguenze**: nessuno schema, nessuna dipendenza, nessun cambio di backend. Costo accettato:
+    le domande finite restano nella cache delle mutation fino al ricaricamento della pagina
+    (`gcTime` infinito), per poter mostrare l'esito a pagina smontata; sono poche e piccole.
+- **Seconda rettifica (2026-11-29, dopo la prova dell'utente dal browser; l'ADR resta `Proposed`)**.
+  Fatto: la domanda "quanto ho speso a settembre 2026?" su `localhost:5173` non ha avuto risposta e a
+  208 s la pagina ha avvisato che avrebbe smesso di aspettare; la dashboard di Google (piano gratuito,
+  ultima ora) mostrava 22 richieste e circa 10 errori 503/504. Non è un difetto di configurazione dello
+  stack (chiave AI presente, Drive spento di proposito): il provider era sovraccarico e l'app l'ha
+  fatto pesare sull'utente. Il sovraccarico intermittente del piano gratuito è una condizione normale,
+  non un'eccezione. Due decisioni.
+  - **p.10 — Tempi del server** (sostituisce il calcolo "240 s" e la frase sui "circa 12 minuti" della
+    rettifica del p.4; riassegna R-57/R-58/R-59). Il server deve fallire in fretta e con un messaggio
+    chiaro quando Google non risponde:
+    1. **Un solo tentativo per chiamata.** Il client Gemini non ritenta da solo. Fatto verificato
+       dentro il container con un server finto locale (`google-genai==2.12.1`, nessuna chiamata a
+       Google): `HttpRetryOptions(attempts=N)` da solo non dà un tentativo (N=0 e 1 fanno 2 richieste,
+       2 ne fa 3); con `http_status_codes=[999]` (un codice che non arriva mai) fa **esattamente 1
+       richiesta**, per ogni N, sia su `interactions.create` sia su `models.list`. I timeout non sono
+       mai ritentati. L'artificio va spiegato in un commento del codice.
+    2. **Scadenza globale per domanda**: una costante (150 s) misurata con un orologio monotono
+       dall'inizio di `answer()`. Ogni chiamata usa `timeout = min(30 s, residuo)`, chiamata finale
+       compresa. Ragione del valore: 5 iterazioni + la finale da 30 s sono 180 s nel caso peggiore; 150 s
+       lasciano una domanda sana (qualche secondo per chiamata) intera e tagliano quella che ha
+       davanti un provider fermo. Con residuo sotto 1 s: se manca la chiamata finale si risponde con
+       `FALLBACK_TEXT` (la garanzia "mai vuota" resta); in qualsiasi altro punto del loop si solleva un
+       errore di dominio distinto (`AIProviderDeadline`), che non lascia mezzo turno salvato (il router
+       persiste solo a risposta ottenuta).
+    3. **Tempo massimo del server**: 150 s più l'esecuzione dei tool (SQL in sola lettura, millisecondi).
+       **Limite di pagina**: `ASK_WAIT_LIMIT_MS` = 180 s (150 s di scadenza + 30 s di margine per
+       persistenza e rete). Resta un taglio della pagina, con gli stessi comportamenti del p.4
+       (arrivo tardivo, avviso senza affermare che il server si è fermato). La frase di attesa lunga
+       scatta 30 s prima del limite (150 s), non più a 200 s.
+    4. **Messaggi fissi all'utente, senza testo d'eccezione**: provider non disponibile o sovraccarico
+       (stato 408/429/5xx, timeout, connessione) → 503 "Servizio AI momentaneamente non disponibile,
+       riprova tra poco."; scadenza globale → 504 con un testo distinto ("La domanda ha superato il
+       tempo massimo di attesa: riprova, anche con una richiesta più stretta."); ogni altro errore
+       dell'adapter → messaggio fisso generico, senza il testo dell'eccezione. Il dettaglio tecnico
+       resta solo nel log del server (nome della classe e codice di stato, mai il messaggio, mai la
+       domanda). Il percorso `AIProviderError` generico del router resta com'era, per i provider
+       diversi da Gemini e per i test esistenti.
+    - **Costo accettato**: un 503 passeggero non è più assorbito da un secondo tentativo, si vede
+      subito e l'utente riprova; in cambio non ci sono più attese di minuti per un provider fermo.
+  - **p.11 — Modello Gemini selezionabile**. Il modello (`gemini-3.1-flash-lite`) è una scelta
+    dell'utente: con il provider sovraccarico serve poterlo cambiare senza toccare `.env`.
+    1. Chiave `ai_model` in whitelist (ADR-0027, nota del 2026-11-29): precedenza DB > `AI_MODEL` >
+       default (che **non cambia**), letta a **ogni domanda**; nessuno schema. Scrittura: solo nomi
+       di formato valido (lettere, cifre, punto, trattino, lunghezza limitata), altrimenti 422;
+       nessuna chiamata al provider in scrittura.
+    2. `GET /ai/models` (path inglese, nessuna collisione con le route SPA, ADR-0033): i nomi dei
+       modelli che la chiave può usare con l'API dell'app, chiesti al provider (solo nomi, prefisso
+       `models/` tolto, filtro sui modelli di testo). Provider non configurato o irraggiungibile →
+       lista vuota con messaggio fisso, mai 500; nessuna chiave né testo d'eccezione nella risposta.
+    3. `/impostazioni`, sezione AI: campo "Modello" con la lista di `GET /ai/models` e digitazione
+       libera se la lista è vuota; mostra il modello in uso e la sua provenienza (`env` copre sia la
+       variabile sia il default).
+    4. Nessun tool nuovo nel registry: il modello resta di sola lettura sui dati.
+  - **Conseguenze**: nessuno schema, nessuna dipendenza; una chiave in più in whitelist (otto);
+    un endpoint di sola lettura in più. I test esistenti restano, con **due eccezioni dichiarate**:
+    l'elenco delle chiavi in `test_settings_service.py` (sette → otto) e l'asserzione di
+    `test_clock.py` che solo `timezone` abbia una voce `validate` (ora anche `ai_model`, che valida
+    il formato del nome). Il test sulle `SPA_ROUTES`
+    ispeziona le route registrate: copre `GET /ai/models` senza modifiche e si rilancia come prova.
+  - **p.12 — Elenco dei modelli ristretto al piano gratuito e opzione `auto`** (rettifica di p.11,
+    2026-11-29; l'ADR resta `Proposed`). L'elenco completo di p.11 mostra modelli che la chiave
+    gratuita non regge o che il formato dell'adapter non supporta, e con un modello sovraccarico
+    l'utente deve cambiarlo a mano.
+    1. **Elenco selezionabile** = costante `MODEL_ALLOWLIST` dell'adapter ∩ `client.models.list()`.
+       Un modello entra solo se (a) ha la riga "Free of charge" sulla pagina prezzi ufficiale,
+       letta il 2026-11-29, e (b) supera una sonda dal vivo a due passaggi sullo stack di prova
+       (chiamata con un tool finto, poi il risultato rimandato nella forma esatta dell'adapter; una
+       prova per modello, più una seconda ai soli inconclusivi). Sempre esclusi: famiglia 2.5, alias
+       `-latest`, Pro, `gemini-4-*`, `customtools`, modelli non di testo. Esito della sonda:
+       ammessi `gemini-3.5-flash-lite` e `gemini-3-flash-preview`; `gemini-3.1-flash-lite`,
+       `gemini-3.6-flash` e `gemini-3.8-flash` risultano sovraccarichi (503/timeout, non errori di
+       formato) e restano fuori finché una nuova sonda non li ammette. Il default di produzione
+       (`gemini-3.1-flash-lite`) **non cambia** e, per il punto 4, continua a funzionare. Con
+       `models.list` non raggiungibile resta il messaggio fisso di p.11.
+    2. **`ai_model = "auto"`**: catena ordinata (costante, sottoinsieme dell'allowlist): preview e
+       poi un Flash-Lite in fondo (quota giornaliera più alta); con i soli due modelli provati,
+       `gemini-3-flash-preview` → `gemini-3.5-flash-lite`. Si passa al modello successivo **solo
+       sulla prima chiamata della domanda** e **solo per** 503 (5xx diverso da 504), 429 o "modello
+       non trovato"; **mai** per 504, timeout, 400/401/403 o forma inattesa. Dopo la prima risposta
+       riuscita tutto il loop resta su quel modello (`previous_interaction_id`). Un solo tentativo
+       per modello (p.10 vale per modello) e **un'unica scadenza globale di 150 s** per l'intera
+       catena. Catena esaurita: i messaggi fissi 503/504 di p.10. Nel log solo classe d'errore,
+       stato e nome del modello.
+    3. `POST /ai/query` aggiunge `"model"` (il modello che ha risposto): non persistito, nessuno
+       schema. La chat mostra una piccola etichetta "Modello: …".
+    4. **Validazione di `ai_model`** (solo in scrittura): `auto` sempre accettato; gli altri valori
+       devono avere la forma di p.11 **e** appartenere all'allowlist. Un valore già salvato fuori
+       elenco resta in uso com'è e il menu lo mostra come voce "in uso".
+    5. `/impostazioni`: prima voce "Automatico", poi l'elenco filtrato; regole di invio invariate
+       (solo se non vuoto e cambiato). Il menu è sempre un menu (nessun campo di testo libero):
+       con `GET /ai/models` non disponibile offre solo "Automatico" e il valore in uso, accanto al
+       messaggio fisso. Catena `auto` esaurita da errori di ripiego (anche un 404 in coda) = messaggio
+       fisso 503.
+  - **Conseguenze di p.12**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto,
+    nessun tool nuovo (il modello resta di sola lettura). Eccezione dichiarata a due test esistenti
+    (`test_ai_model_setting.py`: i casi che accettavano nomi arbitrari passano ai nomi dell'allowlist
+    e ad `auto`); `test_clock.py` non si tocca. Costo accettato: il default di produzione sta fuori
+    dall'elenco proposto finché non viene ri-provato.
+  - **p.13 — Elenco dei modelli che si aggiorna da Google, con verifica a un clic** (rettifica di
+    p.12, 2026-11-30; l'ADR resta `Proposed`). La costante di p.12 non vede i modelli nuovi di Google né
+    quelli oggi sovraccarichi che tornano sani; l'API non espone il piano gratuito, quindi l'unica
+    prova è chiamare il modello.
+    1. **Candidati**: i nomi di `client.models.list()` che una regola unica di `models.py` riconosce:
+       famiglie `flash` e `flash-lite`, anche `-preview`, versione ≥ 3. Fuori: 2.5, `-latest`, Pro,
+       `gemini-4-*` con nome in codice, `customtools`, `transcribe`, `live`, `tts`, `image`, non di testo.
+    2. **Seed** = `MODEL_ALLOWLIST` di p.12: l'app funziona anche senza alcuna verifica.
+    3. **Verifica**: `POST /ai/models/verify`, mai su un GET, sonda in sequenza solo i candidati non in
+       seed e senza esito definitivo, con la sonda a due passaggi di p.12. Esiti: ammesso; escluso (400,
+       403, 404, 429 con quota zero); da riprovare (503, timeout, altri 429, ogni caso non classificato).
+       Scadenza globale per la richiesta; risposta solo con nome ed esito, mai testo d'eccezione.
+    4. **Persistenza senza schema**: un file JSON piccolo accanto al DB (cartella ricavata da
+       `db_path`), scrittura atomica, solo nome, esito e data. Assente o corrotto = "nessuna verifica",
+       mai un errore.
+    5. **Elenco selezionabile** = (seed ∪ ammessi) ∩ `models.list`; `GET /ai/models` aggiunge
+       `new_candidates` (solo nomi dei candidati non verificati in modo definitivo).
+    6. **Catena di `auto`** calcolata da (seed ∪ ammessi): stabili non-lite per versione decrescente,
+       poi preview non-lite, poi lite (stabili per primi). Regole di ripiego di p.12 invariate.
+    7. **Validazione di `ai_model`**: `auto` oppure un modello di (seed ∪ ammessi); il valore già
+       salvato resta in uso. **Lettura dichiarata**: senza l'intersezione con `models.list`, perché p.11
+       vieta le chiamate al provider in scrittura.
+    8. `/impostazioni`: sotto il campo Modello, se ci sono candidati nuovi, una riga con i nomi e il
+       pulsante "Verifica modelli"; nessun nuovo pannello (ADR-0027).
+  - **Rettifica T8f-ter di p.13** (2026-11-30; l'ADR resta `Proposed`), dopo la prova dell'utente: i punti
+    3, 5, 6 e 7 si leggono così, il resto di p.13 è invariato.
+    3-ter. **Verifica**: `POST /ai/models/verify` sonda TUTTI i candidati presenti in `models.list`: nuovi,
+       da riprovare, ammessi, esclusi e modelli di base (seed). È l'unico modo di riprovare un escluso:
+       non si cancella più il file. Ordine: prima i modelli in uso (seed non esclusi e ammessi), poi i
+       nuovi o da riprovare, per ultimi gli esclusi; dentro ogni gruppo l'ordine della catena di `auto`
+       (la scadenza globale taglia la coda). Scadenza globale (120 s) e una verifica alla volta invariate.
+    3-quater. **Esiti su un modello già in elenco** (seed non escluso o ammesso): definitivo (400, 403,
+       404, 429 con quota zero) → `removed`, scritto come "escluso", il modello esce dal menu e dalla
+       catena anche se è di base; temporaneo (503, timeout, altri 429, caso non classificato) → `kept`,
+       nulla si scrive e il modello resta (il sovraccarico di Google è transitorio e `auto` lo salta).
+       Su un modello fuori dall'elenco restano gli esiti di p.13: ammesso (anche un escluso che torna
+       sano), escluso, da riprovare; un "da riprovare" non declassa mai un esito definitivo già scritto.
+       La sonda che riesce su un modello già in elenco si riporta `confirmed` (si scrive come "ammesso",
+       la pagina dice "confermato, resta nell'elenco"), distinto da `admitted` (modello nuovo aggiunto).
+       Un escluso con risposta temporanea resta escluso (nessun declassamento) e la pagina dice "riprova
+       più tardi": limite noto, il testo non distingue il caso.
+    5-ter. **Elenco e catena** = (seed ∪ ammessi − esclusi) ∩ `models.list`: un modello assente da
+       `models.list` non compare né nel menu né nella catena di `auto`. La catena si calcola con una
+       `models.list` per domanda (tentativo singolo, 10 s al massimo, dentro la scadenza della domanda;
+       con un modello esplicito non si elenca nulla). Catena vuota → i modelli di base presenti
+       nell'elenco, anche se esclusi (ultima risorsa); se mancano anche quelli → messaggio fisso di "non
+       disponibile", nessuna chiamata. **Lettura dichiarata**: se `models.list` non risponde o è vuoto non
+       c'è informazione, quindi si usa la catena del file senza intersezione (quella di prima) invece di
+       negare la domanda.
+    7-ter. **Validazione e valore in uso**: `ai_model` accetta `auto` o un modello di (seed ∪ ammessi −
+       esclusi), ancora senza rete (p.11). Il valore già salvato che esce dall'elenco **resta in uso**,
+       e la pagina lo mostra come voce corrente "(in uso)". Il pulsante "Verifica modelli" c'è sempre
+       che l'elenco di Google sia disponibile, perché la verifica non riguarda più solo i nuovi.
+  - **Conseguenze di p.13**: nessuno schema, nessuna dipendenza, chiavi di `/settings` ancora otto, nessun
+    tool nuovo. Costo accettato: un modello ammesso e poi sparito da Google si può ancora salvare (la
+    validazione non fa rete); in `auto` non pesa più (T8f-ter lo esclude con l'intersezione), con un modello
+    esplicito la prima domanda lo scopre col 404. Una verifica con molti candidati dura di più: il tetto
+    resta 120 s e i candidati che non ci stanno si riprovano al clic successivo. Una sola verifica alla volta
+    (lock di processo, app con un solo worker): la seconda risponde subito con un messaggio fisso.
+    Eccezione dichiarata a test esistenti: il JSON esatto di `GET /ai/models` guadagna `new_candidates`.
+    Limiti noti di T8f-ter (review Opus, Minor accettati): la `models.list` per domanda in `auto` può costare
+    fino a 10 s dentro la scadenza della domanda; se la chiamata fallisce si usa la catena del file senza
+    intersezione (registrato solo nel log); il ripiego sui modelli di base esclusi scrive un avviso nel log
+    con i soli nomi, ma non lo mostra all'utente.
+- **Chiusura (2026-11-30, T9 del Blocco 2): ADR `Accepted`.** Rettifiche in vigore, in ordine: p.8 data
+  corrente nel prompt · p.9 fuso `timezone` e `services/clock.py` · p.4 esteso e rettificato (esito
+  sempre visibile, limite di pagina, arrivo tardivo) · p.10 tempi del server (un tentativo, scadenza
+  globale 150 s, messaggi fissi 503/504) · p.11 modello selezionabile e `GET /ai/models` · p.12
+  allowlist e `auto` · p.13 elenco da Google con "Verifica modelli" e relativa rettifica T8f-ter. Il
+  p.5 (markdown) e il p.7 (streaming) restano evoluzioni citate, non realizzate. Limiti noti accettati
+  alla chiusura, tutti Minor della review di T8f-ter: **M3** il testo della pagina per un escluso con
+  risposta temporanea ("riprova più tardi") non distingue il caso; **M4** in `auto` una `models.list` per
+  domanda, fino a 10 s dentro la scadenza della domanda (non si introduce una cache breve: una cache
+  rimanderebbe l'effetto di una verifica e aggiungerebbe stato da invalidare); **M5** il ripiego sui
+  modelli di base esclusi e il ripiego senza intersezione sono visibili solo nel log. Il piano di
+  `ai-chat-ux` chiude R-25 come "parziale accettata": la forma della chiamata finale è verificata dal
+  vivo, il percorso del limite è coperto da test, il modello può parallelizzare i tool. Il "Prompt di
+  ripresa" in `docs/ARCHITECTURE.md` riporta lo stato.
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

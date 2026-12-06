@@ -6,20 +6,46 @@ invariato rispetto alle versioni private che stavano in
 `GET /insights` sia dal tool registry AI (read-only, ADR-0023), e acquisiscono
 filtri opzionali applicati come `WHERE` addizionali solo quando l'argomento non
 è `None`. Con tutti i filtri `None` la query generata è semanticamente identica
-a quella odierna senza filtri.
+a quella odierna senza filtri. Il filtro per categoria (`category_clause`, ADR-0040
+p.3) è condiviso con `list_transactions` del tool registry AI: `monthly_trend`,
+`category_breakdown` e `balance_by_account` hanno il kwarg opzionale `category`
+(`cumulative_balance` è puro in-memory e non cambia); `ai/tools.py::get_insights` lo
+passa, `GET /insights` no.
 
 Le funzioni F13 (da `resolve_window_start` in poi) alimentano **solo**
 `GET /insights/panels` (routers/insights.py): estensione dello stesso service
 layer, mai un secondo (ADR-0030 p.2) — `GET /insights` e `ai/tools.py::get_insights`
-non le richiamano e restano immutati byte per byte."""
+non le richiamano, e il loro contratto non cambia con l'aggiunta di `category`."""
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import Transaction
+from app.models import Category, Transaction
+from app.services import clock
+
+
+def category_clause(category: str | None) -> ColumnElement[bool] | None:
+    """Condizione `WHERE` per il filtro per categoria (ADR-0040 p.3), condivisa da
+    `list_transactions` (`app/ai/tools.py`) e dalle aggregazioni qui sotto: un'unica
+    definizione, nessuna divergenza fra i tool che filtrano per categoria.
+    Ritorna `None` (nessun filtro) solo se `category` e' `None`; la stringa vuota e'
+    un valore e filtra come prima (`category_raw == ""`).
+
+    `category` puo' arrivare in due domini distinti (riconciliazione categorie,
+    vedi CategoryPending/CategoryMap in models.py): il nome canonico restituito
+    da get_categories() (Category.name) oppure il nome raw della fonte
+    (Transaction.category_raw, quello che il modello vede in category_breakdown
+    di get_insights). Devono combaciare entrambi, altrimenti transazioni con
+    categoria gia' riconciliata spariscono silenziosamente dal risultato."""
+    if category is None:
+        return None
+    return or_(
+        Transaction.category_raw == category,
+        Transaction.category_id.in_(select(Category.id).where(Category.name == category)),
+    )
 
 
 def monthly_trend(
@@ -29,10 +55,12 @@ def monthly_trend(
     date_to: datetime | None = None,
     account: str | None = None,
     type_: str | None = None,
+    category: str | None = None,
 ) -> list[dict]:
     """Trend mensile income/expense. `date_from`/`date_to` sono inclusivi agli
-    estremi (`>=`/`<=`). Nessun filtro passato = comportamento odierno (tutte le
-    transazioni)."""
+    estremi (`>=`/`<=`). `category` (raw o nome canonico, vedi `category_clause`)
+    restringe il trend alle sole righe di quella categoria. Nessun filtro passato =
+    comportamento odierno (tutte le transazioni)."""
     stmt = select(
         func.strftime("%Y-%m", Transaction.date).label("ym"),
         Transaction.type,
@@ -46,6 +74,9 @@ def monthly_trend(
         stmt = stmt.where(Transaction.account == account)
     if type_ is not None:
         stmt = stmt.where(Transaction.type == type_)
+    category_filter = category_clause(category)
+    if category_filter is not None:
+        stmt = stmt.where(category_filter)
     stmt = stmt.group_by("ym", Transaction.type).order_by("ym")
 
     rows = session.execute(stmt).all()
@@ -67,12 +98,16 @@ def category_breakdown(
     date_to: datetime | None = None,
     account: str | None = None,
     type_: str | None = "expense",
+    category: str | None = None,
 ) -> list[dict]:
     """Somma per categoria raw. `type_` è l'unico filtro con default non-`None`:
     di default vale `"expense"` per preservare il comportamento odierno (la query
     originale hardcodava `where(Transaction.type == "expense")`); passare
     `type_=None` esplicitamente significa "entrambi i tipi", non "nessun filtro
-    accidentale". `date_from`/`date_to` inclusivi agli estremi."""
+    accidentale". `date_from`/`date_to` inclusivi agli estremi. `category` (raw o
+    nome canonico, vedi `category_clause`) restringe alle righe di quella categoria:
+    le righe restano raggruppate per `category_raw`, quindi una categoria
+    riconciliata puo' comparire con piu' etichette raw."""
     stmt = select(Transaction.category_raw, func.sum(Transaction.amount))
     if date_from is not None:
         stmt = stmt.where(Transaction.date >= date_from)
@@ -82,6 +117,9 @@ def category_breakdown(
         stmt = stmt.where(Transaction.account == account)
     if type_ is not None:
         stmt = stmt.where(Transaction.type == type_)
+    category_filter = category_clause(category)
+    if category_filter is not None:
+        stmt = stmt.where(category_filter)
     stmt = stmt.group_by(Transaction.category_raw).order_by(func.sum(Transaction.amount).desc())
 
     rows = session.execute(stmt).all()
@@ -106,9 +144,12 @@ def balance_by_account(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     type_: str | None = None,
+    category: str | None = None,
 ) -> list[dict]:
     """Saldo netto (income - expense) per conto. `date_from`/`date_to` inclusivi
-    agli estremi. Nessun filtro `account`: l'aggregazione è già per conto."""
+    agli estremi. Nessun filtro `account`: l'aggregazione è già per conto.
+    `category` (raw o nome canonico, vedi `category_clause`): il saldo di ogni conto
+    e' calcolato sulle sole righe di quella categoria, non sul saldo complessivo."""
     stmt = select(Transaction.account, Transaction.type, func.sum(Transaction.amount))
     if date_from is not None:
         stmt = stmt.where(Transaction.date >= date_from)
@@ -116,6 +157,10 @@ def balance_by_account(
         stmt = stmt.where(Transaction.date <= date_to)
     if type_ is not None:
         stmt = stmt.where(Transaction.type == type_)
+    # Saldo per conto sulle sole righe della categoria (non il saldo complessivo del conto).
+    category_filter = category_clause(category)
+    if category_filter is not None:
+        stmt = stmt.where(category_filter)
     stmt = stmt.group_by(Transaction.account, Transaction.type)
 
     rows = session.execute(stmt).all()
@@ -134,8 +179,10 @@ def balance_by_account(
 #
 # Contratto congelato in spec §7 (Blocco B, 2026-07-25), CP1b lo verifica su una
 # risposta reale prima che il frontend (T14) lo consumi. Tutto qui sotto è nuovo
-# per questo endpoint: nessuna delle 4 funzioni sopra viene toccata, nessuna
-# funzione qui sotto è richiamata da `GET /insights` o da `ai/tools.py`.
+# per questo endpoint: delle 4 funzioni sopra, `cumulative_balance` resta intatta mentre
+# `monthly_trend`, `category_breakdown` e `balance_by_account` hanno ora il kwarg
+# opzionale `category` (ADR-0040 p.3, default `None` = comportamento invariato);
+# nessuna funzione qui sotto è richiamata da `GET /insights` o da `ai/tools.py`.
 
 
 def resolve_window_start(*, months: int, now: datetime) -> datetime:
@@ -331,7 +378,8 @@ def panels_summary(
     `GET /insights` (filtro inclusivo, applicato solo se non `None`). `months`
     **sostituisce `date_from` solo quando il chiamante non lo passa
     esplicitamente**: finestra scorrevole di `months` mesi calendario che
-    termina nel mese corrente (`resolve_window_start`). Se `date_from` è dato,
+    termina nel mese corrente (nel fuso dell'utente, `clock.user_tz`; calcolo in
+    `resolve_window_start`). Se `date_from` è dato,
     `months` non ha alcun effetto — stessa relazione "default-solo-se-assente"
     già in uso fra `date_from`/`date_to` in `GET /insights`. `date_to` non
     riceve mai un default da `months`: resta illimitato come in `GET /insights`.
@@ -347,7 +395,7 @@ def panels_summary(
     resolved_date_from = (
         date_from
         if date_from is not None
-        else resolve_window_start(months=months, now=datetime.utcnow())
+        else resolve_window_start(months=months, now=clock.local_now(clock.user_tz(session)))
     )
 
     trend = monthly_trend(session, date_from=resolved_date_from, date_to=date_to, account=account)

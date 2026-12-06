@@ -51,19 +51,21 @@ vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008`
 (si rimuove solo dopo un periodo di stabilità deciso dall'utente, mai d'iniziativa); `:pre-0007`
 **rimossa il 2026-11-29 su decisione dell'utente**. **Conti uniti dall'utente da `/conti` il
 2026-11-29** (verificato in sola lettura: 2 conti, <conto> <conteggio> + <conto> <conteggio> = <conteggio> transazioni,
-1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 pianificato, punto aperto
-chiuso il 2026-11-29** (data nel prompt di sistema, fuso da `/impostazioni`, markdown rinviato;
-ADR-0040 rettificato, resta `Proposed`); EXEC in 3 sessioni, solo su istruzione dell'utente.
-Blocchi in ordine (2 e 3 ancora pianificati, ADR-0040/0041 `Proposed`):
+1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso sul branch
+`ai-chat-ux`, in attesa di merge** (T1-T10, review finale Opus fatta; ADR-0040 `Accepted` con le
+rettifiche p.8-13; `app.version` `0.1.0-phase14.3`, `phase` `"14"`, nessuna revision, `alembic heads` =
+`0008`; **1080 test + 2 skip**). Il Blocco 3 è ancora pianificato (ADR-0041 `Proposed`).
+Blocchi in ordine:
 1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
    15 (ADR-0038, ADR-0039): [docs/superpowers/plans/data-ops-plan.md](docs/superpowers/plans/data-ops-plan.md);
-2. **`ai-chat-ux`** — chat AI a livello minimo, nessuno schema, dopo il merge di 1 (ADR-0040):
+2. **`ai-chat-ux`** (chiuso sul branch, in attesa di merge) — chat AI a livello minimo, nessuno
+   schema: data e fuso, attesa visibile, modello selezionabile (ADR-0040):
    [docs/superpowers/plans/ai-chat-ux-plan.md](docs/superpowers/plans/ai-chat-ux-plan.md);
 3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Prossimo: Blocco 2, solo su istruzione dell'utente. F7 resta parcheggiata.
+Prossimo: merge del Blocco 2 (poi il Blocco 3), solo su istruzione dell'utente. F7 resta parcheggiata.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
 (2026-10-24; ADR-0036 logging · ADR-0037 `chat_sessions` AUTOINCREMENT; piano

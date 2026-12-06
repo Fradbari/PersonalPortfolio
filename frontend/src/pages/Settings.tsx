@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { useTheme, type Theme } from '@/components/theme-provider'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 
 type SettingSource = 'db' | 'env' | 'default'
 
@@ -36,6 +36,65 @@ interface EditableValues {
   backup_retention: number
   backup_on_startup: boolean
   ai_history_max_turns: number
+  timezone: string
+  ai_model: string
+}
+
+// Risposta di GET /ai/models (ADR-0040 p.11 e p.13): sempre 200, lista vuota + messaggio
+// fisso se il provider non e' configurato o non risponde. `new_candidates` = nomi (solo nomi)
+// elencati da Google e non ancora verificati: la verifica parte solo da un clic dell'utente.
+interface AiModelsResponse {
+  models: string[]
+  new_candidates: string[]
+  message: string | null
+}
+
+// `removed` = esito definitivo su un modello che era in elenco; `kept` = nessuna risposta su un modello
+// che era in elenco; `confirmed` = la sonda riesce su un modello che era gia' in elenco (T8f-ter).
+type AiVerifyOutcome = 'admitted' | 'excluded' | 'retry' | 'removed' | 'kept' | 'confirmed'
+
+// Risposta di POST /ai/models/verify (ADR-0040 p.13): solo nome ed esito per i modelli provati
+// in questa chiamata, mai testo di errore del provider; `message` e' un testo fisso.
+interface AiVerifyResponse {
+  results: { model: string; outcome: AiVerifyOutcome }[]
+  message: string | null
+}
+
+const AI_MODELS_UNAVAILABLE_MESSAGE = 'Elenco dei modelli non disponibile in questo momento.'
+const AI_VERIFY_FAILED_MESSAGE = 'Verifica non riuscita: riprova tra poco.'
+
+// Testo fisso per esito (T8f-bis): mai un codice d'errore, un testo d'eccezione o un nome tecnico.
+const AI_VERIFY_OUTCOME_TEXTS: Record<AiVerifyOutcome, string> = {
+  admitted: "aggiunto all'elenco",
+  retry: 'Google non ha risposto (servizio sovraccarico): riprova più tardi',
+  excluded: "non utilizzabile con questo piano o con l'app",
+  removed: "non più utilizzabile, tolto dall'elenco",
+  kept: 'nessuna risposta, mantenuto',
+  confirmed: "confermato, resta nell'elenco",
+}
+
+function verifySummary(results: AiVerifyResponse['results']): string {
+  const count = (outcome: AiVerifyOutcome) => results.filter((r) => r.outcome === outcome).length
+  const parts = [`${count('admitted')} aggiunti`, `${count('retry')} da riprovare`]
+  if (count('confirmed') > 0) parts.push(`${count('confirmed')} confermati`)
+  if (count('kept') > 0) parts.push(`${count('kept')} mantenuti`)
+  const excluded = count('excluded')
+  if (excluded > 0) parts.push(`${excluded} esclusi`)
+  const removed = count('removed')
+  if (removed > 0) parts.push(`${removed} tolti dall'elenco`)
+  return parts.join(', ')
+}
+
+// Il server risponde 422 con un messaggio fisso per campo: quelli del nome del modello (forma
+// non valida, modello non selezionabile) iniziano cosi' (backend/app/services/settings.py),
+// l'altro e' del fuso orario.
+const AI_MODEL_ERROR_PREFIX = 'Nome del modello'
+
+// Valore di `ai_model` che attiva la catena di modelli del server (ADR-0040 p.12).
+const AI_MODEL_AUTO = 'auto'
+
+function aiModelLabel(name: string): string {
+  return name === AI_MODEL_AUTO ? 'Automatico' : name
 }
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
@@ -72,6 +131,10 @@ function SettingMeta({ item }: { item: SettingsItem | undefined }) {
       Si applica: {item.applies_when} · Fonte: {sourceLabel(item.source)}
     </p>
   )
+}
+
+function aiModelSourceLabel(source: SettingSource): string {
+  return source === 'db' ? 'scelto qui' : "da variabile d'ambiente o predefinito"
 }
 
 function parseNumberInput(raw: string): number {
@@ -120,6 +183,19 @@ export function Settings() {
     backup_retention: 30,
     backup_on_startup: false,
     ai_history_max_turns: 6,
+    timezone: '',
+    ai_model: '',
+  })
+
+  // Elenco dei modelli del provider: query dedicata, mai bloccante e mai in rosso
+  // (se fallisce o e' vuota si ripiega sul campo di testo libero). Nessun
+  // ritentativo e nessun refetch al focus: ogni richiesta interroga il provider.
+  const modelsQuery = useQuery<AiModelsResponse>({
+    queryKey: ['ai-models'],
+    queryFn: () => api.get<AiModelsResponse>('/ai/models'),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   })
 
   // Idrata il form una sola volta al primo caricamento riuscito: un refetch
@@ -133,17 +209,65 @@ export function Settings() {
       backup_retention: Number(findSetting(data, 'backup_retention')?.value ?? 0),
       backup_on_startup: Boolean(findSetting(data, 'backup_on_startup')?.value ?? false),
       ai_history_max_turns: Number(findSetting(data, 'ai_history_max_turns')?.value ?? 0),
+      timezone: String(findSetting(data, 'timezone')?.value ?? ''),
+      ai_model: String(findSetting(data, 'ai_model')?.value ?? ''),
     })
     hydrated.current = true
   }, [data])
 
   const saveMutation = useMutation({
-    mutationFn: (payload: EditableValues) => api.put('/settings', payload),
+    mutationFn: (payload: Omit<EditableValues, 'ai_model'> & { ai_model?: string }) =>
+      api.put('/settings', payload),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
+  })
+
+  // Verifica dei modelli nuovi (ADR-0040 p.13): parte solo dal clic, mai da un GET. Puo' durare
+  // un paio di minuti (il server ha un limite globale di 120 s): nessun timeout lato client, il
+  // pulsante resta disabilitato e lo stato di attesa e' visibile. A fine verifica (anche in errore)
+  // l'elenco dei modelli si rilegge: i modelli ammessi entrano nel menu, gli esclusi escono dai nuovi.
+  const verifyMutation = useMutation({
+    mutationFn: () => api.post<AiVerifyResponse>('/ai/models/verify'),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['ai-models'] }),
   })
 
   if (isLoading) return <p>Caricamento...</p>
   if (error) return <p className="text-destructive">Errore: {(error as Error).message}</p>
+
+  // Un 422 da PUT /settings riguarda `timezone` o `ai_model` (il server rifiuta
+  // un valore non valido con un messaggio fisso per campo): compare accanto al
+  // campo, non una seconda volta nel paragrafo generico sotto il pulsante.
+  const unprocessableMessage =
+    saveMutation.error instanceof ApiError && saveMutation.error.status === 422
+      ? saveMutation.error.message
+      : null
+  const aiModelError =
+    unprocessableMessage && unprocessableMessage.startsWith(AI_MODEL_ERROR_PREFIX)
+      ? unprocessableMessage
+      : null
+  const timezoneError = unprocessableMessage && !aiModelError ? unprocessableMessage : null
+
+  const modelItem = findSetting(data, 'ai_model')
+  const currentModel = String(modelItem?.value ?? '')
+  const availableModels = modelsQuery.data?.models ?? []
+  const newCandidates = modelsQuery.data?.new_candidates ?? []
+  // Il blocco di verifica resta visibile anche quando l'elenco dei nuovi si svuota subito dopo la
+  // verifica, finche' l'utente vede gli esiti (o l'attesa, o l'errore).
+  // T8f-ter: la verifica prova tutti i modelli elencati (anche ammessi, di base ed esclusi: e' l'unico
+  // modo di riprovare un escluso), quindi il pulsante c'e' sempre che l'elenco di Google sia disponibile.
+  const canVerify = modelsQuery.data !== undefined && modelsQuery.data.message === null
+  const showVerify =
+    canVerify || verifyMutation.isPending || verifyMutation.isError || verifyMutation.isSuccess
+  // Dopo "Automatico" l'elenco filtrato dal server (solo modelli gratuiti provati). Il valore
+  // effettivo sta sempre nel menu come voce "in uso", anche se non e' in elenco (es. salvato
+  // prima del filtro o preso dal .env): resta in uso finche' l'utente non cambia. `auto` e'
+  // gia' la prima voce, non si ripete.
+  const modelOptions =
+    currentModel !== '' && currentModel !== AI_MODEL_AUTO && !availableModels.includes(currentModel)
+      ? [currentModel, ...availableModels]
+      : availableModels
+  const modelsMessage = modelsQuery.isError
+    ? AI_MODELS_UNAVAILABLE_MESSAGE
+    : (modelsQuery.data?.message ?? null)
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -153,7 +277,22 @@ export function Settings() {
       return
     }
     setValidationError(null)
-    saveMutation.mutate(values)
+    // `ai_model` parte nel PUT solo se l'utente l'ha cambiato davvero: diverso dal
+    // valore effettivo del server e non vuoto. Un campo vuoto (AI non configurata, o
+    // campo cancellato) significa "invariato", mai un errore; inviare sempre il
+    // valore farebbe fallire l'intera PUT sulla validazione e trasformerebbe in
+    // `db` una scelta che l'utente non ha fatto (l'`AI_MODEL` del .env non varrebbe piu').
+    const trimmedModel = values.ai_model.trim()
+    const serverModel = String(findSetting(data, 'ai_model')?.value ?? '')
+    saveMutation.mutate({
+      metabase_url: values.metabase_url,
+      import_min_year: values.import_min_year,
+      backup_retention: values.backup_retention,
+      backup_on_startup: values.backup_on_startup,
+      ai_history_max_turns: values.ai_history_max_turns,
+      timezone: values.timezone.trim(),
+      ...(trimmedModel !== '' && trimmedModel !== serverModel ? { ai_model: trimmedModel } : {}),
+    })
   }
 
   return (
@@ -252,6 +391,127 @@ export function Settings() {
           </label>
           <p className="mt-1 text-xs text-muted-foreground">0 = nessuna memoria</p>
           <SettingMeta item={findSetting(data, 'ai_history_max_turns')} />
+
+          <label className="mt-4 block text-sm">
+            Modello
+            <select
+              id="ai_model"
+              value={values.ai_model}
+              onChange={(e) => setValues((v) => ({ ...v, ai_model: e.target.value }))}
+              aria-invalid={aiModelError ? true : undefined}
+              aria-describedby={aiModelError ? 'ai-model-error' : undefined}
+              className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+            >
+              {values.ai_model === '' ? (
+                <option value="" disabled>
+                  Non impostato
+                </option>
+              ) : null}
+              <option value={AI_MODEL_AUTO}>Automatico</option>
+              {modelOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                  {name === currentModel ? ' (in uso)' : ''}
+                </option>
+              ))}
+              {/* Candidati non ancora ammessi (T8f-bis): visibili ma disabilitati, quindi non
+                  selezionabili ne' inviabili; entrano tra le opzioni attive solo con la sonda superata. */}
+              {newCandidates
+                .filter((name) => !modelOptions.includes(name))
+                .map((name) => (
+                  <option key={`candidate-${name}`} value={name} disabled>
+                    {name} (da verificare)
+                  </option>
+                ))}
+            </select>
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Automatico prova i modelli gratuiti in ordine se uno è sovraccarico.
+          </p>
+          {modelsMessage ? <p className="mt-1 text-xs text-muted-foreground">{modelsMessage}</p> : null}
+          {showVerify ? (
+            <div className="mt-2 space-y-1 text-xs">
+              {newCandidates.length > 0 ? (
+                <p className="text-muted-foreground">Nuovi modelli Google: {newCandidates.join(', ')}</p>
+              ) : null}
+              {canVerify ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={verifyMutation.isPending}
+                  onClick={() => verifyMutation.mutate()}
+                >
+                  Verifica modelli
+                </Button>
+              ) : null}
+              {verifyMutation.isPending ? (
+                <p role="status" className="text-muted-foreground">
+                  Verifica in corso: può richiedere un paio di minuti, non chiudere la pagina.
+                </p>
+              ) : null}
+              {verifyMutation.isError ? (
+                <p role="alert" className="text-destructive">
+                  {AI_VERIFY_FAILED_MESSAGE}
+                </p>
+              ) : null}
+              {verifyMutation.data ? (
+                <div role="status" className="text-muted-foreground">
+                  {verifyMutation.data.results.length > 0 ? (
+                    <>
+                      <p>{verifySummary(verifyMutation.data.results)}</p>
+                      <ul>
+                        {verifyMutation.data.results.map((r) => (
+                          <li key={r.model}>
+                            {r.model}: {AI_VERIFY_OUTCOME_TEXTS[r.outcome] ?? AI_VERIFY_OUTCOME_TEXTS.retry}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                  {verifyMutation.data.message ? <p>{verifyMutation.data.message}</p> : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {aiModelError ? (
+            <p id="ai-model-error" role="alert" className="mt-1 text-xs text-destructive">
+              {aiModelError}
+            </p>
+          ) : null}
+          {modelItem ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Modello in uso: {aiModelLabel(currentModel)} ({aiModelSourceLabel(modelItem.source)}) · Si
+              applica: {modelItem.applies_when}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="rounded-lg border bg-card p-4">
+          <h3 className="mb-3 font-semibold">Data e ora</h3>
+          <label className="block text-sm">
+            Fuso orario
+            <input
+              type="text"
+              id="timezone"
+              autoComplete="off"
+              spellCheck={false}
+              value={values.timezone}
+              onChange={(e) => setValues((v) => ({ ...v, timezone: e.target.value }))}
+              aria-invalid={timezoneError ? true : undefined}
+              aria-describedby={timezoneError ? 'timezone-error' : undefined}
+              className="mt-1 block w-64 rounded border px-2 py-1 text-xs"
+            />
+          </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Nome IANA, per esempio Europe/Rome. Vale dalla domanda successiva e per la finestra della dashboard.
+          </p>
+          {timezoneError ? (
+            <p id="timezone-error" role="alert" className="mt-1 text-xs text-destructive">
+              {timezoneError}
+            </p>
+          ) : null}
+          <SettingMeta item={findSetting(data, 'timezone')} />
         </section>
 
         <div>
@@ -262,7 +522,7 @@ export function Settings() {
             <span className="ml-3 text-sm text-success">Impostazioni salvate.</span>
           ) : null}
           {validationError ? <p className="mt-2 text-destructive">{validationError}</p> : null}
-          {saveMutation.error ? (
+          {saveMutation.error && !timezoneError ? (
             <p className="mt-2 text-destructive">{(saveMutation.error as Error).message}</p>
           ) : null}
         </div>

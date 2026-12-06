@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.db import Base, get_session
 from app.models import Transaction
 from app.routers import insights as insights_router
+from app.services import clock
 from app.services.insights import resolve_window_start
 
 
@@ -157,7 +158,7 @@ def test_insights_panels_months_default_wiring_end_to_end():
     # Nessuna date_from: il default via `months` deve arrivare fino alla query
     # reale attraverso il router, non solo nel service testato direttamente.
     client, Session = _build_test_app()
-    now = datetime.utcnow()
+    now = clock.local_now(clock.default_tz())
     this_month = datetime(now.year, now.month, 10)
     old_date = resolve_window_start(months=6, now=now) + timedelta(days=5)
 

@@ -4,7 +4,9 @@ Quattro tool, tutti letture, tutti wrapper su query/service gia' esistenti — z
 SQL nuovo, salvo il filtro composito di `list_transactions` che riusa lo stesso
 pattern di `routers/transactions.py:47-58` (where condizionali) su un set di filtri
 diverso (data/categoria/conto/importo/tipo, pensato per una domanda in linguaggio
-naturale, non per la UI paginata).
+naturale, non per la UI paginata). Il filtro per categoria non vive qui: sta in
+`app.services.insights.category_clause` (ADR-0040 p.3) ed e' condiviso fra
+`list_transactions` e le aggregazioni di `get_insights`.
 
 Guardrail non negoziabile: **nessuna funzione qui esegue una scrittura**. Il
 modello non deve mai poter raggiungere `INSERT`/`UPDATE`/`DELETE` su
@@ -23,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Account, Category, Transaction
@@ -70,19 +72,11 @@ def list_transactions(
         stmt = stmt.where(Transaction.date >= date_from)
     if date_to is not None:
         stmt = stmt.where(Transaction.date <= date_to)
-    if category is not None:
-        # `category` puo' arrivare in due domini distinti (riconciliazione categorie,
-        # vedi CategoryPending/CategoryMap in models.py): il nome canonico restituito
-        # da get_categories() (Category.name) oppure il nome raw della fonte
-        # (Transaction.category_raw, quello che il modello vede in category_breakdown
-        # di get_insights). Devono combaciare entrambi, altrimenti transazioni con
-        # categoria gia' riconciliata spariscono silenziosamente dal risultato.
-        stmt = stmt.where(
-            or_(
-                Transaction.category_raw == category,
-                Transaction.category_id.in_(select(Category.id).where(Category.name == category)),
-            )
-        )
+    # Filtro categoria (raw + nome canonico) definito una volta sola nel service layer
+    # (`category_clause`, ADR-0040 p.3): lo condividono anche le aggregazioni di get_insights.
+    category_filter = insights_service.category_clause(category)
+    if category_filter is not None:
+        stmt = stmt.where(category_filter)
     if account is not None:
         stmt = stmt.where(Transaction.account == account)
     if amount_min is not None:
@@ -120,14 +114,18 @@ def get_insights(
     date_to: datetime | None = None,
     account: str | None = None,
     type: str | None = None,  # noqa: A002 - vedi docstring modulo
+    category: str | None = None,
 ) -> dict:
     """Aggregazioni (trend mensile, breakdown categoria, saldo cumulato, saldo per
-    conto) via `app.services.insights` — stessi filtri e stessa logica di
-    `GET /insights` (routers/insights.py). Preferire questo tool a `list_transactions`
+    conto) via `app.services.insights` — stessa logica e stessi filtri di
+    `GET /insights` (routers/insights.py), piu' `category` che l'endpoint non espone.
+    Preferire questo tool a `list_transactions`
     quando la domanda e' su totali/andamenti: l'aggregazione la fa il DB, non il
-    modello (i modelli sbagliano l'aritmetica)."""
+    modello (i modelli sbagliano l'aritmetica). `category` (ADR-0040 p.3) restringe
+    tutte e tre le aggregazioni alle righe di quella categoria (raw o nome canonico)."""
     trend = insights_service.monthly_trend(
-        session, date_from=date_from, date_to=date_to, account=account, type_=type
+        session, date_from=date_from, date_to=date_to, account=account, type_=type,
+        category=category,
     )
     return {
         "monthly_trend": trend,
@@ -137,10 +135,11 @@ def get_insights(
             date_to=date_to,
             account=account,
             type_=type if type is not None else "expense",
+            category=category,
         ),
         "cumulative_balance": insights_service.cumulative_balance(trend),
         "balance_by_account": insights_service.balance_by_account(
-            session, date_from=date_from, date_to=date_to, type_=type
+            session, date_from=date_from, date_to=date_to, type_=type, category=category
         ),
     }
 
@@ -237,6 +236,13 @@ def tool_declarations() -> list[dict]:
                         "format": "date",
                         "description": "Data massima (inclusiva), formato ISO YYYY-MM-DD.",
                     },
+                    "category": {
+                        "type": "string",
+                        "description": (
+                            "Nome categoria: canonico (da get_categories) oppure nome raw della "
+                            "fonte (come appare in category_breakdown di get_insights)."
+                        ),
+                    },
                     "account": {
                         "type": "string",
                         "description": "Nome conto as-is dalla fonte (vedi get_accounts).",
@@ -244,7 +250,9 @@ def tool_declarations() -> list[dict]:
                     "type": {
                         "type": "string",
                         "enum": ["expense", "income"],
-                        "description": "Tipo transazione.",
+                        "description": (
+                            'Tipo transazione. Per una categoria di entrata va passato type="income".'
+                        ),
                     },
                 },
                 "required": [],
