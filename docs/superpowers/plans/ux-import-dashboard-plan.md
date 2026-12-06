@@ -141,3 +141,44 @@ Nessuna.
 
 ## Ordine rispetto al Blocco 3 (deciso dall'utente)
 Prima questo blocco (14.4), poi `metabase-optional` (14.5).
+
+## Registro di esecuzione (T1-T3, 2026-12-06)
+Backend: `1080 + 2 skip` → `1106 + 2 skip`; `alembic heads` = `0008`; nessuna revision, nessuna dipendenza.
+
+**Eccezioni dichiarate** (test esistenti toccati, motivo per ciascuno):
+- T1 — `test_import_accounts.py`, `test_data_months.py`, `test_data_reset.py`, `test_writer_section.py`: le fixture
+  sostituiscono `parse_my_finance_xlsx` e caricano byte finti, che il nuovo 400 rifiuterebbe. Aggiunta una riga per
+  fixture che sostituisce anche `validate_my_finance_xlsx` (6 righe in tutto, nessuna asserzione cambiata). Il percorso
+  vero (validazione + parser reale + import) e' coperto da `test_my_finance_validation.py`.
+- T2 — `test_writer_section.py`: la nuova route `POST /import/my-finance/dry-run` e' classificata in `OUTSIDE` (il test
+  elenca ogni route non-GET). Una riga + commento; la sezione scrittore non c'entra, il dry-run non scrive.
+- T3 — nessun test esistente cambia: il dry-run storico non aveva test sul 400 di parse.
+
+**Shortcut:**
+- shortcut: `/import/my-finance` (reale) tiene il `detail` con il testo dell'eccezione se il parse fallisce dopo la
+  validazione (preesistente), da sostituire con frase fissa entro T8, quando la UI lo mostra in chiaro.
+- shortcut: il dry-run My Finance non limita la dimensione dell'upload (come l'import reale), da limitare se l'app esce
+  dalla rete locale.
+
+**Review finale T1-T3 (Opus, sola lettura): 0 Critical, 1 Important (corretta), 7 Minor.**
+- I1 corretta: `validate_my_finance_xlsx` non gestiva errori durante la lettura delle righe (XML di un foglio troncato →
+  500 invece di `ok:false`/400). Aggiunto `except` con motivo fisso + test con foglio troncato (verificato: fallisce
+  senza il fix).
+- M1 corretto: test che controlla gli statement SQL emessi dal dry-run (solo SELECT/PRAGMA), perche' il rollback
+  nasconderebbe un `add`+`flush` nei conteggi.
+- M2 (per T4): le letture del dry-run non sono atomiche (pysqlite non apre `BEGIN` per le SELECT): la "fotografia" non
+  e' coerente nemmeno al suo interno se un merge di conti committa nel mezzo. Scriverlo in ADR-0042.
+- M3 (per T4/T6-T7): `totals` ha significati diversi: My Finance = tutte le righe valide (con `new_totals` per le
+  nuove), storico = solo le righe che il commit aggiungerebbe. Fissare la semantica in ADR-0042; la UI non deve
+  mostrare i due come lo stesso numero.
+- M4 (per T4): estensione sbagliata = 200 `ok:false` nel dry-run My Finance, 400 nel dry-run storico (invariato).
+  Dichiarare in ADR-0042 o uniformare.
+- M5 (per T6): `unmapped_categories_count` del dry-run conta le categorie delle righe nuove assenti da `category_map`;
+  `pending_categories` dell'import esclude quelle gia' in coda pending. Etichetta UI: "categorie da associare", non "nuove".
+- M6 (T8): `{exc}` nel `detail` dell'import My Finance reale e del commit storico (preesistente).
+- M7: nessun limite di dimensione dell'upload, e la validazione apre il workbook una volta in piu.
+- Nota: `_ingest_master_sheet_rows` ha ancora la sua copia inline dello split; una correzione futura a
+  `_split_new_duplicates` non la raggiunge (lo storico non diverge da se stesso).
+
+Differenza nota, non un bug: un file My Finance con 0 righe valide e' KO nel dry-run mentre l'import reale lo accetta e
+crea un `ImportBatch` vuoto (preesistente).
