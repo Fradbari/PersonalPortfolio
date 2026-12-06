@@ -20,7 +20,9 @@
     --ring: 222.2 84% 4.9%;
     --primary: 222.2 47.4% 11.2%;
     --primary-foreground: 210 40% 98%;
-    --destructive: 0 84.2% 60.2%;
+    /* Contrasto WCAG: text-destructive su background/card 5.8:1, su muted 5.3:1;
+       destructive-foreground su bg-destructive 5.5:1 (con 0 84.2% 60.2% erano 3.8:1) */
+    --destructive: 0 72% 45%;
     --destructive-foreground: 210 40% 98%;
     --warning: 38 92% 50%;
     --warning-foreground: 20.5 90% 15%;

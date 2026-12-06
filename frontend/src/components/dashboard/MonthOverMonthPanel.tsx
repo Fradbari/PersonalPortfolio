@@ -48,7 +48,7 @@ function signed(value: number, text: string): string {
 
 function DeltaPercent({ row }: { row: MomRow }) {
   if (row.kind === 'new') {
-    return <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">nuova</span>
+    return <span className="rounded bg-muted px-1.5 py-0.5 text-foreground">nuova</span>
   }
   if (row.kind === 'cleared') return <span className="text-success">−100%</span>
   const pct = row.deltaPct ?? 0
@@ -59,8 +59,9 @@ function Amount({ value, max, color }: { value: number; max: number; color: stri
   return (
     <td className="py-1.5 pl-2 text-right align-top">
       <div className="whitespace-nowrap tabular-nums">{formatCurrency(value)}</div>
-      {/* Decorativa: l'importo è già nel testo. Sotto `sm` sparisce per far stare le colonne. */}
-      <div className="mt-0.5 hidden h-1.5 rounded-sm bg-muted sm:block" aria-hidden="true">
+      {/* Decorativa: l'importo è già nel testo. Sotto `sm` sparisce per far stare le colonne.
+          Senza traccia `bg-muted`: la barra su muted scendeva sotto 3:1 (2.84 light, 2.66 dark). */}
+      <div className="mt-0.5 hidden h-1.5 sm:block" aria-hidden="true">
         <div
           className="h-full rounded-sm"
           style={{
