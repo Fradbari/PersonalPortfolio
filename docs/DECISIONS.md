@@ -142,6 +142,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Conseguenze: hash stabile anche prima che la categoria venga mappata; backfill non tocca l'hash
   (mai ricalcolato) quindi nessun rischio di duplicati post-riconciliazione. Migrazione Alembic dedicata
   (schema-agent) per `category_raw` + `category_pending`.
+- Nota proposta 2026-12-06 (ADR-0042 p.3, Proposed; vale con la sua accettazione): il layout del punto 2
+  (riga 2 = header) è ora **verificato prima del parse** da `validate_my_finance_xlsx`: fogli `Spese` ed
+  `Entrate` presenti e colonne `Data e ora`, `Categoria`, `Conto`, `Importo in valuta predefinita`. Un
+  file fuori formato dà 400 con motivi leggibili all'import reale e 200 `ok: false` nel nuovo dry-run.
+  Le decisioni 1, 3, 4 e 5 non cambiano.
 
 ## ADR-0014 — Pre-commit hook: esclude `docs/*.md` dal content-scan (falso positivo ADR-0011)
 - Status: Accepted — Fase: F2 — Data: 2026-07-14
@@ -216,6 +221,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   accettata dall'utente — impatta solo il giorno, non il mese/importo (quadratura mensile invariata).
   Righe `Entrate` senza mese deducibile sono un edge case gestito come scarto segnalato, non come errore
   bloccante, coerente con lo spirito "dry-run + revisione manuale" di R1.
+- Nota proposta 2026-12-06 (ADR-0042 p.4-6 e p.9, Proposed; vale con la sua accettazione): il punto 6
+  resta valido (dry-run storico su DB effimero, i duplicati sono solo quelli interni al file). Cambia la
+  **forma** del report: campi additivi `ok`, `reasons[]`, `period`, `totals`, `new_totals`; un parse
+  fallito diventa 200 `ok: false` con motivo fisso (prima 400 con il testo dell'eccezione). Il commit
+  resta senza flag di conferma nel backend; la conferma a 2 passi vive solo in UI. Se il dry-run storico
+  debba leggere il DB vivo (duplicati reali) è il **punto aperto D2**, non deciso.
 
 ## ADR-0017 — Replica read-only: conversione WAL→DELETE post-copia (specializza ADR-0004)
 - Status: Accepted — Fase: F3 — Data: 2026-07-14
@@ -1067,6 +1078,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Nota proposta 2026-11-25 (ADR-0041, Proposed): la condizione del p.8 si realizza per scelta;
   ADR-0041 è l'ADR successivo richiesto. Le dashboard React diventano la superficie analitica di
   default.
+- Nota proposta 2026-12-06 (ADR-0042 p.10, Proposed; vale con la sua accettazione): il pannello
+  "confronto mese su mese" del p.5 ("barre + delta %") diventa una **tabella con mini-barre** (top 8 +
+  "Altre categorie", "nuova" / "−100%" per i casi con zero, Δ € e Δ %), con colori dei soli token
+  semantici. Il resto del set di pannelli e il contratto di `/insights/panels` non cambiano.
 
 ## ADR-0031 — Test di connettività Google Drive (F10): probe write→read→delete, credenziali lette solo da config, errori sanitizzati, cleanup best-effort (specializza ADR-0018 e ADR-0027)
 
@@ -2349,3 +2364,68 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   flag ritrovandosi com'era. Vanno aggiornati CLAUDE.md, ARCHITECTURE.md e RASPBERRY-PI.md (la
   misura di P1/P2 richiede `--profile metabase`). Rischio accettato: chi usa Metabase deve
   ricordarsi il flag; dimenticarlo non perde dati.
+
+## ADR-0042 — Test dell'import My Finance in sola lettura sul DB vivo, campi additivi nel dry-run storico, semantica unica di `totals`/`new_totals` (specializza ADR-0013, ADR-0015 p.6, ADR-0030 p.5; rettifica ADR-0015 p.6)
+
+- Status: Proposed — Fase: `ux-import-dashboard` (Blocco 14.4) — Data: 2026-12-06
+- Piano: `docs/superpowers/plans/ux-import-dashboard-plan.md`
+- Contesto: la pagina Import mostrava JSON grezzo (debito 14), non offriva un test del file My Finance
+  prima dell'import, non mostrava gli errori del dry-run e del commit storico e importava lo storico senza
+  conferma. Il pannello "Confronto mese su mese" era illeggibile con molte categorie. Il backend aveva già
+  quanto serve per il dedup in sola lettura (`_prepare_dedup`: solo SELECT); non lo è `resolve_category`
+  (crea `CategoryPending` e fa flush).
+- Decisione:
+  1. **Endpoint nuovo `POST /import/my-finance/dry-run`** (multipart, stesso input di
+     `/import/my-finance`): dice cosa farebbe l'import reale, senza scrivere. **Legge il DB vivo in sola
+     lettura**: "nuove / già presenti" dipende dalle righe esistenti e da `account_aliases` (famiglia di
+     hash, ADR-0039); su un DB effimero i duplicati sarebbero sempre 0. Garanzie: solo `_prepare_dedup` e
+     SELECT; mai `resolve_category`, `get_or_create_account`, `session.add`, `maintenance.writer` né
+     refresh della replica; `rollback()` in `finally`. Un test controlla gli statement SQL emessi (il
+     rollback nasconderebbe un `add`+`flush` nei soli conteggi).
+  2. **Helper condiviso `_split_new_duplicates`** (dedup interno al file incluso), usato dal dry-run e
+     dall'import reale: non possono divergere. `_ingest_master_sheet_rows` (storico) ha ancora la sua copia
+     inline: una correzione futura all'helper non la raggiunge (lo storico non diverge da se stesso).
+  3. **Validazione leggibile** `validate_my_finance_xlsx(file) -> list[str]` nel parser: `.xlsx` leggibile,
+     fogli `Spese` ed `Entrate`, colonne `Data e ora`, `Categoria`, `Conto`, `Importo in valuta predefinita`
+     in riga 2 (ADR-0013 p.2). Motivi in frasi fisse, mai testo d'eccezione né path (regola 7). Usata anche
+     da `/import/my-finance` reale: 400 con i motivi.
+  4. **Esiti del file, non errori HTTP**: il dry-run My Finance risponde sempre 200; `ok: false` +
+     `reasons[]` per estensione sbagliata, file illeggibile, fogli o colonne mancanti, 0 righe valide.
+     **Più mesi → `warnings`, non KO (D1).** Differenza nota: il dry-run storico, per estensione sbagliata,
+     resta 400 (invariato); per parse fallito diventa 200 `ok: false`. Un file My Finance con 0 righe
+     valide è KO nel dry-run mentre l'import reale lo accetta e crea un `ImportBatch` vuoto (preesistente).
+  5. **Semantica unica di `totals` e `new_totals`, per entrambi i dry-run**: `totals` = **tutte le righe
+     valide del file** (duplicati interni e già presenti inclusi); `new_totals` = **solo le righe che
+     l'import aggiungerebbe**. Risposta My Finance: `{ ok, reasons[], warnings[], months[], month|null,
+     totals, new_totals, rows:{valid,new,duplicates,invalid}, unmapped_categories_count }`. La prima
+     versione del dry-run storico (T3, branch non mergiato, nessun consumatore) metteva in `totals` le
+     sole righe aggiunte: ora `totals` = tutte le valide e le aggiunte passano a `new_totals`. La UI non
+     mostra mai `totals` come "quanto entra".
+  6. **Dry-run storico: campi additivi** `ok`, `reasons[]`, `period:{from,to}`, `totals`, `new_totals`;
+     i campi esistenti non cambiano. **Resta su DB effimero** (ADR-0015 p.6): i duplicati sono solo quelli
+     interni al file, e la UI lo dice.
+  7. **Fotografia, non transazione**: le letture del dry-run non sono atomiche (pysqlite non apre `BEGIN`
+     per le SELECT). Un merge di conti che committa nel mezzo può dare una fotografia incoerente anche al
+     suo interno; l'import reale, sotto `maintenance.writer`, resta l'autorità e la UI lo dice.
+  8. **`unmapped_categories_count`** conta le categorie delle righe nuove assenti da `category_map`;
+     `pending_categories` dell'import reale esclude quelle già in coda pending. Etichetta UI: "categorie da
+     associare", non "nuove".
+  9. **Conferma dei commit solo in UI**: AlertDialog a 2 passi (come la Zona pericolosa di Backup) per il
+     commit storico e per l'import My Finance, abilitati solo dopo un dry-run/test `ok` sullo stesso file.
+     Backend invariato: i commit non sono distruttivi e il dedup protegge (ADR-0015 p.6); nessun flag
+     `confirm`.
+  10. **Pannello "Confronto mese su mese"**: tabella con mini-barre al posto delle barre Recharts (rettifica
+      ADR-0030 p.5). Logica pura in `frontend/src/lib/month-over-month.ts`; nessun cambio al contratto di
+      `/insights/panels`.
+  11. **Punto aperto D2 (non deciso)**: se il dry-run storico debba leggere il DB vivo, come quello My
+      Finance, per contare i duplicati reali invece dei soli duplicati interni al file. Da decidere a
+      sviluppo avanzato, dopo CP2; finché non decisa vale il punto 6.
+  12. **Scorciatoie dichiarate** (anche nel codice, come `shortcut:`): (a) `/import/my-finance` reale tiene
+      in `detail` il testo dell'eccezione se il parse fallisce dopo la validazione, come il commit storico
+      (preesistente), da sostituire con una frase fissa entro T8, quando la UI lo mostra in chiaro; (b)
+      nessun limite alla dimensione dell'upload, come l'import reale, e la validazione apre il workbook una
+      volta in più: da limitare se l'app esce dalla rete locale.
+- Conseguenze: nessuna revision Alembic (`alembic heads` = `0008`), nessuna dipendenza nuova, nessuna route
+  SPA in collisione con un path API (regola 8: `/import/my-finance/dry-run` è un endpoint, la pagina resta
+  `/import`). Rischio accettato: la fotografia del dry-run può differire dall'import reale. Da aggiornare
+  all'accettazione: `docs/ARCHITECTURE.md` (debito 14 chiuso a T8) e `USER_GUIDE.md`.

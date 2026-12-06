@@ -144,6 +144,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     try:
         rows, skipped_invalid_rows = parse_my_finance_xlsx(buffer)
     except Exception as exc:  # il formato ha superato la validazione ma il parse fallisce comunque
+        # shortcut: `detail` con il testo dell'eccezione (preesistente), da sostituire con una frase fissa entro T8
         raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
 
     # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e
@@ -195,6 +196,7 @@ def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_s
         report["reasons"] = ["Atteso un file .xlsx (export My Finance)."]
         return report
 
+    # shortcut: nessun limite alla dimensione dell'upload (come l'import reale), da limitare se l'app esce dalla rete locale
     buffer = io.BytesIO(file.file.read())
     reasons = validate_my_finance_xlsx(buffer)
     if reasons:
@@ -429,6 +431,7 @@ def import_historical_dry_run(file: UploadFile):
             "reasons": [f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}»."],
             "period": None,
             "totals": _sum_by_type([]),
+            "new_totals": _sum_by_type([]),
             "would_import": 0,
             "skipped_duplicates": 0,
             "skipped_rows": [],
@@ -449,12 +452,14 @@ def import_historical_dry_run(file: UploadFile):
 
     dates = [row["date"] for row in parsed["rows"]]
     return {
-        # Campi additivi (ux-import-dashboard T3): `period` = intervallo di date del file, `totals` = cio'
-        # che il commit aggiungerebbe (righe non duplicate). Quelli sotto sono invariati.
+        # Campi additivi (ux-import-dashboard, ADR-0042): `period` = intervallo di date del file; `totals` = tutte
+        # le righe valide del file, `new_totals` = solo quelle che il commit aggiungerebbe (stessa semantica del
+        # dry-run My Finance). Quelli sotto sono invariati.
         "ok": bool(dates),
         "reasons": [] if dates else ["Nessuna riga valida nel file."],
         "period": {"from": f"{min(dates):%Y-%m-%d}", "to": f"{max(dates):%Y-%m-%d}"} if dates else None,
-        "totals": _sum_by_type(stats["imported_rows"]),
+        "totals": _sum_by_type(parsed["rows"]),
+        "new_totals": _sum_by_type(stats["imported_rows"]),
         "would_import": stats["imported"],
         "skipped_duplicates": stats["skipped_duplicates"],
         "skipped_rows": parsed["skipped"],

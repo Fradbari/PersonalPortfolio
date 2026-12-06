@@ -39,7 +39,8 @@ def test_campi_additivi_e_campi_esistenti_invariati(import_env, monkeypatch):
     assert body["would_import"] == 3 and body["skipped_duplicates"] == 1  # duplicato interno al file
     assert body["ok"] is True and body["reasons"] == []
     assert body["period"] == {"from": "2026-01-02", "to": "2026-03-05"}
-    assert body["totals"] == {"expense": 30.0, "income": 100.0}  # solo le righe che il commit aggiungerebbe
+    assert body["totals"] == {"expense": 40.0, "income": 100.0}  # tutte le righe valide, duplicato interno incluso
+    assert body["new_totals"] == {"expense": 30.0, "income": 100.0}  # solo quelle che il commit aggiungerebbe
 
 
 def test_parse_ko_e_200_con_motivo_senza_testo_d_eccezione(import_env, monkeypatch):
@@ -52,6 +53,7 @@ def test_parse_ko_e_200_con_motivo_senza_testo_d_eccezione(import_env, monkeypat
     body = resp.json()
     assert body["ok"] is False and body["period"] is None and "2026" in body["reasons"][0]
     assert EXISTING_KEYS <= body.keys() and body["would_import"] == 0
+    assert body["new_totals"] == {"expense": 0.0, "income": 0.0}
     assert "segreto" not in json.dumps(body)
 
 
