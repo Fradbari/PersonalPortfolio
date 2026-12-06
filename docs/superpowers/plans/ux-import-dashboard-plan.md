@@ -182,3 +182,27 @@ Backend: `1080 + 2 skip` → `1106 + 2 skip`; `alembic heads` = `0008`; nessuna 
 
 Differenza nota, non un bug: un file My Finance con 0 righe valide e' KO nel dry-run mentre l'import reale lo accetta e
 crea un `ImportBatch` vuoto (preesistente).
+
+## Registro di esecuzione (T4-T5, 2026-12-06)
+**T4** — ADR-0042 `Proposed` in `docs/DECISIONS.md` + note di rettifica su ADR-0013, ADR-0015 p.6, ADR-0030 p.5; D2 resta
+punto aperto (p.11). **Semantica unica di `totals`** (M3 chiuso): `totals` = tutte le righe valide del file, `new_totals` =
+solo quelle che l'import aggiungerebbe. Il dry-run storico si e' allineato (additivo: `new_totals`; `totals` passa da "righe
+aggiunte" a "tutte le valide", campo di T3 non ancora mergiato; test di T3 aggiornato). M2, M4, M5, M7 scritti in ADR-0042; le
+due shortcut stanno ora anche nel codice (`imports.py`, commento `shortcut:`). M6 resta per T8.
+
+**T5** — `lib/month-over-month.ts` (`buildMomRows`, logica pura) + `MonthOverMonthPanel.tsx` a tabella con mini-barre.
+Self-check con assert fuori dal bundle (scratch, `node` con type-stripping): categoria nuova/azzerata (anche assenti da un
+lato), entrambe a zero, >8 categorie (somma di "Altre categorie" e ordine), esattamente 8, "Altro" reale distinto da
+"Altre categorie", nessun NaN/Infinity: OK. Build: `npm run build` fallisce per il wrapper rtk/fnm; workaround
+`tsc -b` + `vite build` lanciati con `node` diretto.
+
+**Review T5 (Opus, sola lettura): 0 Critical, 2 Important, 9 Minor.**
+- I1 corretta: `max-w` + `truncate` su un `th` non e' affidabile nel layout tabella automatico; spostati su un `div`
+  interno, tetto ridotto a `lg` (`10rem`).
+- I2 **non corretta, preesistente e globale**: `--destructive` in light = 3.76:1 su card (sotto 4.5:1 per testo piccolo), usato
+  anche in `Transactions`, `KpiCards`, messaggi d'errore. Proposta del reviewer: `--destructive: 0 72% 45%` (~5.8:1). Decisione
+  all'utente (tocca tutta l'app).
+- Minor aperti: M1 badge "nuova" 4.34:1 in light; M2 barra del mese corrente su traccia `bg-muted` 2.84:1 light / 2.66:1
+  dark (traccia trasparente); M3 "0.0%" colorato con Δ € != 0; M4 importi negativi (rimborsi) danno barra piena e "0.0%";
+  M5 "Altre categorie (n)" troncata a 7rem; M6 con 9 categorie l'aggregato ha una sola voce; M7 la scala include sempre
+  l'aggregato; M8 intestazioni "Δ" per screen reader; M9 sidebar `w-56` fissa (preesistente, debito 13).
