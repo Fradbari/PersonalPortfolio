@@ -39,6 +39,22 @@ Per puntare a un altro backend, per esempio uno stack di prova su un'altra porta
 PP_PROXY_TARGET=http://localhost:8001 npm run dev
 ```
 
+### Mappa delle route
+
+Definite in `src/App.tsx`; ogni pagina è in `src/pages/`. Gli endpoint sono quelli chiamati dalla
+pagina (elenco completo per router in [../backend/README.md](../backend/README.md)).
+
+| Route | Componente | Endpoint principali |
+|---|---|---|
+| `/` | `Dashboard.tsx` | `GET /insights/panels` (più `GET /insights` per il saldo per conto) |
+| `/transazioni` | `Transactions.tsx` | `GET` `PUT` `DELETE /transactions`, `POST /transactions` (form manuale), `GET /categories`, `GET /accounts` |
+| `/import` | `Import.tsx` | `POST /import/my-finance`, `POST /import/historical/dry-run`, `POST /import/historical/commit` |
+| `/categorie-pending` | `CategoriesPending.tsx` | `GET /categories/pending`, `POST /categories/pending/{id}/resolve` |
+| `/conti` | `Accounts.tsx` | `GET /accounts/overview`, `PATCH` `DELETE /accounts/{id}`, `POST /accounts/{id}/merge` |
+| `/backup-restore` | `Backup.tsx` | `GET` `POST /backup`, `GET /backup/last`, `POST /backup/gdrive-test`, `POST /backup/restore`, `GET` `DELETE /data/months/{ym}`, `POST /data/reset` |
+| `/assistente-ai` | `AiAssistant.tsx` | `POST /ai/query`, `GET` `DELETE /ai/sessions`, `GET` `DELETE /ai/sessions/{id}` |
+| `/impostazioni` | `Settings.tsx` | `GET` `PUT /settings`, `GET /ai/models`, `POST /ai/models/verify` |
+
 **Routing.** Nessuna route dell'interfaccia può avere lo stesso percorso esatto di un endpoint API
 (ADR-0033): le pagine hanno nomi italiani (`/transazioni`, `/impostazioni`, `/backup-restore`...), gli
 endpoint inglesi. Se aggiungi una pagina, aggiorna anche `SPA_ROUTES` in `backend/app/main.py` e
@@ -64,7 +80,9 @@ ci siano collisioni.
 - **Impostazioni.** `/impostazioni` (dati da `GET/PUT /settings`) è l'unico punto di configurazione
   esposto all'utente: nessun'altra pagina costruisce un proprio pannello di impostazioni. I secret
   compaiono solo come badge «configurato / non configurato», **mai come campo di input**. Accanto a
-  ogni campo va indicato quando la modifica ha effetto (subito o al riavvio).
+  ogni campo va indicato quando la modifica ha effetto: **subito**, **dal prossimo backup** o **al
+  riavvio** (come descritto nella sezione «Impostazioni» di
+  [../docs/USER_GUIDE.md](../docs/USER_GUIDE.md)).
 - **Nomenclatura.** Il dato disponibile è un **saldo cumulato** di entrate e uscite: nel database non
   esistono asset né passività, quindi nessuna etichetta, tooltip o titolo deve suggerire di più.
 - **Operazioni distruttive** (eliminare una transazione, restore, azzeramento...) passano da una

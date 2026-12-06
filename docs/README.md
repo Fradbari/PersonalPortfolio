@@ -6,8 +6,8 @@ dal [README del repository](../README.md).
 | File | Descrizione | Quando consultarlo |
 |------|-------------|---------------------|
 | [../README.md](../README.md) | Panoramica del progetto, avvio rapido, mappa dei documenti, limiti noti, privacy | Per la prima volta che apri il repository |
-| [GETTING_STARTED.md](GETTING_STARTED.md) | Guida avvio da zero: prerequisiti, docker compose, primo accesso, troubleshooting | Al primo setup del progetto |
-| [USER_GUIDE.md](USER_GUIDE.md) | Guida funzionale: come usare ogni funzionalità e ogni pagina dell'interfaccia (import, dashboard, backup, operazioni sui dati, assistente AI, impostazioni) | Per capire come usare una funzionalità specifica |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | Guida avvio da zero: prerequisiti, docker compose (con diagramma del primo avvio), primo accesso, problemi comuni | Al primo setup del progetto |
+| [USER_GUIDE.md](USER_GUIDE.md) | Guida funzionale con indice: come usare ogni funzionalità e ogni pagina dell'interfaccia (import, dashboard, backup, operazioni sui dati, assistente AI, impostazioni) | Per capire come usare una funzionalità specifica |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Piano architetturale, mappa fasi, stato avanzamento vivo, prompt di ripresa sviluppo | Prima di riprendere il lavoro o capire il quadro d'insieme |
 | [DECISIONS.md](DECISIONS.md) | Registro ADR (Architecture Decision Records) — perché ogni scelta tecnica è stata presa | Quando serve capire il «perché» dietro una scelta tecnica |
 | [SECURITY.md](SECURITY.md) | Policy secret/credenziali, hook pre-commit, dati personali nel repository pubblico, **campi sensibili nella UI** (whitelist/blacklist `/settings`), flusso dei dati verso il provider AI | Prima di gestire secret, esporre una configurazione in interfaccia o modificare l'enforcement |
@@ -17,8 +17,8 @@ Fuori da `docs/`:
 
 | File | Descrizione |
 |------|-------------|
-| [../frontend/README.md](../frontend/README.md) | Sviluppo del frontend: comandi, proxy di sviluppo, convenzioni |
-| [../backend/README.md](../backend/README.md) | Sviluppo del backend |
+| [../frontend/README.md](../frontend/README.md) | Sviluppo del frontend: comandi, proxy di sviluppo, mappa delle route, convenzioni |
+| [../backend/README.md](../backend/README.md) | Sviluppo del backend: struttura, endpoint per router, flusso di `/ai/query` |
 | [../CLAUDE.md](../CLAUDE.md) | Regole non negoziabili del progetto e istruzioni per l'assistente di sviluppo |
 
 ## docs/superpowers/

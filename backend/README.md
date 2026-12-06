@@ -25,6 +25,34 @@ requirements.txt
 requirements-dev.txt
 ```
 
+## Flusso di `POST /ai/query`
+
+Il modello non scrive mai sul database: i tool sono solo di lettura, e la conversazione viene salvata
+dal router **dopo** la risposta (ADR-0023, ADR-0032).
+
+```mermaid
+sequenceDiagram
+    participant UI as UI React
+    participant R as router ai
+    participant P as provider Gemini
+    participant T as tool read-only
+    participant DB as SQLite
+
+    UI->>R: POST /ai/query con domanda e session_id opzionale
+    R->>DB: legge la cronologia della conversazione
+    R->>P: answer(domanda, cronologia)
+    loop finché il modello chiede un tool
+        P->>T: list_transactions, get_insights, get_accounts o get_categories
+        T->>DB: SELECT
+        T-->>P: risultato
+    end
+    P-->>R: testo, tool usati, flag di troncamento
+    R->>DB: scrive i due messaggi, sotto il lock di scrittura
+    R-->>UI: answer, tools_used, session_id, model
+```
+
+I tool sono registrati in `app/ai/tools.py`, l'adapter del provider è in `app/ai/provider.py`.
+
 ## Comandi
 
 Avvio locale (senza Docker), da lanciare dentro `backend/`:
