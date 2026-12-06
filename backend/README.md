@@ -12,8 +12,10 @@ app/
   config.py            settings (pydantic-settings)
   backup.py            orchestrazione backup (dump SQLite + export .xlsx)
   drive.py              integrazione Google Drive (OAuth utente, ADR-0035)
-  routers/              endpoint FastAPI (accounts, ai, backup, categories, imports, insights, settings, transactions)
-  services/              logica di dominio (es. insights.py)
+  maintenance.py         operazioni sui dati (cancellazione mese, azzeramento, backup preventivo)
+  logging_config.py      configurazione dei log (LOG_LEVEL)
+  routers/              endpoint FastAPI (accounts, ai, backup, categories, data, imports, insights, settings, transactions)
+  services/              logica di dominio (insights, search FTS5, settings, clock)
   ai/                     provider AI (Gemini), tool registry read-only
   ingestion/               parser My Finance e master sheet, riconciliazione/dedup
 alembic/                    migrazioni schema DB
@@ -23,14 +25,46 @@ requirements.txt
 requirements-dev.txt
 ```
 
+## Flusso di `POST /ai/query`
+
+Il modello non scrive mai sul database: i tool sono solo di lettura, e la conversazione viene salvata
+dal router **dopo** la risposta (ADR-0023, ADR-0032).
+
+```mermaid
+sequenceDiagram
+    participant UI as UI React
+    participant R as router ai
+    participant P as provider Gemini
+    participant T as tool read-only
+    participant DB as SQLite
+
+    UI->>R: POST /ai/query con domanda e session_id opzionale
+    R->>DB: legge la cronologia della conversazione
+    R->>P: answer(domanda, cronologia)
+    loop finché il modello chiede un tool
+        P->>T: list_transactions, get_insights, get_accounts o get_categories
+        T->>DB: SELECT
+        T-->>P: risultato
+    end
+    P-->>R: testo, tool usati, flag di troncamento
+    R->>DB: scrive i due messaggi, sotto il lock di scrittura
+    R-->>UI: answer, tools_used, session_id, model
+```
+
+I tool sono registrati in `app/ai/tools.py`, l'adapter del provider è in `app/ai/provider.py`.
+
 ## Comandi
 
-Avvio locale (senza Docker):
+Avvio locale (senza Docker), da lanciare dentro `backend/`:
 ```bash
 pip install -r requirements-dev.txt
 alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+I percorsi di default in `app/config.py` sono quelli del container (`/data`, `/replica`,
+`/backups`): fuori da Docker imposta `DB_PATH`, `REPLICA_PATH` e `BACKUP_DIR` verso cartelle locali,
+come variabili d'ambiente oppure in un file `.env` dentro `backend/` (è quello che viene letto, non
+quello della radice del repository).
 
 Migrazioni Alembic:
 ```bash
@@ -57,43 +91,37 @@ sul container: aggira il pavimento.
 
 ## Regole non negoziabili
 
-- **FastAPI unico writer** su SQLite; Metabase legge solo la replica (ADR-0004).
-- **Nessuna modifica di schema senza `alembic revision`** (ADR-0003). Numero e `down_revision` si
-  fissano **al merge**, non alla scrittura: `alembic heads` deve restituire **una sola** riga.
-- **Hash dedup** solo su campi stabili, mai editabili (ADR-0005). Unica eccezione tracciata: il
-  suffisso `#n` delle ripetizioni manuali volute (ADR-0028) — l'importer confronta sempre l'hash
-  base, mai il suffisso.
-- **Nessun secret o identificatore di risorsa privata in una risposta HTTP** (ADR-0027): whitelist
-  esplicita su `/settings`, blacklist permanente per `AI_API_KEY`, `GOOGLE_OAUTH_TOKEN_PATH`,
-  `GDRIVE_BACKUP_FOLDER_ID`. `GOOGLE_API_KEY` non esiste in questo progetto.
+Le regole del progetto (FastAPI unico writer, `alembic revision` per ogni cambio di schema con una
+sola head, hash di dedup su campi stabili, nessun secret in una risposta HTTP, nessun dato
+personale reale nel repository) sono in [../CLAUDE.md](../CLAUDE.md), con le motivazioni in
+[../docs/DECISIONS.md](../docs/DECISIONS.md). Qui resta quella specifica del backend:
+
 - **Nessun tool di scrittura esposto al modello AI** (ADR-0023/0032): la persistenza delle
   conversazioni è scritta dal router, mai da un tool.
 
-## Roadmap F8-F14: stato
+## Endpoint, migrazioni, requisiti
 
-Pianificato il 2026-07-21 (spec
-[../docs/superpowers/specs/2026-07-21-f8-f14-roadmap-design.md](../docs/superpowers/specs/2026-07-21-f8-f14-roadmap-design.md),
-ADR-0026 → ADR-0034). F8-F9 e F11-F13 implementate; F10 e F14 (Blocco C) implementate e mergiate (`55e2b79`); T10 e review finale
-chiusi e mergiati (`c18a86c`).
+Tutti gli endpoint sono documentati in modo interattivo su `/docs` (Swagger UI). Riepilogo per router:
 
-**Endpoint**
-
-| Endpoint | Fase | Nota |
+| Router | Endpoint | Nota |
 |---|---|---|
-| `GET` / `PUT /settings` | F9 (fatto) | solo chiavi in whitelist; i secret escono come `{configured: bool}`, mai come valore |
-| `POST /transactions` | F11 (fatto) | inserimento manuale: `source='manual'`, `import_batch_id=NULL` |
-| `GET /backup/last` | F10 (fatto) | ultimo esito backup in memoria, messaggi sanitizzati |
-| `POST /backup/gdrive-test` | F10 (fatto) | probe reale write→read→delete; credenziali lette da `config.py`, mai dal body né in risposta |
-| `GET /ai/sessions`, `GET /ai/sessions/{id}` | F14 (fatto) | elenco e messaggi delle conversazioni |
-| `DELETE /ai/sessions/{id}` | F14 (fatto) | una sola conversazione, senza conferma |
-| `DELETE /ai/sessions` | F14 (fatto) | azzera tutto lo storico, `confirm: true` obbligatorio |
+| `transactions` | `GET` `POST /transactions`, `PUT` `DELETE /transactions/{id}` | `POST` = inserimento manuale (`source='manual'`, `import_batch_id=NULL`, 409 se esiste la gemella); `PUT` modifica solo commento, tag, categoria |
+| `accounts` | `GET /accounts`, `GET /accounts/overview`, `PATCH /accounts/{id}`, `POST /accounts/{id}/merge`, `DELETE /accounts/{id}` | rinomina, unione (con alias) ed eliminazione di un conto senza transazioni |
+| `categories` | `GET /categories`, `GET /categories/pending`, `POST /categories/pending/{id}/resolve` | coda delle categorie non mappate |
+| `imports` | `POST /import/my-finance`, `POST /import/historical/dry-run`, `POST /import/historical/commit` | import mensile e migrazione dello storico |
+| `insights` | `GET /insights`, `GET /insights/panels` | KPI e pannelli della dashboard React |
+| `backup` | `POST` `GET /backup`, `GET /backup/last`, `POST /backup/gdrive-test`, `POST /backup/restore` | `restore` richiede `confirm: true`; il test Drive è un probe write→read→delete |
+| `data` | `GET` `DELETE /data/months/{ym}`, `POST /data/reset` | operazioni sui dati, con backup preventivo e `confirm` |
+| `settings` | `GET` `PUT /settings` | solo chiavi in whitelist; i secret escono come `{configured: bool}`, mai come valore |
+| `ai` | `POST /ai/query`, `GET /ai/models`, `POST /ai/models/verify`, `GET` `DELETE /ai/sessions`, `GET` `DELETE /ai/sessions/{id}` | `DELETE /ai/sessions` azzera tutto lo storico (`confirm: true`); il modello non scrive mai sul DB |
 
-`GET /transactions` ha dal Blocco B (F12) i filtri `date_from`, `date_to`, `amount_min`, `amount_max`,
-`q` (full-text) e `group_by`; `year_month` resta per compatibilità.
+`GET /transactions` accetta i filtri `date_from`, `date_to`, `amount_min`, `amount_max`, `q`
+(full-text) e `group_by`; `year_month` resta per compatibilità.
 
-**Migrazioni** — `settings` key/value (F9, 0003) · indici `transactions` (F12, 0004) ·
-`transactions_fts` FTS5 + 3 trigger (F12, 0005) · `chat_sessions` + `chat_messages` (F14,
-0006 su 0005, head attuale). F10, F11 e F13 **non** producono revision.
+**Migrazioni** — `settings` key/value (0003) · indici `transactions` (0004) · `transactions_fts` FTS5
++ 3 trigger (0005) · `chat_sessions` + `chat_messages` (0006) · `chat_sessions` AUTOINCREMENT (0007)
+· `account_aliases` (0008, head attuale). La storia delle fasi è in
+[../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
 **Requisito FTS5 (F12).** La migrazione della ricerca full-text richiede un SQLite compilato con
 FTS5. Guardrail: (1) il `lifespan` rifiuta l'avvio con errore esplicito se l'SQLite in esecuzione
@@ -113,12 +141,7 @@ avvio** del backend se la tabella esiste; se manca, `GET /transactions?q=` rispo
 - Guida avvio: [../docs/GETTING_STARTED.md](../docs/GETTING_STARTED.md)
 - Guida funzionale endpoint: [../docs/USER_GUIDE.md](../docs/USER_GUIDE.md)
 
-## Stato fase corrente (2026-10-23)
+## Stato
 
-F0-F6 + F-DEBT completate. **F7 ◐ parcheggiata in attesa hardware, non bloccante.**
-Blocchi A (F8-F9) e B (F11-F13) chiusi e mergiati su `master` (B = `ab9c360`).
-**Fase corrente: Blocco C chiuso, mergiato e pushato; ambiente resettato a `0006` vuoto**
-(F10 backup GDrive + F14 storicità chat AI; `55e2b79` + T10/fix `c18a86c`; DB `0003` archiviato in
-`data/archive/<file-backup>`); `phase` `"14"`, 347 test
-verdi, `alembic heads` = `0006`.
-Dettagli: [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
+Versione `0.1.0-phase14.3`, `phase` `"14"`, `alembic heads` = `0008`. Lo stato vivo (fasi, test, debiti
+aperti) è in [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).

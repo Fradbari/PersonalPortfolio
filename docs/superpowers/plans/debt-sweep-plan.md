@@ -731,5 +731,5 @@ upgrade su DB scratch con i 3 trigger FTS presenti; `npm run build` pulito; `git
 arm64 su `personal-portfolio-backend:debt-arm64` fuori da compose (`:8002`, DB scratch vuoto):
 `aarch64`, alembic 0001→0007, `/health` `phase:"14"`, `0.1.0-phase14.1` in `/openapi.json`,
 `ENABLE_FTS5` + virtual table fts5, `foreign_key_check` vuoto; `docker compose config` valido;
-per ultimo `personalportfolio-backend:latest` invariato (`sha256:bb8ccabe…bf31`). Tag `:debt*`
+per ultimo `personalportfolio-backend:latest` invariato (`<id-immagine>`). Tag `:debt*`
 rimossi a fine giro.

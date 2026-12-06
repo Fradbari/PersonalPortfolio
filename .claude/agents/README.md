@@ -48,7 +48,10 @@ Ordine vincolante: **A prima di B**. C è indipendente funzionalmente, ma **non*
 
 ## Note
 - Attivarli quando parte la fase relativa. Collegati alla skill superpower generale.
-- Fase corrente (2026-10-23): **Blocco C chiuso, mergiato e pushato (`c18a86c`); ambiente resettato a 0006 vuoto** (F10 backup GDrive +
-  F14 storicità chat AI; agenti backup-agent, ai-agent, schema-agent, react-ui-agent). Blocchi A e B chiusi e mergiati su master. F7 ◐ parcheggiata in attesa
-  hardware, non bloccante — nessun agente dedicato, gestita da subagent-driven-development generico.
+- Stato: i Blocchi A, B e C (F8-F14) sono chiusi e mergiati su master, così come i blocchi
+  `data-ops` e `ai-chat-ux`; il Blocco 3 (`metabase-optional`) è pianificato. Fase corrente, versione,
+  head Alembic e conteggio dei test cambiano a ogni fase e **non si ripetono qui**: vedi
+  [../../CLAUDE.md](../../CLAUDE.md) e [../../docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+  F7 ◐ parcheggiata in attesa hardware, non bloccante — nessun agente dedicato, gestita da
+  subagent-driven-development generico.
 - Guida funzionale (cosa fa ogni fase per l'utente finale): [../../docs/USER_GUIDE.md](../../docs/USER_GUIDE.md)
