@@ -40,7 +40,7 @@ la cancellazione di chat), **15** (path interni nelle risposte HTTP), **12** (di
 | `alembic heads` | `0007` |
 | Suite | 447 test + 2 skip |
 | `/health` | `phase: "14"`, `app.version = "0.1.0-phase14.1"` |
-| DB vivo (query di sola lettura autorizzata dall'utente) | 3 conti: `<conto>` <conteggio> transazioni (master sheet, gen-giu 2026, `display_name` "<conto>"), `<conto>` <conteggio> (My Finance, lug-ott 2026), `<conto>` <conteggio> (My Finance, lug-ott 2026); nessuna transazione orfana |
+| DB vivo (query di sola lettura autorizzata dall'utente) | <conteggio> conti: `<conto>` <conteggio> transazioni (master sheet, `display_name` "<conto>"), `<conto>` <conteggio> (My Finance), `<conto>` <conteggio> (My Finance); nessuna transazione orfana |
 
 Il prompt di avvio EXEC (§11) chiede di riconfermare le prime quattro righe prima di T1. Se non
 corrispondono: STOP.
@@ -831,7 +831,7 @@ si ricostruisce da `master`: la produzione resta su `:pre-0008` fino a un branch
 
 **Dopo la verifica**: l'utente unisce i conti reali dalla pagina `/conti`, scegliendo il verso
 (`<conto>` → `<conto>` o il contrario). Claude non lo fa. Su richiesta, una verifica in sola
-lettura: 2 conti, 1 alias, totale delle transazioni invariato.
+lettura: <conteggio> conti, <conteggio> alias, totale delle transazioni invariato.
 
 `:pre-0008` resta come rete di sicurezza finché l'utente non decide altrimenti, come `:pre-0007`.
 
@@ -912,16 +912,16 @@ poi **mergiato il 2026-11-29 (`fb913e5`), non pushato**; produzione a `0008` / `
   `ENABLE_FTS5` presente e virtual table fts5 di prova interrogabile, sqlite 3.46.1 su `aarch64` · 8
   `docker compose config --quiet` senza errori · 9 registro: aperte solo R-11 e R-12, R-35 e R-40
   assegnate al passo di merge, verifiche di tutte le voci `chiusa` rieseguite · 10 id dell'immagine di
-  produzione invariato (`sha256:b549d357…bb9f4`).
+  produzione invariato (`<id-immagine>`).
 - **R-29**: letti in sola lettura 9 file (backup, archivi, replica), nessuno a `0008`.
 - **Merge e post-merge (2026-11-29, EXEC 5, su ok dell'utente)**: revision resta `0008` (R-11, R-35
   docstring; R-12, R-40 senza modifiche; commit `8f58225`, registro senza voci aperte); merge `--no-ff`
   `fb913e5` su `master`, 692 + 2 skip, `alembic heads` = `0008`, `git grep -i patrimon` vuoto. DB vivo
   passato a `0008` con §9 passi 0-5: `foreign_key_check` vuoto e `integrity_check` ok prima e dopo,
-  conteggi invariati (<conteggio> transazioni, 3 conti, 20 categorie, 1 chat_session, 6 chat_messages),
+  conteggi invariati (<conteggio> per transazioni, conti, categorie, chat_session e chat_messages),
   `account_aliases` vuota con 4 trigger, `RestartCount` 0, `/health` ok, `0.1.0-phase14.2`. Backup
   preventivo `data/archive/<file-backup>` (a `0007`, `drive_uploaded` true);
-  `:pre-0008` = `b549d357…` (immagine di prima), `:pre-0007` intatto. Verifica visiva dell'utente su
+  `:pre-0008` = `<id-immagine>` (immagine di prima), `:pre-0007` intatto. Verifica visiva dell'utente su
   `/conti` e `/backup-restore` ok. Pulizia: stack `pp-dataops` (`down -v`), immagini
   `personal-portfolio-backend:dataops` e `:dataops-arm64`, le due directory di scratch (sotto la temp
   dell'utente, fuori da repo e OneDrive) rimossi.

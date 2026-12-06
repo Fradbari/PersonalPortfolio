@@ -49,7 +49,7 @@ F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6
 **Fase corrente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`f5bacfb`, `--no-ff`, 2026-12-06, pushato
 dopo la riscrittura dei commit non pubblicati, vedi "Prompt di ripresa"); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in
 `data/archive/<file-backup>`, immagine `:pre-phase14.3` conservata, conteggi
-invariati <conteggio>/2/20/1/6/1/6). Da fare dall'utente in `/impostazioni`: "Automatico" + una "Verifica
+invariati <conteggio> per ogni tabella). Da fare dall'utente in `/impostazioni`: "Automatico" + una "Verifica
 modelli". Prossimo: Blocco 3. **Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
 pushato: `origin/master` = `b498d58`); produzione era a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
 superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
@@ -58,8 +58,8 @@ backup in `data/archive/<file-backup>`, conteggi invariati <conteggio>, FK check
 vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008` (a `0007`) **resta**
 (si rimuove solo dopo un periodo di stabilità deciso dall'utente, mai d'iniziativa); `:pre-0007`
 **rimossa il 2026-11-29 su decisione dell'utente**. **Conti uniti dall'utente da `/conti` il
-2026-11-29** (verificato in sola lettura: 2 conti, <conto> <conteggio> + <conto> <conteggio> = <conteggio> transazioni,
-1 alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso, mergiato
+2026-11-29** (verificato in sola lettura: <conteggio> conti, <conto> <conteggio> + <conto> <conteggio> = <conteggio> transazioni,
+<conteggio> alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso, mergiato
 (`f5bacfb`), il branch `ai-chat-ux` resta** (T1-T10, review finale Opus fatta; ADR-0040 `Accepted` con le
 rettifiche p.8-13; `app.version` `0.1.0-phase14.3`, `phase` `"14"`, nessuna revision, `alembic heads` =
 `0008`; **1080 test + 2 skip**). Il Blocco 3 è ancora pianificato (ADR-0041 `Proposed`).
@@ -109,7 +109,7 @@ Drive · F14 storicità chat AI). Codice di C su `master` da `55e2b79`; T10 + fi
 verdi**, `alembic heads` = `0006`, gate arm64 GO. **Reset del 2026-10-23, su ok dell'utente**: DB
 applicativo e replica rimossi, container ricostruiti (`build --no-cache`), `phase` `"14"`,
 DB **vuoto a `0006`** (nessuna transazione, categoria, mappa categorie, impostazione). Il DB `0003`
-precedente è archiviato in `data/archive/<file-backup>` (<conteggio> transazioni, 3 conti, 20
+precedente è archiviato in `data/archive/<file-backup>` (<conteggio> transazioni, conti e
 categorie; gitignored; **non cancellare**). Prossimi passi, in ordine: (a) l'utente ricarica i dati mese
 per mese; (b) rimedio Drive con ADR-0035 (OAuth utente, vedi sopra), senza toccare F4; (c) F7
 Raspberry ancora parcheggiata. Ripartire dal "Prompt di ripresa" in
