@@ -553,8 +553,10 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     `scrollIntoView({ block: 'nearest' })` + `role="alert"`.
 13. **Sidebar a larghezza fissa (224 px)**: sotto ~768 px `main` ha overflow orizzontale interno su
     tutte le pagine (nessun layout mobile); la lista backup con "Restore" sfora per lo stesso motivo.
-14. **`Import.tsx`**: tre `<pre>` con `JSON.stringify` grezzo (righe 37, 74, 77) senza
-    `whitespace-pre-wrap break-words`: stessa classe di difetto già corretta in Backup.
+14. ☑ **CHIUSO in ux-import-dashboard (T6-T8)** — **`Import.tsx`**: tre `<pre>` con `JSON.stringify` grezzo
+    senza `whitespace-pre-wrap break-words`. Ora riepiloghi in card, righe saltate e quadratura in `<details>`
+    (`whitespace-pre-wrap break-words`), errori di ogni mutation in chiaro con `role="alert"`; il `detail` di
+    import reale e commit storico non porta più il testo d'eccezione (frasi fisse, il dettaglio va nel log).
 15. ☑ **CHIUSO in data-ops (T8, `38b37db`, ADR-0038 p.9)** — **`POST /backup` espone `db_path` e `xlsx_path`** (path interni al container) nella risposta
     HTTP. La UI ora non li mostra; resta da decidere se la regola 7 va estesa ai path.
     Deciso: la regola 7 è estesa ai path interni (`/backup` e `/health`), con test `test_rule7_paths.py`.

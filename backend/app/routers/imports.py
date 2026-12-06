@@ -144,8 +144,8 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     try:
         rows, skipped_invalid_rows = parse_my_finance_xlsx(buffer)
     except Exception as exc:  # il formato ha superato la validazione ma il parse fallisce comunque
-        # shortcut: `detail` con il testo dell'eccezione (preesistente), da sostituire con una frase fissa entro T8
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+        logger.warning("Import My Finance: parse fallito dopo la validazione", exc_info=True)
+        raise HTTPException(status_code=400, detail="Impossibile leggere il file: formato non riconosciuto.") from exc
 
     # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e
     # scritture stanno sotto lo stesso lock (ADR-0038 p.6): un merge non puo' infilarsi in mezzo.
@@ -482,7 +482,11 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
     try:
         parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+        logger.warning("Commit storico: parse fallito", exc_info=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}».",
+        ) from exc
 
     # Parsing fuori dalla sezione; letture decisionali e scritture sotto lo stesso lock (ADR-0038 p.6).
     with maintenance.writer(session):

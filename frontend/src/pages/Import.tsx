@@ -1,82 +1,427 @@
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
+import {
+  Bullets,
+  Card,
+  ConfirmDialog,
+  ErrorAlert,
+  Facts,
+  QuadratureDetails,
+  Requirements,
+  TextDetails,
+  type QuadratureRow,
+  type SkippedRow,
+  type Totals,
+} from '@/components/import/ImportParts'
 import { Button } from '@/components/ui/button'
 import { uploadFile } from '@/lib/api'
+import { formatCurrency, formatYearMonth } from '@/lib/format'
 
-export function Import() {
-  const [myFinanceFile, setMyFinanceFile] = useState<File | null>(null)
-  const [historicalFile, setHistoricalFile] = useState<File | null>(null)
-  const [dryRunResult, setDryRunResult] = useState<unknown>(null)
+interface MyFinanceTest {
+  ok: boolean
+  reasons: string[]
+  warnings: string[]
+  months: string[]
+  month: string | null
+  totals: Totals
+  new_totals: Totals
+  rows: { valid: number; new: number; duplicates: number; invalid: number }
+  unmapped_categories_count: number
+}
 
-  const myFinanceMutation = useMutation({
-    mutationFn: (file: File) => uploadFile('/import/my-finance', file),
+interface MyFinanceResult {
+  imported: number
+  skipped_duplicates: number
+  skipped_invalid_rows: number
+  pending_categories: string[]
+}
+
+interface HistoricalDryRun {
+  ok: boolean
+  reasons: string[]
+  period: { from: string; to: string } | null
+  totals: Totals
+  new_totals: Totals
+  would_import: number
+  skipped_duplicates: number
+  skipped_rows: SkippedRow[]
+  pending_categories: string[]
+  monthly_quadrature: QuadratureRow[]
+}
+
+interface HistoricalCommit {
+  imported: number
+  skipped_duplicates: number
+  skipped_rows: SkippedRow[]
+  pending_categories: string[]
+  monthly_quadrature: QuadratureRow[]
+}
+
+// Un esito vale solo per il file con cui e' stato ottenuto: "Importa" e "Commit" si sbloccano se `file`
+// e' lo stesso oggetto `File` scelto adesso (un file ri-selezionato e' un oggetto nuovo). `upload` e' la copia
+// in memoria dei byte testati: un `File` punta al disco, e un file risalvato dopo il Test cambierebbe contenuto.
+interface Tested<T> {
+  file: File
+  upload: File
+  result: T
+}
+
+/** Legge i byte del file una volta sola e invia quella copia: Test e import/commit vedono gli stessi byte. */
+async function testUpload<T>(path: string, f: File): Promise<{ upload: File; result: T }> {
+  let upload: File
+  try {
+    upload = new File([await f.arrayBuffer()], f.name, { type: f.type })
+  } catch {
+    throw new Error('Impossibile leggere il file: riselezionalo e ripeti il test.')
+  }
+  return { upload, result: await uploadFile<T>(path, upload) }
+}
+
+const isoToIt = (iso: string) => iso.split('-').reverse().join('/')
+const skippedLines = (rows: SkippedRow[]) => rows.map((r) => `riga ${r.row_number}: ${r.reason}`)
+
+function PendingCategories({ names }: { names: string[] }) {
+  if (names.length === 0) return null
+  return (
+    <>
+      <TextDetails title="Categorie da associare" lines={names} />
+      <p className="text-muted-foreground">Associale da «Categorie in sospeso»: finché non lo fai restano senza categoria.</p>
+    </>
+  )
+}
+
+function MyFinanceTestCard({ r }: { r: MyFinanceTest }) {
+  if (!r.ok) {
+    return (
+      <Card tone="ko" title="Test non superato">
+        <Bullets items={r.reasons} />
+      </Card>
+    )
+  }
+  return (
+    <Card tone="ok" title="Test superato">
+      <Facts
+        items={[
+          ['Mese', r.month ? formatYearMonth(r.month) : `più mesi (${r.months.join(', ')})`],
+          ['Righe valide nel file', r.rows.valid],
+          ['Righe nuove', r.rows.new],
+          ['Righe già presenti', r.rows.duplicates],
+          ['Righe non valide, scartate', r.rows.invalid],
+          ['Spese nel file', formatCurrency(r.totals.expense)],
+          ['Entrate nel file', formatCurrency(r.totals.income)],
+          ['Spese che verrebbero aggiunte', formatCurrency(r.new_totals.expense)],
+          ['Entrate che verrebbero aggiunte', formatCurrency(r.new_totals.income)],
+          ['Categorie da associare', r.unmapped_categories_count],
+        ]}
+      />
+      {r.warnings.length > 0 ? (
+        <div className="rounded border border-warning bg-warning/15 p-2 text-foreground">
+          <Bullets items={r.warnings} />
+        </div>
+      ) : null}
+      <p className="text-muted-foreground">Il risultato è una fotografia: l'import reale resta l'autorità.</p>
+    </Card>
+  )
+}
+
+function MyFinanceSection({ writing, setWriting }: { writing: boolean; setWriting: (v: boolean) => void }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [tested, setTested] = useState<Tested<MyFinanceTest> | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
+
+  const testMutation = useMutation<{ upload: File; result: MyFinanceTest }, Error, File>({
+    mutationFn: (f) => testUpload<MyFinanceTest>('/import/my-finance/dry-run', f),
+    onSuccess: (data, f) => setTested({ file: f, ...data }),
+  })
+  const importMutation = useMutation<MyFinanceResult, Error, File>({
+    mutationFn: (f) => uploadFile<MyFinanceResult>('/import/my-finance', f),
+    onMutate: () => setWriting(true),
+    onSuccess: () => setTested(null), // un nuovo import richiede un nuovo Test
+    onSettled: () => {
+      setWriting(false)
+      setDialogOpen(false)
+    },
   })
 
-  const dryRunMutation = useMutation({
-    mutationFn: (file: File) => uploadFile('/import/historical/dry-run', file),
-    onSuccess: (data) => setDryRunResult(data),
-  })
+  const busy = testMutation.isPending || importMutation.isPending
+  const ready = tested !== null && tested.file === file && tested.result.ok && tested.result.rows.new > 0
+  const hint = !file
+    ? 'Scegli un file.'
+    : !tested || tested.file !== file
+      ? 'Esegui prima «Test import» su questo file.'
+      : !tested.result.ok
+        ? 'Il test non è superato: correggi il file e ripeti il test.'
+        : tested.result.rows.new === 0
+          ? 'Nessuna riga nuova: sono già tutte presenti.'
+          : null
 
-  const commitMutation = useMutation({
-    mutationFn: (file: File) => uploadFile('/import/historical/commit', file),
-  })
+  const onFileChange = (f: File | null) => {
+    setFile(f)
+    setTested(null)
+    testMutation.reset()
+    importMutation.reset()
+  }
 
   return (
-    <div className="space-y-8">
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Import My Finance (mensile)</h2>
-        <input type="file" accept=".xlsx" onChange={(e) => setMyFinanceFile(e.target.files?.[0] ?? null)} />
+    <section aria-labelledby="mf-title">
+      <h2 id="mf-title" className="mb-2 text-lg font-semibold">
+        Import My Finance (mensile)
+      </h2>
+      <Requirements>
+        <p>File .xlsx esportato da My Finance, con i fogli «Spese» ed «Entrate».</p>
+        <p>
+          In riga 2 di ogni foglio le colonne «Data e ora», «Categoria», «Conto», «Importo in valuta predefinita».
+        </p>
+        <p>Di norma un export copre un solo mese; con più mesi il test mostra un avviso.</p>
+      </Requirements>
+      <label htmlFor="mf-file" className="mb-1 block text-sm font-medium">
+        File My Finance (.xlsx)
+      </label>
+      <input
+        id="mf-file"
+        type="file"
+        accept=".xlsx"
+        disabled={busy}
+        onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
-          className="ml-3"
-          disabled={!myFinanceFile || myFinanceMutation.isPending}
-          onClick={() => myFinanceFile && myFinanceMutation.mutate(myFinanceFile)}
+          variant="outline"
+          disabled={!file || busy || writing}
+          onClick={() => {
+            if (!file) return
+            importMutation.reset()
+            testMutation.mutate(file)
+          }}
         >
+          {testMutation.isPending ? 'Test in corso…' : 'Test import'}
+        </Button>
+        <Button disabled={!ready || busy || writing} onClick={() => setDialogOpen(true)} aria-describedby="mf-hint">
           Importa
         </Button>
-        {myFinanceMutation.data ? (
-          <pre className="mt-3 rounded bg-muted p-3 text-xs">{JSON.stringify(myFinanceMutation.data, null, 2)}</pre>
+      </div>
+      <p id="mf-hint" className="mt-1 text-xs text-muted-foreground">
+        {ready ? '' : hint}
+      </p>
+      <ErrorAlert error={testMutation.error} />
+      <ErrorAlert error={importMutation.error} />
+      {tested && tested.file === file ? <MyFinanceTestCard r={tested.result} /> : null}
+      {importMutation.data ? (
+        <Card tone="ok" title="Import completato">
+          <Facts
+            items={[
+              ['Righe importate', importMutation.data.imported],
+              ['Righe già presenti, saltate', importMutation.data.skipped_duplicates],
+              ['Righe non valide, scartate', importMutation.data.skipped_invalid_rows],
+              ['Categorie da associare', importMutation.data.pending_categories.length],
+            ]}
+          />
+          <PendingCategories names={importMutation.data.pending_categories} />
+        </Card>
+      ) : null}
+      <ConfirmDialog
+        open={dialogOpen && ready}
+        onClose={() => setDialogOpen(false)}
+        title={`Importare ${tested?.result.rows.new ?? 0} righe nuove?`}
+        description="L'import scrive nei dati. Le righe già presenti vengono saltate."
+        confirmLabel="Importa"
+        busy={importMutation.isPending}
+        onConfirm={() => {
+          if (ready && tested) importMutation.mutate(tested.upload)
+        }}
+      >
+        {tested ? (
+          <Facts
+            items={[
+              ['Mese', tested.result.month ? formatYearMonth(tested.result.month) : tested.result.months.join(', ')],
+              ['Righe nuove', tested.result.rows.new],
+              ['Spese nuove', formatCurrency(tested.result.new_totals.expense)],
+              ['Entrate nuove', formatCurrency(tested.result.new_totals.income)],
+            ]}
+          />
         ) : null}
-        {myFinanceMutation.error ? (
-          <p className="mt-2 text-destructive">{(myFinanceMutation.error as Error).message}</p>
-        ) : null}
-      </section>
+      </ConfirmDialog>
+    </section>
+  )
+}
 
-      <section>
-        <h2 className="mb-2 text-lg font-semibold">Import storico (master sheet)</h2>
-        <input
-          type="file"
-          accept=".xlsx"
-          onChange={(e) => {
-            setHistoricalFile(e.target.files?.[0] ?? null)
-            setDryRunResult(null)
+function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriting: (v: boolean) => void }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [tested, setTested] = useState<Tested<HistoricalDryRun> | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
+
+  const dryRunMutation = useMutation<{ upload: File; result: HistoricalDryRun }, Error, File>({
+    mutationFn: (f) => testUpload<HistoricalDryRun>('/import/historical/dry-run', f),
+    onSuccess: (data, f) => setTested({ file: f, ...data }),
+  })
+  const commitMutation = useMutation<HistoricalCommit, Error, File>({
+    mutationFn: (f) => uploadFile<HistoricalCommit>('/import/historical/commit', f),
+    onMutate: () => setWriting(true),
+    onSuccess: () => setTested(null), // un nuovo commit richiede un nuovo dry-run
+    onSettled: () => {
+      setWriting(false)
+      setDialogOpen(false)
+    },
+  })
+
+  const busy = dryRunMutation.isPending || commitMutation.isPending
+  const ready = tested !== null && tested.file === file && tested.result.ok && tested.result.would_import > 0
+  const hint = !file
+    ? 'Scegli un file.'
+    : !tested || tested.file !== file
+      ? 'Esegui prima il Dry-run su questo file.'
+      : !tested.result.ok
+        ? 'Il dry-run non è superato: correggi il file e ripeti.'
+        : tested.result.would_import === 0
+          ? 'Nessuna riga da importare.'
+          : null
+
+  const onFileChange = (f: File | null) => {
+    setFile(f)
+    setTested(null)
+    dryRunMutation.reset()
+    commitMutation.reset()
+  }
+  const dry = tested && tested.file === file ? tested.result : null
+  const period = dry?.period ? `${isoToIt(dry.period.from)} – ${isoToIt(dry.period.to)}` : '—'
+
+  return (
+    <section aria-labelledby="hist-title">
+      <h2 id="hist-title" className="mb-2 text-lg font-semibold">
+        Import storico (master sheet)
+      </h2>
+      <Requirements>
+        <p>
+          File .xlsx del master sheet, con il foglio dell'anno di partenza dell'import (si cambia in Impostazioni).
+        </p>
+        <p>
+          In riga 1 le intestazioni (colonna «Data:»), poi i marcatori dei mesi, le righe delle spese e le righe
+          «Totale %» usate per la quadratura.
+        </p>
+        <p>
+          <span className="font-medium text-foreground">Dry-run</span>: legge il file e mostra cosa verrebbe importato,
+          su un database temporaneo; non scrive nei tuoi dati.{' '}
+          <span className="font-medium text-foreground">Commit</span>: scrive davvero nei dati, ed è sbloccato solo
+          dopo un dry-run riuscito sullo stesso file.
+        </p>
+      </Requirements>
+      <label htmlFor="hist-file" className="mb-1 block text-sm font-medium">
+        File master sheet (.xlsx)
+      </label>
+      <input
+        id="hist-file"
+        type="file"
+        accept=".xlsx"
+        disabled={busy}
+        onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          disabled={!file || busy || writing}
+          onClick={() => {
+            if (!file) return
+            commitMutation.reset()
+            dryRunMutation.mutate(file)
           }}
-        />
-        <div className="mt-3 space-x-2">
-          <Button
-            variant="outline"
-            disabled={!historicalFile || dryRunMutation.isPending}
-            onClick={() => {
-              setDryRunResult(null)
-              if (historicalFile) dryRunMutation.mutate(historicalFile)
-            }}
-          >
-            Dry-run
-          </Button>
-          <Button
-            variant="destructive"
-            disabled={!historicalFile || !dryRunResult || commitMutation.isPending}
-            onClick={() => historicalFile && commitMutation.mutate(historicalFile)}
-          >
-            Commit (dopo validazione dry-run)
-          </Button>
-        </div>
-        {dryRunResult ? (
-          <pre className="mt-3 rounded bg-muted p-3 text-xs">{JSON.stringify(dryRunResult, null, 2)}</pre>
+        >
+          {dryRunMutation.isPending ? 'Dry-run in corso…' : 'Dry-run'}
+        </Button>
+        <Button
+          variant="destructive"
+          disabled={!ready || busy || writing}
+          onClick={() => setDialogOpen(true)}
+          aria-describedby="hist-hint"
+        >
+          Commit
+        </Button>
+      </div>
+      <p id="hist-hint" className="mt-1 text-xs text-muted-foreground">
+        {ready ? '' : hint}
+      </p>
+      <ErrorAlert error={dryRunMutation.error} />
+      <ErrorAlert error={commitMutation.error} />
+      {dry && !dry.ok ? (
+        <Card tone="ko" title="Dry-run non superato">
+          <Bullets items={dry.reasons} />
+        </Card>
+      ) : null}
+      {dry && dry.ok ? (
+        <Card tone="ok" title="Dry-run superato">
+          <Facts
+            items={[
+              ['Periodo', period],
+              ['Righe che verrebbero importate', dry.would_import],
+              ['Duplicati interni al file', dry.skipped_duplicates],
+              ['Spese nel file', formatCurrency(dry.totals.expense)],
+              ['Entrate nel file', formatCurrency(dry.totals.income)],
+              ['Spese che verrebbero aggiunte', formatCurrency(dry.new_totals.expense)],
+              ['Entrate che verrebbero aggiunte', formatCurrency(dry.new_totals.income)],
+              ['Categorie da associare', dry.pending_categories.length],
+            ]}
+          />
+          <p className="text-muted-foreground">
+            Duplicati solo interni al file: il dry-run non vede le righe già presenti nei dati. Il commit invece le
+            salta.
+          </p>
+          <PendingCategories names={dry.pending_categories} />
+          <TextDetails title="Righe saltate" lines={skippedLines(dry.skipped_rows)} />
+          <QuadratureDetails rows={dry.monthly_quadrature} format={formatCurrency} />
+        </Card>
+      ) : null}
+      {commitMutation.data ? (
+        <Card tone="ok" title="Commit completato">
+          <Facts
+            items={[
+              ['Righe importate', commitMutation.data.imported],
+              ['Righe già presenti, saltate', commitMutation.data.skipped_duplicates],
+              ['Categorie da associare', commitMutation.data.pending_categories.length],
+            ]}
+          />
+          <PendingCategories names={commitMutation.data.pending_categories} />
+          <TextDetails title="Righe saltate" lines={skippedLines(commitMutation.data.skipped_rows)} />
+          <QuadratureDetails rows={commitMutation.data.monthly_quadrature} format={formatCurrency} />
+        </Card>
+      ) : null}
+      <ConfirmDialog
+        open={dialogOpen && ready}
+        onClose={() => setDialogOpen(false)}
+        title={`Importare ${tested?.result.would_import ?? 0} righe dello storico?`}
+        description="Il commit scrive nei dati. Le righe già presenti vengono saltate; per tornare indietro serve un restore da backup."
+        confirmLabel="Commit"
+        destructive
+        busy={commitMutation.isPending}
+        onConfirm={() => {
+          if (ready && tested) commitMutation.mutate(tested.upload)
+        }}
+      >
+        {tested ? (
+          <Facts
+            items={[
+              [
+                'Periodo',
+                tested.result.period
+                  ? `${isoToIt(tested.result.period.from)} – ${isoToIt(tested.result.period.to)}`
+                  : '—',
+              ],
+              ['Righe', tested.result.would_import],
+              ['Spese', formatCurrency(tested.result.new_totals.expense)],
+              ['Entrate', formatCurrency(tested.result.new_totals.income)],
+            ]}
+          />
         ) : null}
-        {commitMutation.data ? (
-          <pre className="mt-3 rounded bg-success/10 p-3 text-xs">{JSON.stringify(commitMutation.data, null, 2)}</pre>
-        ) : null}
-      </section>
+      </ConfirmDialog>
+    </section>
+  )
+}
+
+export function Import() {
+  // Le due sezioni scrivono sugli stessi dati: mentre una scrive, l'altra non puo' partire.
+  const [writing, setWriting] = useState(false)
+  return (
+    <div className="space-y-8">
+      <MyFinanceSection writing={writing} setWriting={setWriting} />
+      <HistoricalSection writing={writing} setWriting={setWriting} />
     </div>
   )
 }

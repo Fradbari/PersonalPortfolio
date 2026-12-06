@@ -206,3 +206,42 @@ lato), entrambe a zero, >8 categorie (somma di "Altre categorie" e ordine), esat
   dark (traccia trasparente); M3 "0.0%" colorato con Δ € != 0; M4 importi negativi (rimborsi) danno barra piena e "0.0%";
   M5 "Altre categorie (n)" troncata a 7rem; M6 con 9 categorie l'aggregato ha una sola voce; M7 la scala include sempre
   l'aggregato; M8 intestazioni "Δ" per screen reader; M9 sidebar `w-56` fissa (preesistente, debito 13).
+
+## Registro di esecuzione (T6-T8 + I2, 2026-12-06)
+Backend: `1106 + 2 skip` → `1108 + 2 skip` (solo aumento); `alembic heads` = `0008`; nessuna revision, nessuna dipendenza.
+Frontend: `tsc -b` e `vite build` puliti (workaround `node` diretto + `builtin cd`, come in T5); oxlint: solo il warning noto
+di `theme-provider.tsx`. `package.json` e lock invariati.
+
+**I2 (decisione dell'utente, applicata)**: `--destructive` light `0 72% 45%`, dark invariato. Contrasti (script nella scratch):
+testo `destructive` su background/card 3.76 → 5.81, su muted 3.44 → 5.31; `destructive-foreground` su `bg-destructive`
+3.59 → 5.55; dark invariato (6.62 su background, 4.84 su muted). M1 chiuso: badge "nuova" `text-foreground` (4.34 → 18.25).
+M2 chiuso: traccia `bg-muted` tolta, la barra corrente poggia sulla card (light 3.11, dark 3.64; prima 2.84/2.66).
+
+**T6/T7/T8**: `pages/Import.tsx` + `components/import/ImportParts.tsx`. Esito del Test/Dry-run legato al `File` testato
+(`{file, result}`, sblocco solo se `tested.file === file`); la mutation di import/commit riceve il file testato, non quello
+corrente. Stato `writing` condiviso: una sezione che scrive blocca l'altra. Dialog `AlertDialog` (Annulla con focus iniziale,
+Esc chiude tranne durante la richiesta, conferma disabilitata e secondo clic ignorato). Errori di ogni mutation in `role="alert"`
+con `scrollIntoView`. Nessun JSON grezzo a vista.
+
+**Eccezione dichiarata (T8)**: nuovo file `backend/tests/test_import_error_messages.py` (2 test): parse KO dopo la validazione =
+400 con frase fissa senza testo d'eccezione (import reale); parse KO nel commit storico = 400 con frase fissa, nessun
+`ImportBatch`. Nessun test esistente modificato. **Shortcut chiusa**: il `detail` con `{exc}` (import reale e commit storico)
+e' sostituito da frasi fisse; l'eccezione va solo in log (`logger.warning(..., exc_info=True)`). Debito 14 chiuso in ARCHITECTURE.md.
+
+**Minor del registro T1-T3/T4-T5 destinati a T6-T8**: M3 (T1-T3) la UI mostra `totals` e `new_totals` con etichette distinte
+("nel file" / "che verrebbero aggiunte"), mai come lo stesso numero; M5 etichetta "categorie da associare" in UI; M6 chiuso;
+M7 (limite upload) **rinviato**: l'app non esce dalla rete locale, shortcut gia' nel codice.
+
+**Review T6-T8 + I2** (agente `claude-code-guide`, solo Read/Grep/Glob, nessun Bash, ponytail spenta; letti per intero
+`Import.tsx`, `ImportParts.tsx`, `imports.py`, test nuovo): **0 Critical, 1 Important (corretta), 6 Minor**. Backend: `1110 + 2 skip`.
+- I1 corretta: l'identita' di `File` non garantiva i byte (un file risalvato dopo il Test veniva caricato diverso). Il Test legge
+  `arrayBuffer()` e tiene `upload` (copia in memoria): import e commit inviano quella copia. Errore di lettura = frase propria,
+  non piu' "Impossibile contattare il server".
+- M4 corretto (Test/Dry-run disabilitati mentre l'altra sezione scrive); M7 corretto (`role="status"` sui riquadri di esito);
+  M9 corretto (2 test per i dry-run, totale 4 test in `test_import_error_messages.py`).
+- **Rinviati, motivati**: `res.json()` non protetto in `lib/api.ts` (200 non JSON, file condiviso da tutta l'app, fuori perimetro);
+  "categorie da associare" Test vs risultato contano insiemi diversi (gia' in ADR-0042 M5, etichetta distinta in UI); focus su
+  body dopo il successo (il riquadro di esito e' un `role="status"`, il focus resta sul documento); guardia doppio clic via
+  `busy` e non via ref (non riproducibile: i click discreti rendono in modo sincrono, il pulsante e' `disabled`).
+- Risposte ai punti obbligati: file diverso → no per identita', no per contenuto dopo I1; concorrenza ok; nessun testo
+  d'eccezione/path nelle risposte; dialog ok (focus su Annulla, Esc non durante busy, titolo/descrizione); nessun JSON grezzo.
