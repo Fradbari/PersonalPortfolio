@@ -1,0 +1,143 @@
+# Piano: blocco `ux-import-dashboard` (0.1.0-phase14.4)
+
+Stato: **approvato dall'utente il 2026-12-06** (decisioni A, D1-D4 e ordine sotto). Branch
+`ux-import-dashboard` da `master` (`2a1d10d`): commit 1 = correzione di `.github/copilot-instructions.md`
+(T0), commit 2 = questo piano. Il codice parte da T1 in una nuova sessione.
+
+## Contesto
+- Il pannello "Confronto mese su mese" ([MonthOverMonthPanel.tsx](../../../frontend/src/components/dashboard/MonthOverMonthPanel.tsx))
+  ha barre affiancate senza nomi di categoria (asse X nascosto), delta in una lista separata con scroll,
+  colori `chartColors[2]`/`[6]` senza significato (il verde del mese precedente sembra "bene").
+  Illeggibile con molte categorie.
+- [Import.tsx](../../../frontend/src/pages/Import.tsx): JSON grezzo (debito 14), nessun test del file
+  My Finance, errori di dry-run e commit storico mai mostrati, commit storico senza conferma.
+- Il backend ha già quanto serve per il dedup in sola lettura: `_prepare_dedup` in
+  [imports.py](../../../backend/app/routers/imports.py) (`resolve_account_name`, `account_name_family`,
+  `_find_existing_hashes` fanno solo SELECT). **Non** lo è `resolve_category` (crea `CategoryPending` e fa
+  flush): il dry-run non la chiama.
+- Schema DB: nessun cambio, `alembic heads` resta `0008`.
+
+## Decisioni
+
+### A — Confronto mese su mese (decisa: alternativa 2)
+Alternative valutate:
+1. **Barre orizzontali (Recharts `layout="vertical"`)**, ordinate per spesa, due barre per categoria,
+   delta come etichetta a destra. Pro: resta un grafico, confronto visivo immediato. Contro: 4 numeri per
+   riga non entrano nelle etichette Recharts; nomi lunghi tagliati; illeggibile a 375 px; altezza che
+   cresce con le categorie.
+2. **Tabella con mini-barre (HTML + Tailwind, niente Recharts)**: colonne Categoria · Mese corrente
+   (importo + mini-barra) · Mese precedente (importo + mini-barra) · Δ € · Δ %. Pro: i 4 numeri leggibili
+   a colpo d'occhio, tabella vera (accessibile), su mobile le mini-barre spariscono sotto `sm`, nessuno
+   scroll separato. Contro: meno "grafico"; larghezza delle barre calcolata a mano.
+
+**Scelta: 2.** Regole:
+- Ordine per `max(corrente, precedente)` decrescente.
+- **Top 8 + "Altre categorie (n)"** come ultima riga aggregata (delta calcolato sulle somme); etichetta
+  diversa da una possibile categoria reale "Altro". Pulsante "Mostra tutte (n)" / "Mostra meno".
+- Zeri: precedente 0 e corrente > 0 → **"nuova"** (badge, tono neutro); corrente 0 e precedente > 0 →
+  **"−100%"** (spesa azzerata, tono positivo). "n/d" sparisce. Il backend dà già `delta_pct = null` per
+  precedente 0: il frontend distingue i casi, **nessun cambio di contratto**.
+- Δ € calcolata nel frontend (`current − previous`).
+- Colori: aumento di spesa `text-destructive`, calo `text-success`, zero `text-muted-foreground`;
+  mini-barre corrente/precedente da `chartColors` di `frontend/src/lib/chart-config.ts` (token del tema,
+  light e dark). Legenda testuale sopra la tabella.
+- Logica pura in `frontend/src/lib/month-over-month.ts` (`buildMomRows(data, topN)`); il componente è solo vista.
+
+### B — Test import My Finance
+- Nuovo `POST /import/my-finance/dry-run` (multipart, stesso input di `/import/my-finance`).
+  **Contratto API nuovo → ADR-0042 (Proposed).**
+- **Lettura del DB live in sola lettura: sì.** Senza le righe esistenti e senza `account_aliases`
+  (famiglia di hash, ADR-0039) "nuove/già presenti" non è calcolabile; un DB effimero darebbe sempre 0
+  duplicati. Garanzie: solo `_prepare_dedup` + SELECT; nessuna `resolve_category`, nessun
+  `get_or_create_account`, nessun `session.add`; `session.rollback()` in `finally`; nessun
+  `maintenance.writer` (non scrive) e nessun refresh della replica. Il risultato è una fotografia: l'import
+  reale resta l'autorità (un merge di conti nel frattempo può cambiarlo; la UI lo dice).
+- Helper puro condiviso `_split_new_duplicates(rows, family_hashes, existing_hashes)` (comprende il dedup
+  interno al file, `existing_hashes.add(row_hash)`), usato **anche** da `_import_my_finance_rows`: dry-run e
+  import non possono divergere.
+- Validazione leggibile nel parser: `validate_my_finance_xlsx(file) -> list[str]` in
+  `backend/app/ingestion/my_finance_parser.py`: `.xlsx` leggibile, fogli `Spese` ed `Entrate` presenti, in
+  riga 2 le colonne `Data e ora`, `Categoria`, `Conto`, `Importo in valuta predefinita`. Motivi in
+  italiano. Usata anche dall'import reale (400 con messaggio chiaro).
+- Risposta (sempre 200 per gli esiti del file; KO non è un errore HTTP):
+  `{ ok, reasons[], warnings[], months[], month|null, totals:{expense,income}, new_totals:{expense,income},
+  rows:{valid,new,duplicates,invalid}, unmapped_categories_count }`.
+  KO se: file illeggibile, fogli o colonne mancanti, 0 righe valide. **Più mesi → `warnings`, non KO (D1).**
+  Nessun path, nessun secret (regola 7).
+
+### C — Import storico (master sheet)
+- `POST /import/historical/dry-run`: campi **additivi** `ok`, `reasons[]`, `period:{from,to}`,
+  `totals:{expense,income}`; parse fallito → 200 `ok:false` con motivo (oggi 400 grezzo). **Resta su DB
+  effimero (ADR-0015 p.6)**: i duplicati sono solo quelli interni al file, e la UI lo dice.
+- Commit: conferma a 2 passi **solo in UI** (AlertDialog come la Zona pericolosa di
+  `frontend/src/pages/Backup.tsx`: Annulla / Conferma, riepilogo dentro: periodo, righe, spese, entrate).
+  Backend invariato: il commit non è distruttivo e il dedup protegge (ADR-0015 p.6). Abilitato solo dopo
+  un dry-run `ok` sullo stesso file.
+- **Import My Finance reale con conferma (D4)**: "Importa" si abilita solo dopo un Test OK sullo stesso
+  file; il dialog mostra mese, righe nuove, spese ed entrate nuove.
+
+### D/E — Debito 14 ed errori
+- Niente `JSON.stringify` a vista: riepiloghi in card; righe saltate e quadratura mensile in `<details>`
+  con `whitespace-pre-wrap break-words` (quadratura come tabellina).
+- Ogni mutation (test, import, dry-run, commit) mostra l'errore in chiaro (`ApiError.message` = `detail`),
+  `role="alert"` + `scrollIntoView({ block: 'nearest' })` come in Backup.
+- Per ogni sezione un riquadro "Requisiti del file" (testo semplice, nessun dato reale).
+
+## Task
+| # | Contenuto | File | Test | Righe stimate |
+|---|---|---|---|---|
+| T0 | Correzione di copilot-instructions: il controllo `git grep -i patrimon -- backend frontend/src` = 0 vale per il codice; la riga del divieto resta. Poi commit del piano | `.github/copilot-instructions.md`, piano | grep | ~2 |
+| T1 | `validate_my_finance_xlsx` + uso in `/import/my-finance` | `my_finance_parser.py`, `imports.py` | `tests/test_my_finance_validation.py`: foglio mancante, colonna mancante, file non xlsx, file valido; xlsx sintetici generati da codice (openpyxl), dati inventati | ~50 + ~80 test |
+| T2 | `POST /import/my-finance/dry-run` + `_split_new_duplicates` condiviso | `imports.py` | `tests/test_import_my_finance_dry_run.py`: **nessuna scrittura** (conteggi di transactions, category_pending, accounts, import_batches invariati; **nessuna `CategoryPending` nuova** con una categoria non mappata nel file; **replica non aggiornata**: `refresh_replica_best_effort` non chiamata, verificato con monkeypatch); new/duplicates su DB seminato; famiglia alias (conto unito); duplicato interno al file; dry-run.new == import.imported subito dopo; KO con motivi; più mesi → warning; nessun path nella risposta; `SPA_ROUTES` senza collisione | ~90 + ~200 test |
+| T3 | Dry-run storico arricchito (`ok`, `reasons`, `period`, `totals`; parse KO → 200) | `imports.py` | estensione dei test storici + nuovi casi; i campi esistenti restano invariati | ~40 + ~80 test |
+| T4 | ADR-0042 Proposed (endpoint nuovo, campi additivi, dry-run My Finance che legge il DB live in sola lettura; **D2 citata come punto aperto, non decisa**) + note di rettifica ad ADR-0015 p.6, ADR-0030 p.5, ADR-0013 | `docs/DECISIONS.md` | — | ~50 |
+| T5 | Pannello MoM a tabella con mini-barre, top 8 + Altre categorie, regole sugli zeri | `lib/month-over-month.ts`, `MonthOverMonthPanel.tsx` | `npm run build` + lint; casi limite al CP1 | ~70 + ~120 |
+| **CP1** | **Utente dal browser** (stack di prova, vedi Verifica): dashboard light e dark, 1280 px e 375 px, mese con una categoria nuova e una azzerata | | | |
+| T6 | Import My Finance: requisiti, "Test import", riepilogo OK/KO, "Importa" dopo Test OK + dialog | `Import.tsx`, eventuale `components/import/*` | build + lint | ~180 |
+| T7 | Import storico: requisiti, spiegazione Dry-run/Commit, riepilogo, commit con dialog, `<details>` | `Import.tsx` | build + lint | ~150 |
+| T8 | Errori in chiaro su tutte le mutation, chiusura del debito 14 | `Import.tsx`, `docs/ARCHITECTURE.md` | build + lint | ~40 |
+| **CP2** | **Utente dal browser** sullo stack di prova (porta 8001): file sintetico valido, file con foglio mancante, file già importato (tutte già presenti), file con due mesi (avviso), storico dry-run → commit → Annulla e poi Conferma | | | |
+| T9 | `app.version` `0.1.0-phase14.4`; stato in CLAUDE.md e ARCHITECTURE; **guida utente `USER_GUIDE.md` (sezioni Import e Dashboard)** e **README se cita la pagina Import**; review finale Opus | `main.py`, docs | suite completa | ~80 |
+
+## Gate (a fine T3, T8, T9)
+- `pytest` verde (oggi 1080 + 2 skip, solo aumento); `alembic heads` = una riga, `0008`.
+- `npm run build` pulito; **oxlint: solo il warning noto**.
+- **`package.json` e lock invariati (nessuna dipendenza nuova).**
+- `git grep -i patrimon -- backend frontend/src` = 0; hook pre-commit + denylist personale passano.
+- Nessun dato reale in test, piano, esempi (regola 9): solo `<categoria>`, `<conto>`, importi inventati.
+- Merge e deploy solo su istruzione dell'utente.
+
+## Verifica (CP1, CP2, curl)
+**Mai `localhost:8000`: è la produzione.** Prove solo su uno stack di prova separato:
+- backend esposto sulla **porta 8001**;
+- volumi e `/secrets` dello stack di prova **sotto la scratch**, mai quelli di produzione;
+- **copia** del DB nella scratch, presa a stack di produzione fermo oppure con il backup via API;
+- produzione mai toccata, **immagine `:latest` invariata** (lo stack di prova usa un tag proprio);
+- prima di `up`: verifica che la porta 8001 sia libera e che i volumi puntino alla scratch;
+- dopo `up`: riportare solo i booleani "provider AI configurato" e "token Drive presente", senza valori.
+
+I file `.xlsx` usati con curl e nella prova dell'utente sono **sintetici, con dati inventati**, e restano
+nella scratch: mai nel repo, salvo le fixture dei test, generate da codice. Esempio:
+`curl -F file=@<file-sintetico>.xlsx localhost:8001/import/my-finance/dry-run`, con conteggi del DB di prova
+invariati prima e dopo.
+
+## Registro dei rinvii
+- **C — Import storico (master sheet)**: "D2 aperta: duplicati reali nel dry-run storico, da decidere a
+  sviluppo avanzato (dopo CP2)".
+- Test runner frontend (nessun vitest nel repo): la logica di `month-over-month.ts` si verifica al CP1.
+- Conferma lato backend (`confirm`) per il commit storico: non introdotta (non distruttivo).
+- Debito 13 (layout mobile della sidebar): fuori perimetro.
+
+## Saltato di proposito
+- Nessun cambio al contratto di `/insights` per il confronto mese su mese: Δ € e "nuova" si calcolano nel
+  frontend dai dati già presenti.
+- Nessuna revision Alembic, nessuna tabella per i risultati dei test di import (il dry-run non persiste nulla).
+- Nessun Recharts nel pannello MoM: la tabella non ne ha bisogno.
+- Nessun cambio a Metabase e alla replica.
+- Nessuna nuova dipendenza npm o Python.
+
+## Contro-proposte
+Nessuna.
+
+## Ordine rispetto al Blocco 3 (deciso dall'utente)
+Prima questo blocco (14.4), poi `metabase-optional` (14.5).
