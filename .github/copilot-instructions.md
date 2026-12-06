@@ -21,6 +21,9 @@ produzione). Docker Compose (`pp-backend`, `pp-metabase`).
 6. Nessuna route SPA con lo stesso path esatto di un endpoint API (pagine in italiano, endpoint in
    inglese).
 7. Dubbi o incoerenze: fermarsi e chiedere, non indovinare.
+8. Nessun dato personale reale (importi, conti, categorie, conteggi, nomi di file di backup) in file
+   tracciati: repository pubblico. Solo segnaposto o esempi inventati. Controllo: hook più
+   `.git/info/personal-denylist`, da tenere aggiornato a mano.
 
 ## Cose che rompono facilmente
 - `alembic/env.py` governa le FK per tutte le migration; un `batch_alter_table` su altre tabelle

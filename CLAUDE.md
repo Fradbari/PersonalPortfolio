@@ -36,6 +36,10 @@ automatico e predisposizione AI. **One-click** Docker (Windows ora, Raspberry ar
 8. **Nessuna route SPA condivide un path esatto con un endpoint API** (ADR-0033): pagine in
    italiano (`/transazioni`, `/impostazioni`, `/backup-restore`…), endpoint in inglese. Verificato
    da test di regressione su `SPA_ROUTES` in `main.py`, non dalla disciplina.
+9. **Nessun dato personale reale** (importi, conti, categorie, conteggi, nomi di file di backup) **in
+   file tracciati: il repository è pubblico.** Solo segnaposto (`<importo>`, `<conto>`,
+   `<conteggio>`, `<file-backup>`, `<categoria>`) o esempi inventati. Controllo: hook `pre-commit`
+   più `.git/info/personal-denylist` (solo locale, da tenere aggiornato a mano; vedi SECURITY.md).
 
 ## Mappa fasi (dettaglio + stato vivo in docs/ARCHITECTURE.md)
 F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico (dry-run, dal 2026) ·

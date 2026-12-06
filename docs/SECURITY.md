@@ -47,6 +47,29 @@ git add -f /tmp/fake_oauth.json && git commit -m "test" ; echo "exit=$?"
 # atteso: "BLOCKED ..." + exit diverso da 0. Poi: git reset /tmp/fake_oauth.json
 ```
 
+## Dati personali nel repository pubblico (2026-12-06)
+Il repository è **PUBLIC**. Regola: **nessun dato personale reale** (importi, nomi di conti e alias,
+nomi di categoria, conteggi del DB, nomi dei file di backup) **in file tracciati**: solo segnaposto
+(`<importo>`, `<conto>`, `<conteggio>`, `<file-backup>`, `<categoria>`) o esempi inventati. Vale per
+codice, test, documenti e messaggi di commit.
+
+Controllo: lo stesso hook `pre-commit` legge `.git/info/personal-denylist` (se esiste) e blocca il
+commit quando una riga di un file staged combacia con una riga dell'elenco. A differenza dei
+marcatori di secret, **vale anche per `docs/*.md`**. Il messaggio riporta solo file e numero di riga,
+mai il testo trovato.
+- Formato: una regex ERE per riga (`grep -E`); righe vuote e commenti `#` ignorati.
+- Il file sta dentro `.git`: non si committa e non si pusha, quindi **ogni clone se lo ricrea**; senza
+  il file il controllo è saltato in silenzio.
+- **Si aggiorna a mano**: quando i dati vivi cambiano (nuovi conti, categorie, importi di riferimento)
+  si aggiunge il termine. Termini troppo generici danno falsi positivi (es. un numero che è anche un
+  conteggio di test): meglio una regex con contesto.
+- Test: mettere un termine finto nell'elenco, creare un file con quel termine, `git add`, lanciare
+  `bash .githooks/pre-commit` (atteso `BLOCKED ... riga N`, exit 1); poi togliere il termine.
+
+Limite: la regola non rende non-pubblico ciò che è già stato pubblicato. La storia precedente al
+2026-12-06 su `origin/master` non è stata riscritta e contiene ancora alcuni dati (nome del conto,
+conteggi, nomi dei file di backup, importi totali del dataset storico).
+
 ## Come fornire le credenziali a runtime
 1. **Token OAuth Google Drive** (backup, ADR-0035): lo genera l'utente, una tantum, sul proprio PC
    con `scripts/gdrive_oauth_setup.py` (procedura completa nella sezione «Backup su Google Drive»).

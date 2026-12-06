@@ -581,9 +581,13 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     vengono sincronizzati sul cloud del tenant aziendale. Due problemi: dati finanziari personali e
     copie dei backup fuori dal perimetro previsto da SECURITY.md, e un client di sincronizzazione che
     legge file SQLite scritti di continuo (`-wal`, `-shm`) con rischio di lock, conflitti e copie
-    incoerenti. Nessuna azione nei Blocchi 1-3. Rimedio da decidere con l'utente: spostare il repo,
-    o le sole directory dei volumi, fuori dalla cartella sincronizzata (oppure escluderle dalla
-    sincronizzazione), con nota in SECURITY.md.
+    incoerenti. **Rischio accettato dall'utente il 2026-12-06: il repository resta in OneDrive.**
+    Perimetro reale sincronizzato: l'intero repository, quindi i volumi (`data/`, `replica/`,
+    `backups/`, `data/archive/`), `metabase-data/`, la cartella `.git` (storia, reflog, rami locali
+    `backup/*` con dati non filtrati, `.git/info/personal-denylist` con i termini reali) e il file di
+    ambiente locale (non nominato per policy). Mitigazione: `docker compose down` prima di ogni
+    operazione sul DB (restore, ricostruzione, copia, archiviazione) per fermare le scritture sui
+    file `-wal`/`-shm` mentre il client di sincronizzazione li legge. Nessun'altra azione prevista.
 
 Non è debito: `/impostazioni` con `-1` su `ai_history_max_turns` è bloccato dal fumetto di validazione
 nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato dall'utente.
@@ -657,7 +661,7 @@ STATO
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);
-  13, 14 e 17 restano; 18 (cartella OneDrive aziendale) da decidere con l'utente; il 16 è chiuso.
+  13, 14 e 17 restano; 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)

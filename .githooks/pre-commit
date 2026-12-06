@@ -7,10 +7,24 @@ set -euo pipefail
 
 patterns='private_key|client_email|auth_uri|token_uri|"refresh_token"|"client_secret"|-----BEGIN [A-Z ]*PRIVATE KEY-----'
 blocked=0
+# Denylist locale dei dati personali (vedi docs/SECURITY.md): assente -> controllo saltato.
+denylist=$(git rev-parse --git-path info/personal-denylist)
+[ -f "$denylist" ] || denylist=""
 
 # Solo file aggiunti/modificati staged (A=added, C=copied, M=modified)
 while IFS= read -r file; do
   [ -z "$file" ] && continue
+  # Denylist dei dati personali (repository pubblico): vale per TUTTI i file, docs/*.md compresi.
+  # Il file e' solo locale (dentro .git, mai committato), una regex ERE per riga; righe vuote e
+  # commenti '#' sono scartati (una riga vuota in `grep -f` combacerebbe con tutto).
+  # Si stampano solo file e numero di riga, mai il testo trovato.
+  if [ -n "$denylist" ]; then
+    lines=$(grep -InE -f <(grep -Ev '^[[:space:]]*(#|$)' "$denylist") <(git show ":$file" 2>/dev/null) | cut -d: -f1 | paste -sd, - || true)
+    if [ -n "$lines" ]; then
+      echo "BLOCKED: dato personale (denylist) nel file staged -> $file, riga $lines"
+      blocked=1
+    fi
+  fi
   # docs/*.md sono doc di governance che citano letteralmente i marcatori sopra come
   # testo esplicativo (ADR-0011/ADR-0014) -> falso positivo strutturale. I secret reali
   # non transitano mai per markdown scritto a mano (vivono solo in secrets/, gitignored).
@@ -30,8 +44,9 @@ done < <(git diff --cached --name-only --diff-filter=ACM)
 
 if [ "$blocked" -ne 0 ]; then
   echo ""
-  echo "Commit annullato: rilevato contenuto tipo-secret."
+  echo "Commit annullato: rilevato contenuto tipo-secret o dato personale."
   echo "Chiavi di Service Account e file di token OAuth (refresh token, client secret) NON vanno mai committati: fornirli a runtime via volume montato / .env."
+  echo "Dati personali (importi, conti, categorie, conteggi, nomi di file di backup): usare segnaposto (<importo>, <conto>, <conteggio>, <file-backup>)."
   echo "Dettagli: docs/SECURITY.md"
   exit 1
 fi
