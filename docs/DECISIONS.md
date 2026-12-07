@@ -116,6 +116,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 - Conseguenze: dataset iniziale coerente e circoscritto; tab anteriori a `<min>` non importati.
 - Nota proposta 2026-11-25 (ADR-0039, Proposed): se `principale` viene unito a un altro conto,
   resta come alias e l'import storico lo risolve sul conto canonico.
+- Nota proposta 2026-12-07 (ADR-0043 p.1, Proposed; vale con la sua accettazione): la **decisione sul
+  minimo non cambia** (`import_min_year`, default `IMPORT_MIN_YEAR=2026`; lo storico anteriore al minimo
+  non si considera). Cambia la forma delle conseguenze: "tab anteriori a `<min>` non importati" diventa
+  "fogli-anno sotto il minimo **ignorati**" (elencati in `ignored_sheets` nel dry-run e nel commit), e il
+  minimo è un vero minimo: si importano **tutti** i fogli-anno uguali o successivi, non solo il foglio
+  del minimo.
 
 ## ADR-0013 — Parsing export My Finance: colonna importo, layout foglio, `category_raw`
 - Status: Accepted — Fase: F1 — Data: 2026-07-13
@@ -227,6 +233,13 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   fallito diventa 200 `ok: false` con motivo fisso (prima 400 con il testo dell'eccezione). Il commit
   resta senza flag di conferma nel backend; la conferma a 2 passi vive solo in UI. Se il dry-run storico
   debba leggere il DB vivo (duplicati reali) è il **punto aperto D2**, non deciso.
+- Nota proposta 2026-12-07 (ADR-0043 p.1, Proposed; vale con la sua accettazione): due punti cambiano.
+  Il contesto "tab da considerare" diventa "**fogli-anno** il cui nome (4 cifre, dopo `strip()`) è uguale o
+  successivo a `import_min_year`", non più solo il foglio del minimo; i fogli non-anno restano ignorati
+  (strumenti di compilazione). Il punto 5 ("year sempre `IMPORT_MIN_YEAR` per questo tab") diventa
+  "**year = `sheet_year` del foglio**" (il parser lo riceve già come parametro): ogni foglio ha il proprio
+  anno. Le righe di più fogli passano in un solo giro di dedup e quadratura (per `(anno, mese)`).
+  Decisioni 1-4, 6 e 7 invariate.
 
 ## ADR-0017 — Replica read-only: conversione WAL→DELETE post-copia (specializza ADR-0004)
 - Status: Accepted — Fase: F3 — Data: 2026-07-14
@@ -1082,6 +1095,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   "confronto mese su mese" del p.5 ("barre + delta %") diventa una **tabella con mini-barre** (top 8 +
   "Altre categorie", "nuova" / "−100%" per i casi con zero, Δ € e Δ %), con colori dei soli token
   semantici. Il resto del set di pannelli e il contratto di `/insights/panels` non cambiano.
+- Nota proposta 2026-12-07 (ADR-0043 p.2, Proposed; vale con la sua accettazione): i sottotitoli dei
+  pannelli finestrati (cash flow, categorie, saldo cumulato, trend risparmio) **non sono più fissi** su
+  "ultimi 12 mesi": seguono il periodo scelto nel selettore della dashboard (prop `windowLabel`:
+  "ultimi 12 mesi" | "tutto lo storico"). Il confronto mese su mese resta indipendente dalla finestra
+  (riceve il `date_from` del chiamante). Contratto di `/insights/panels` invariato.
 
 ## ADR-0031 — Test di connettività Google Drive (F10): probe write→read→delete, credenziali lette solo da config, errori sanitizzati, cleanup best-effort (specializza ADR-0018 e ADR-0027)
 
@@ -2436,3 +2454,52 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   SPA in collisione con un path API (regola 8: `/import/my-finance/dry-run` è un endpoint, la pagina resta
   `/import`). Rischio accettato: la fotografia del dry-run può differire dall'import reale.
   `docs/ARCHITECTURE.md` (debito 14 chiuso) e `USER_GUIDE.md` sono già allineati (T9).
+- Nota proposta 2026-12-07 (ADR-0043 p.1, Proposed; vale con la sua accettazione): il p.6 resta valido,
+  con **altri campi additivi** nel dry-run storico: `sheets[]`, `ignored_sheets[]` e `skipped_rows[].sheet`
+  (ADR-0043). I campi del p.6 non cambiano significato, ora calcolati sull'insieme dei fogli letti.
+  **La D2 (p.11) resta aperta**: il dry-run storico vede ancora solo i duplicati interni al file, e per
+  più fogli solo quelli tra fogli dello stesso file.
+
+## ADR-0043 — Import storico multi-foglio (tutti i fogli-anno dal minimo in poi) e selettore di periodo della dashboard nell'URL (specializza ADR-0012, ADR-0015, ADR-0030; estende ADR-0042 p.6)
+
+- Status: Proposed — Fase: `storico-anni-dashboard` (Blocco 14.5) — Data: 2026-12-07
+- Piano: `docs/superpowers/plans/storico-anni-dashboard-plan.md`
+- Contesto: l'impostazione "Anno minimo import storico" prometteva un minimo, ma l'import storico leggeva
+  **solo** il foglio col nome uguale al minimo (ADR-0015, ADR-0012): per caricare più anni bisognava
+  cambiare l'impostazione a ogni giro. La dashboard, inoltre, mostrava sempre gli ultimi 12 mesi
+  (ADR-0030, `GET /insights/panels` con `months=12`), senza modo di vedere lo storico caricato. Parser,
+  dedup e quadratura erano già per foglio / per `(anno, mese)`.
+- Decisione:
+  1. **Import storico su tutti i fogli-anno `>= import_min_year`.** Un foglio-anno è un foglio il cui nome,
+     dopo `strip()`, è di 4 cifre. Ogni foglio è letto con il proprio `sheet_year`; le righe di tutti i
+     fogli passano in un solo giro di dedup e di quadratura. **Un solo `ImportBatch` per file** (come
+     prima). Dedup (ADR-0005) e hash invariati: rifare il commit dà solo duplicati. Chiave
+     `import_min_year`, variabile d'ambiente e default invariati.
+  2. **Fogli non letti, mai in silenzio per quelli-anno.** I fogli non-anno restano ignorati (strumenti di
+     compilazione, ADR-0015). I fogli-anno non letti finiscono in `ignored_sheets: [{name, reason}]` con
+     motivo fisso: "anno precedente al minimo", "anno duplicato" (stesso anno dopo `strip()`: il primo
+     vince) o "formato non riconosciuto" (l'eccezione va solo nel log, regola 7). Se nessun foglio è
+     leggibile: dry-run 200 `ok: false`, commit 400, con una frase fissa che elenca i nomi dei fogli del
+     file stesso (non secret, non path).
+  3. **Contratto additivo (ADR-0042 p.6 preservato).** Dry-run: `sheets: [{name, rows, would_import, totals,
+     new_totals}]`, `ignored_sheets`, `skipped_rows[].sheet`. Commit: `sheets: [{name, imported,
+     skipped_duplicates}]`, `ignored_sheets`. I campi esistenti restano, ora sull'insieme dei fogli letti.
+  4. **Storico anteriore al minimo: non si considera** (decisione dell'utente). ADR-0012 non cambia
+     decisione, solo la forma delle conseguenze.
+  5. **Avviso fisso sul doppio conteggio** nella card del dry-run, nella card del commit e nel dialog di
+     conferma: se gli stessi mesi sono già stati importati da My Finance, il dedup **non** li riconosce
+     (conto `principale` contro conti reali, `category_raw` diverse: hash diversi). È un limite noto, non
+     risolto da questo ADR; si collega alla D2 di ADR-0042.
+  6. **Selettore di periodo della dashboard.** Due pulsanti "Ultimi 12 mesi" / "Tutto" (componente
+     `Button` della casa, `aria-pressed`) sopra i KPI. Stato **solo nell'URL** (`?period=all`; assente =
+     12 mesi), `replace: true` come i filtri di F12. È un **filtro di vista**, non una configurazione:
+     resta fuori da `/settings` (ADR-0027, regola 6, che riguarda le impostazioni persistenti).
+  7. **"Tutto" = `GET /insights/panels?months=600`**, nessuna modifica al backend (decisione dell'utente).
+     `shortcut: "Tutto" = 50 anni di finestra, da sostituire con un parametro esplicito solo se lo storico
+     supera i 50 anni` (commento nel codice). Aggregazione sempre **mensile**: leggibile fino a qualche
+     anno; con molti anni le barre del cash flow si affollano (voce di registro M1, da giudicare al CP2).
+     Confronto mese su mese e KPI per conto restano indipendenti dalla finestra.
+- Conseguenze: nessuna revision Alembic (`alembic heads` = `0008`), nessuna dipendenza nuova, nessuna
+  route SPA in collisione con un path API (regola 8). Rischi accettati: il doppio conteggio col My Finance
+  non è visto dal dedup (p.5); abbassare il minimo importa anni oggi esclusi da ADR-0012; il selettore
+  non ha ancora una finestra intermedia (es. ultimi 3 anni). Resta `Proposed` fino al CP2.
