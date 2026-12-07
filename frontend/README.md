@@ -48,7 +48,7 @@ pagina (elenco completo per router in [../backend/README.md](../backend/README.m
 |---|---|---|
 | `/` | `Dashboard.tsx` | `GET /insights/panels` (più `GET /insights` per il saldo per conto) |
 | `/transazioni` | `Transactions.tsx` | `GET` `POST /transactions` (`POST` = form manuale), `PUT` `DELETE /transactions/{id}`, `GET /categories`, `GET /accounts` |
-| `/import` | `Import.tsx` | `POST /import/my-finance`, `POST /import/historical/dry-run`, `POST /import/historical/commit` |
+| `/import` | `Import.tsx` (parti condivise in `components/import/ImportParts.tsx`) | `POST /import/my-finance`, `POST /import/my-finance/dry-run`, `POST /import/historical/dry-run`, `POST /import/historical/commit` |
 | `/categorie-pending` | `CategoriesPending.tsx` | `GET /categories/pending`, `POST /categories/pending/{id}/resolve` |
 | `/conti` | `Accounts.tsx` | `GET /accounts/overview`, `PATCH` `DELETE /accounts/{id}`, `POST /accounts/{id}/merge` |
 | `/backup-restore` | `Backup.tsx` | `GET` `POST /backup`, `GET /backup/last`, `POST /backup/gdrive-test`, `POST /backup/restore`, `GET` `DELETE /data/months/{ym}`, `POST /data/reset` |
@@ -71,6 +71,12 @@ ci siano collisioni.
   classe prima del bundle, per evitare il lampo bianco al reload.
 - **Grafici.** Nessun grafico dichiara colori propri: tutti usano `src/lib/chart-config.ts`. Un
   `stroke="#..."` in una modifica è un difetto.
+- **Pagina Import (ADR-0042).** `components/import/ImportParts.tsx` raccoglie le parti di sola vista
+  (errore in chiaro, dialog di conferma, riepilogo, elenchi): la UI non mostra mai JSON grezzo né testo
+  d'eccezione, solo il `detail`/`reasons` fissato dal backend.
+- **Confronto mese su mese.** La logica (delta € e %, casi `new`/`cleared`) è pura in
+  `src/lib/month-over-month.ts`; `MonthOverMonthPanel.tsx` è solo vista. Il contratto di
+  `/insights/panels` non cambia.
 - **Componenti UI.** La CLI shadcn non è inizializzata (nessun `components.json`): i componenti
   nuovi si portano a mano in `src/components/ui/`, come già `button.tsx` e `alert-dialog.tsx`.
   Tailwind resta alla v3.

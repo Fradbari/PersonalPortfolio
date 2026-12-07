@@ -24,13 +24,15 @@ Fuori da `docs/`:
 ## docs/superpowers/
 
 Contiene i plans/specs storici, uno per fase. Non serve dettagliarli qui: vedi
-[superpowers/README.md](superpowers/README.md) per l'indice.
+[superpowers/README.md](superpowers/README.md) per l'indice. Piano del blocco 14.4 (import con dry-run,
+confronto mese su mese): [superpowers/plans/ux-import-dashboard-plan.md](superpowers/plans/ux-import-dashboard-plan.md).
 
 ## Stato
 
 Versione `0.1.0-phase14.4` (fase 14). Il backend, l'interfaccia, il backup, la chat AI con storico e le
 operazioni sui dati sono completi. La roadmap F8-F14 è organizzata in tre blocchi: i Blocchi 1
-(`data-ops`) e 2 (`ai-chat-ux`) sono chiusi e mergiati su `master`; il Blocco 3 (`metabase-optional`,
+(`data-ops`) e 2 (`ai-chat-ux`) sono chiusi e mergiati su `master`, come il blocco `ux-import-dashboard`
+(14.4); il Blocco 3 (`metabase-optional`,
 Metabase spenta di default) è pianificato. F7 (Raspberry Pi arm64) è parcheggiata in attesa
 dell'hardware, non è bloccante.
 
