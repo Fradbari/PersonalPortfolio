@@ -1,0 +1,202 @@
+# Piano: blocco `storico-anni-dashboard` (0.1.0-phase14.5)
+
+Stato: **APPROVATO dall'utente il 2026-12-07** (risposte in §Domande, chiuse). Branch
+`storico-anni-dashboard` da `master` (`5af558b` = `origin/master`, status pulito, produzione a
+`0.1.0-phase14.4`): commit 1 = questo piano, commit 2 = etichetta 14.6 per `metabase-optional`
+(CLAUDE.md, ARCHITECTURE.md, suo piano). Nessun push. Il codice parte da T1 in una nuova sessione.
+
+Vincoli del blocco: file di ambiente e `secrets/` mai toccati; niente heredoc; subagenti senza Bash; DB vivo
+mai (né letto né copiato); regola 9 (solo segnaposto `<anno>`, `<min>`, `<categoria>`, `<importo>`,
+`<conteggio>`, `<file-backup>`; anni delle fixture inventati); nessuna dipendenza nuova; `alembic heads`
+resta `0008`, altrimenti STOP.
+
+## Contesto
+
+### Problema 1 — "Anno minimo import storico" fa un "anno esatto"
+Causa (verificata dall'utente, non rifatta): [imports.py](../../../backend/app/routers/imports.py) nel dry-run
+(`import_historical_dry_run`) e nel commit (`import_historical_commit`) chiama
+`parse_master_sheet_xlsx(..., sheet_name=str(min_year), sheet_year=min_year)`. Un file con il solo foglio
+`<anno>` > `<min>` è rifiutato con "atteso il foglio «<min>»". L'etichetta in
+[Settings.tsx](../../../frontend/src/pages/Settings.tsx) promette un minimo.
+
+Fatti utili letti nel codice:
+- [master_sheet_parser.py](../../../backend/app/ingestion/master_sheet_parser.py): `sheet_year` serve **solo**
+  ai marcatori di mese (`Luglio`…); le righe-data usano l'anno della data stessa. Il parser è già
+  per-foglio: nessuna modifica serve lì.
+- `_ingest_master_sheet_rows` deduplica sull'intera lista di righe passata (dedup interno al file incluso,
+  ADR-0005/ADR-0039); `_monthly_quadrature` lavora per `(anno, mese)`: concatenare le righe di più fogli
+  funziona senza toccare dedup né quadratura.
+- I dict delle righe passano per chiavi esplicite (`compute_hash_dedup`, costruttore `Transaction`): una chiave
+  in più (`sheet`) non entra nell'hash né nel DB.
+- Test esistenti: `tests/test_master_sheet_parser.py` ha già `_build_xlsx(sheet_title, rows)` con openpyxl in
+  memoria; `tests/test_import_historical_dry_run.py` sostituisce `parse_master_sheet_xlsx` con monkeypatch.
+
+### Problema 2 — dashboard limitata agli ultimi 12 mesi
+- [Dashboard.tsx](../../../frontend/src/pages/Dashboard.tsx) chiama `GET /insights/panels` senza parametri.
+- [routers/insights.py](../../../backend/app/routers/insights.py): `months: int = Query(default=12, ge=1, le=600)`
+  più `date_from`/`date_to`/`account`. **Il backend accetta già un intervallo.**
+- `panels_summary` ([services/insights.py](../../../backend/app/services/insights.py)): `date_from` assente →
+  `resolve_window_start(months, now=clock.local_now(clock.user_tz(session)))`, primo giorno del mese
+  `months-1` mesi fa nel fuso dell'utente (ADR-0040 T5). Un solo `monthly_trend` alimenta tre pannelli.
+
+Pannelli **dipendenti dalla finestra** (`resolved_date_from`):
+| Pannello | File | Nota |
+|---|---|---|
+| KPI (entrate, uscite, netto, tasso) | `KpiCards.tsx` | nessun sottotitolo oggi |
+| Saldo cumulato | `CumulativeBalancePanel.tsx` | sottotitolo "· ultimi 12 mesi" hardcoded; con "Tutto" diventa il saldo da inizio storico |
+| Cash flow mensile | `CashFlowPanel.tsx` | idem |
+| Spesa per categoria (donut) | `CategoryDonutPanel.tsx` | idem |
+| Trend risparmio | `SavingsTrendPanel.tsx` | idem |
+
+Pannelli **indipendenti**:
+- Confronto mese su mese (`MonthOverMonthPanel.tsx`): riceve `date_from` del chiamante, mai il default da
+  `months`; resta sull'ultimo mese con dati e il precedente.
+- Saldo per conto (`BalanceByAccountPanel.tsx`): `GET /insights`, già tutto lo storico.
+
+## Decisioni proposte
+
+### P1 — Alternative
+
+**(a) Minimo vero.** Si leggono tutti i fogli il cui nome è un anno (4 cifre) `>= <min>`, ognuno con il proprio
+`sheet_year`; righe concatenate in un solo passaggio di dedup e quadratura; riepilogo per foglio; KO solo se
+nessun foglio valido; fogli-anno `< <min>` elencati come "ignorati".
+- Pro: l'etichetta diventa vera; un file con più anni si importa in un colpo; nessun cambio a parser, dedup
+  (ADR-0005 intatto: hash invariato, dedup anche tra fogli dello stesso file), quadratura e schema; contratto
+  del dry-run solo **additivo** (ADR-0042 p.6 preservato).
+- Contro: ~60 righe backend + UI per il riepilogo per foglio; più righe in un dry-run che non vede il DB vivo
+  (D2): rifare il dry-run su un file già importato mostra tutto come "senza duplicati interni"; abbassare il
+  minimo importa anni oggi esclusi da ADR-0012.
+
+**(b) Solo chiarezza.** Etichetta "Anno del foglio da importare", requisiti e messaggio d'errore che elencano i
+fogli trovati.
+- Pro: ~15 righe; nessun cambio di comportamento.
+- Contro: il caso d'uso resta impossibile senza cambiare l'impostazione a ogni anno; un file con più anni va
+  importato in più giri cambiando l'impostazione fra uno e l'altro.
+
+**Scelta: (a)** (decisa dall'utente). Costo basso perché parser, dedup e quadratura sono già per foglio/per
+(anno, mese).
+
+Dettaglio di (a):
+- Helper `_parse_master_sheets(content, min_year)` in `imports.py`: `pd.ExcelFile(io.BytesIO(content),
+  engine="openpyxl")` (pandas già presente) → `sheet_names`; foglio-anno = nome `strip()` di 4 cifre.
+  Per ogni foglio-anno `>= min`: `parse_master_sheet_xlsx(xls, sheet_name=name, sheet_year=int(name))`
+  (`pd.read_excel` accetta l'`ExcelFile`: workbook aperto una volta). Ogni riga, riga saltata e riferimento
+  mensile riceve `sheet`. Fogli non-anno: ignorati in silenzio (ADR-0015: strumenti di compilazione).
+- Un foglio-anno che non si legge → in `ignored_sheets` con motivo fisso "formato non riconosciuto"
+  (eccezione solo nel log, regola 7); gli altri proseguono.
+- Dry-run, campi **additivi**: `sheets: [{name, rows, would_import, totals, new_totals}]`,
+  `ignored_sheets: [{name, reason}]` (reason: "anno precedente al minimo" | "formato non riconosciuto");
+  `skipped_rows[].sheet`. KO (`ok: false`) se nessun foglio letto, con reason fissa "Nessun foglio con nome
+  anno uguale o successivo a «<min>». Fogli trovati: …" (nomi dei fogli del file stesso: non secret, non path).
+  I campi esistenti (`period`, `totals`, `new_totals`, `would_import`, `skipped_duplicates`,
+  `monthly_quadrature`…) mantengono significato, ora sull'insieme dei fogli letti.
+- **Commit storico**: stessa selezione dei fogli; **un solo `ImportBatch`** per file (come oggi); 400 con la
+  stessa frase se nessun foglio valido; risposta additiva `sheets: [{name, imported, skipped_duplicates}]`,
+  `ignored_sheets`. Dedup invariato: rifare il commit dà tutti duplicati.
+- Impostazione: chiave `import_min_year` e variabile d'ambiente **invariate**; l'etichetta resta "Anno minimo
+  import storico" (ora vera) + una riga di aiuto "Si importano i fogli con nome uguale o successivo a
+  quest'anno".
+- Storico anteriore al minimo (deciso dall'utente): **non si considera**. I fogli-anno `< <min>` restano
+  ignorati; ADR-0012 **non cambia decisione**, solo note di rettifica sulla forma.
+- **Avviso fisso** (deciso dall'utente) nella card del dry-run storico, nella card del commit e nel dialog del
+  Commit: "Se gli stessi mesi sono già stati importati da My Finance, il dedup non li riconosce: verifica
+  prima di confermare". Motivo: stessi mesi in master sheet e My Finance → hash diversi (conto `principale`
+  contro conti reali, `category_raw` diverse) → doppio conteggio non visto dal dedup (voce di registro).
+
+### P2 — Selettore "Ultimi 12 mesi" / "Tutto"
+- Nella pagina, stato **solo nell'URL** (`useSearchParams`, `?period=all`; assente = 12 mesi, default di oggi),
+  `replace: true` come i filtri di F12 ([Transactions.tsx](../../../frontend/src/pages/Transactions.tsx)).
+  Perché non in `/impostazioni`: è un **filtro di vista**, non una configurazione (regola 6/ADR-0027 riguarda
+  le impostazioni persistenti dell'app); nell'URL è condivisibile, sopravvive al reload, "indietro" funziona,
+  e due schede possono mostrare finestre diverse.
+- Controllo: due pulsanti `Button` con `aria-pressed` sopra i KPI (componenti della casa, nessun select nuovo).
+- Backend: **nessuna modifica** (deciso dall'utente). "Tutto" = `GET /insights/panels?months=600` (massimo
+  già ammesso).
+  `shortcut: "Tutto" = 50 anni di finestra, da sostituire con un parametro esplicito solo se lo storico supera
+  i 50 anni` (commento nel codice). Contratto, fuso e `month_over_month` invariati.
+- `queryKey: ['insights', 'panels', period]`; i quattro pannelli con sottotitolo ricevono una prop
+  `windowLabel` ("ultimi 12 mesi" | "tutto lo storico"); i KPI mostrano la finestra attiva tramite il
+  selettore stesso.
+- Prestazioni: `monthly_trend` e `category_breakdown` fanno `GROUP BY` mese in SQLite su poche migliaia di
+  righe; senza `date_from` è una scansione completa comunque piccola. Aggregazione **mensile** anche con
+  "Tutto" (~12 punti per anno, leggibile fino a qualche anno); aggregazione annuale saltata (contro-proposta 2).
+
+## ADR
+- **ADR-0043 (Proposed)**: (1) import storico su tutti i fogli-anno `>= import_min_year`, campi additivi
+  `sheets`/`ignored_sheets`/`skipped_rows[].sheet`, un `ImportBatch` per file; (2) selettore di periodo della
+  dashboard nell'URL, filtro di vista fuori da `/settings`, `months=600` per "Tutto".
+- Note di rettifica: ADR-0012 (conseguenze: "tab pre-minimo non importati" → "fogli-anno sotto il minimo
+  ignorati"; decisione sul minimo **invariata**), ADR-0015 (contesto "tab da
+  considerare" e p.5 "year = sheet_year del foglio"), ADR-0042 p.6 (nuovi campi additivi; D2 resta aperta),
+  ADR-0030 (sottotitoli dei pannelli finestrati non più fissi).
+
+## Task
+| # | Contenuto | File | Test | Righe stimate |
+|---|---|---|---|---|
+| T1 | `_parse_master_sheets` + dry-run e commit storico multi-foglio, campi additivi, KO/400 con fogli trovati | `imports.py` | nuovo `tests/test_import_historical_multi_year.py`, master sheet **multi-foglio generato da codice** (openpyxl in memoria, anni e importi inventati, es. `2091`-`2093`, `<categoria>` fittizie): solo foglio `> min` → ok (riproduzione del bug); fogli `< min` elencati in `ignored_sheets`; nessun foglio valido → `ok:false` con fogli trovati (dry-run) e 400 (commit); un foglio rotto fra due validi → ignorato con motivo fisso, gli altri letti; marcatore di mese datato con l'anno del **proprio** foglio; somma di `sheets[].totals` == `totals`; quadratura con mesi di due anni; commit scrive righe di entrambi gli anni in un solo `ImportBatch`; secondo commit → tutti duplicati; nessun testo d'eccezione nella risposta. Adeguare i test esistenti che sostituiscono il parser, se il file finto non ha fogli-anno | ~60 + ~180 test |
+| T2 | UI Import storico: requisiti (fogli con nome anno `>=` minimo, gli altri ignorati), riepilogo per foglio, elenco fogli ignorati, righe saltate "foglio X, riga N"; **avviso fisso sovrapposizione My Finance** in card dry-run, card commit e dialog Commit; riga di aiuto in Impostazioni | `Import.tsx`, `ImportParts.tsx` (tipo `SkippedRow.sheet?`), `Settings.tsx` | build + lint; prova al CP1 | ~65 |
+| **CP1** | **Utente dal browser** sullo stack di prova 8001: file sintetico con 3 fogli-anno (uno sotto il minimo) + un foglio non-anno; file con il solo foglio `> min`; file senza fogli validi; dry-run → commit → ripeti commit (tutti duplicati); avviso visibile nelle due card e nel dialog | | | |
+| T3 | Selettore periodo nell'URL, `months=600` per "Tutto", `windowLabel` nei 4 pannelli | `Dashboard.tsx`, `CashFlowPanel.tsx`, `CategoryDonutPanel.tsx`, `CumulativeBalancePanel.tsx`, `SavingsTrendPanel.tsx` | backend: un test in `test_insights_panels.py` che `months=600` include una transazione di 3 anni fa e `months` assente no (se non già coperto); frontend build + lint | ~45 + ~20 test |
+| **CP2** | **Utente dal browser**: DB sintetico con dati su più anni (caricati al CP1); default 12 mesi; "Tutto" cambia KPI e 4 pannelli, MoM e Saldo per conto invariati; reload e "indietro" mantengono la scelta; light e dark, 1280 px e 375 px | | | |
+| T4 | ADR-0043 Proposed + note di rettifica (ADR-0012, ADR-0015, ADR-0030, ADR-0042) | `docs/DECISIONS.md` | — | ~50 |
+| T5 | Debito 19 (incluso, perimetro esteso): segnaposto nella **versione corrente** di ADR-0015, contesto di ADR-0012 e ADR-0013, docstring di `master_sheet_parser.py` (nomi di file, fogli, anni, conteggi, categorie reali → `<file-backup>`, `<anno>`, `<conteggio>`, `<categoria>`); chiusura del debito 19 in ARCHITECTURE; storia già pubblicata **non** riscritta | `docs/DECISIONS.md`, `master_sheet_parser.py` (solo docstring), `docs/ARCHITECTURE.md` | grep con la denylist locale; pytest invariato | ~25 |
+| T6 | Chiusura: `app.version` `0.1.0-phase14.5`, `phase` `"14"`; CLAUDE.md, ARCHITECTURE (stato, debito 19 se T5), `docs/USER_GUIDE.md` (sez. storico ~righe 110-112 e 488, dashboard ~428-431, impostazioni ~548), README se cita le stesse cose; review finale Opus | `main.py`, docs | suite completa | ~60 |
+
+Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
+
+## Gate (a fine T1, T3, T6)
+- `pytest` verde (oggi 1115 + 2 skip, solo aumento); `alembic heads` = una riga, `0008` (altrimenti STOP).
+- `npm run build` pulito; oxlint: solo il warning noto.
+- `package.json`, lock e `requirements` invariati.
+- Hook pre-commit + `.git/info/personal-denylist` passano; nessun dato reale in test, fixture, piano.
+- Merge e deploy solo su istruzione dell'utente.
+
+## Verifica (CP1, CP2, curl)
+**Mai `localhost:8000`: è la produzione.** Stack di prova:
+- backend sulla **porta 8001**, tag immagine proprio (`:latest` invariata);
+- volumi e `/secrets` sotto la scratch; **DB sintetico**: vuoto, portato a `0008` dall'avvio, popolato solo con
+  il file sintetico del CP1 (commit storico) e qualche `POST /transactions` inventata. **Mai una copia del DB
+  vivo**;
+- prima di `up`: porta 8001 libera, volumi sulla scratch; dopo `up`: solo i booleani "provider AI configurato"
+  e "token Drive presente", senza valori.
+- File `.xlsx` sintetici generati da uno script nella scratch (openpyxl), mai nel repo salvo le fixture dei
+  test. Esempio: `curl -F file=@<file-sintetico>.xlsx localhost:8001/import/historical/dry-run`;
+  `curl "localhost:8001/insights/panels?months=600"`.
+
+## Registro dei rinvii
+- **Sovrapposizione master sheet / My Finance**: stessi mesi importati da entrambe le fonti non sono visti dal
+  dedup (conto e `category_raw` diversi → hash diversi) → doppio conteggio. Mitigazione: avviso fisso in UI
+  (T2). Nessun controllo automatico in questo blocco.
+- **D2** (dry-run storico sul DB vivo) resta aperta; con più fogli pesa di più: nota nella UI invariata.
+- Test runner frontend: assente (nessun vitest); la logica UI si verifica a CP1/CP2.
+- Debito 19, parte "storia già pubblicata": non si riscrive (decisione dell'utente).
+- Debito 13 e Blocco 3: fuori perimetro.
+
+## Saltato di proposito
+- Nessuna modifica a `master_sheet_parser.py` (salvo docstring se T5 esteso): è già per foglio.
+- Nessun rename di `import_min_year` né della variabile d'ambiente.
+- Nessun `ImportBatch` per foglio: uno per file, come oggi.
+- Fogli non-anno non elencati negli ignorati (sono strumenti di compilazione, ADR-0015).
+- Nessun parametro backend nuovo per la dashboard; nessuna aggregazione annuale; nessun selettore anno/intervallo
+  libero (solo 12 mesi / Tutto).
+- Nessun cambio a Metabase, replica, schema.
+
+## Contro-proposte
+1. "Tutto" con parametro esplicito `period=12m|all` invece di `months=600`: ~5 righe backend + 2 test, niente
+   numero magico, ma due manopole (`months` e `period`) sullo stesso endpoint.
+2. Aggregazione annuale automatica per cash flow e trend sopra i 36 mesi: solo se il CP2 mostra barre
+   illeggibili.
+
+## Numerazione e ordine rispetto a `metabase-optional` (deciso dall'utente: opzione A)
+Prima questo blocco = **14.5** (`0.1.0-phase14.5`), poi `metabase-optional` = **14.6** (sola etichetta: quel
+piano non cambia `app.version` né `phase`). Riferimenti "14.5" del Blocco 3 aggiornati in CLAUDE.md,
+ARCHITECTURE.md e nel suo piano, commit separato in questa sessione di PLAN.
+
+## Domande (chiuse il 2026-12-07)
+1. Problema 1 → **(a) minimo vero**, come da dettaglio.
+2. Storico anteriore al minimo → **non si considera**; fogli sotto il minimo ignorati; ADR-0012 solo note di
+   rettifica. Avviso fisso sovrapposizione My Finance in dry-run, commit e dialog; voce di registro.
+3. "Tutto" → **`months=600`**, backend invariato, commento `shortcut:`; selettore nell'URL.
+4. Numerazione → **opzione A**: questo blocco 14.5, `metabase-optional` 14.6.
+5. Debito 19 → **incluso** (T5), perimetro esteso: ADR-0015, ADR-0012 e ADR-0013 (contesto), docstring di
+   `master_sheet_parser.py`. Solo versione corrente, storia pubblicata non riscritta.
