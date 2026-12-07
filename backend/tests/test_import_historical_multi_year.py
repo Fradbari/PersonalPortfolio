@@ -103,6 +103,14 @@ def test_foglio_rotto_fra_due_validi_non_blocca_gli_altri(storico):
         assert "is not in list" not in json.dumps(body)  # nessun testo d'eccezione nella risposta
 
 
+def test_due_fogli_con_lo_stesso_anno_dopo_strip_il_secondo_e_ignorato(storico):
+    """Review T1 (I1): "2092" e "2092 " darebbero due voci identiche in `sheets` e somme per foglio doppie."""
+    data = build({"2092": [spesa(2092, 1, 5, 10.0)], "2092 ": [spesa(2092, 1, 6, 20.0)]})
+    body = storico.post(DRY, data).json()
+    assert [s["name"] for s in body["sheets"]] == ["2092"] and body["totals"]["expense"] == 10.0
+    assert body["ignored_sheets"] == [{"name": "2092", "reason": "anno duplicato"}]
+
+
 def test_marcatore_di_mese_usa_l_anno_del_proprio_foglio(storico):
     data = build(
         {"2091": [["Luglio", None, None, None], ["Entrate", 100.0, "Stipendio", None]],

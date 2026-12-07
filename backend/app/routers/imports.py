@@ -440,6 +440,9 @@ def _parse_master_sheets(content: bytes, min_year: int) -> dict:
             if int(label) < min_year:
                 parsed["ignored_sheets"].append({"name": label, "reason": "anno precedente al minimo"})
                 continue
+            if label in parsed["sheets"]:  # "2092" e "2092 ": stessa etichetta, il riepilogo per foglio si raddoppierebbe
+                parsed["ignored_sheets"].append({"name": label, "reason": "anno duplicato"})
+                continue
             try:
                 part = parse_master_sheet_xlsx(xls, sheet_name=name, sheet_year=int(label))
             except Exception:  # dettaglio solo nel log: la risposta ha una frase fissa (regola 7)
@@ -530,7 +533,7 @@ def import_historical_dry_run(file: UploadFile):
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],
         "monthly_quadrature": _monthly_quadrature(stats["imported_rows"], parsed["monthly_reference"]),
-        # Additivi (ADR-0043): riepilogo per foglio letto (le somme fanno `totals`/`new_totals`) e fogli-anno non letti.
+        # Additivi (ADR-0043): riepilogo per foglio letto (le somme fanno `totals`/`new_totals`, al centesimo) e fogli-anno non letti.
         "sheets": [
             {
                 "name": name,
