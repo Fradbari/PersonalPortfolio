@@ -171,6 +171,18 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
 - Test runner frontend: assente (nessun vitest); la logica UI si verifica a CP1/CP2.
 - Debito 19, parte "storia già pubblicata": non si riscrive (decisione dell'utente).
 - Debito 13 e Blocco 3: fuori perimetro.
+- **Review T1 (Opus, 2026-12-07): C=0, I=1 (corretto, `909126c`), M=6 rinviati**:
+  - M1 somme per foglio arrotondate al centesimo: la loro somma può differire da `totals` di ±0.01.
+  - M2 tutti i fogli-anno validi rotti: il KO dice «nessun foglio» ma i fogli ci sono; il commit non espone `ignored_sheets`.
+  - M3 commit con 0 righe valide crea un batch con `row_count=0` mentre il dry-run dà KO.
+  - M4 elenco «Fogli trovati» senza troncamento (può essere vuoto o molto lungo).
+  - M5 quadratura in ordine di workbook: lo stesso (anno, mese) può comparire due volte.
+  - M6 test mancanti: nomi con spazi, cifre non ASCII, chiusura di `ExcelFile`, dettaglio del commit su non-xlsx, sentinella più stretta sul testo d'eccezione.
+  - Note: `row_number` non è più univoco nel file (c'è `sheet`); il type hint del parser dice ancora `str | BinaryIO`.
+- **Eccezioni dichiarate (EXEC 1)**: test esistenti modificati per la nuova lettura multi-foglio
+  (`test_import_accounts.py`, `test_writer_section.py`, `test_import_historical_dry_run.py`,
+  `test_import_error_messages.py`) + fixture `fake_master_workbook` in `conftest.py`; etichetta «14.6» al titolo
+  del piano `metabase-optional` (solo etichetta).
 
 ## Saltato di proposito
 - Nessuna modifica a `master_sheet_parser.py` (salvo docstring se T5 esteso): è già per foglio.
