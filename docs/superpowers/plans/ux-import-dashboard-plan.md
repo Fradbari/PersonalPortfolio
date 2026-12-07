@@ -243,5 +243,15 @@ M7 (limite upload) **rinviato**: l'app non esce dalla rete locale, shortcut gia'
   "categorie da associare" Test vs risultato contano insiemi diversi (gia' in ADR-0042 M5, etichetta distinta in UI); focus su
   body dopo il successo (il riquadro di esito e' un `role="status"`, il focus resta sul documento); guardia doppio clic via
   `busy` e non via ref (non riproducibile: i click discreti rendono in modo sincrono, il pulsante e' `disabled`).
+## Registro: bug CP2, read_only + dimension A1 degli export reali
+- **Causa**: `validate_my_finance_xlsx` apriva con `read_only=True`; gli export reali dichiarano `<dimension ref="A1"/>` nei fogli,
+  quindi `iter_rows` restituiva solo la colonna A e la validazione dava «colonne mancanti» su un file corretto. Colpiva anche
+  l'import reale (400), perche' la validazione sta davanti a entrambi. Il parser pandas non e' affetto.
+- **Fix**: `ws.reset_dimensions()` prima di `iter_rows` (resta `read_only`). Master sheet non toccato.
+- **Test** `test_my_finance_dimension_a1.py` (5): fixture sintetica riscritta con zipfile (`<dimension ref="A1"/>`), anche con
+  terzo foglio «Bonifici». Rosso sul codice precedente (4 falliti: validate x2, dry-run, import reale), verde dopo. Il caso di
+  colonna davvero mancante resta KO.
+- **Lezione**: le fixture generate da openpyxl dichiarano la dimensione giusta e non riproducono gli export reali.
+
 - Risposte ai punti obbligati: file diverso → no per identita', no per contenuto dopo I1; concorrenza ok; nessun testo
   d'eccezione/path nelle risposte; dialog ok (focus su Annulla, Esc non durante busy, titolo/descrizione); nessun JSON grezzo.

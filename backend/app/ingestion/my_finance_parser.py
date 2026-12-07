@@ -66,7 +66,9 @@ def validate_my_finance_xlsx(file: str | BinaryIO) -> list[str]:
             if sheet not in workbook.sheetnames:
                 reasons.append(f"Foglio «{sheet}» mancante.")
                 continue
-            header = next(workbook[sheet].iter_rows(min_row=2, max_row=2, values_only=True), ())
+            ws = workbook[sheet]
+            ws.reset_dimensions()  # gli export reali dichiarano <dimension ref="A1">: senza reset si legge solo la colonna A
+            header = next(ws.iter_rows(min_row=2, max_row=2, values_only=True), ())
             missing = [col for col in REQUIRED_COLUMNS if col not in header]
             if missing:
                 reasons.append(f"Foglio «{sheet}»: colonne mancanti in riga 2: {', '.join(missing)}.")
