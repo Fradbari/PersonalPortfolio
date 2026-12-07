@@ -143,5 +143,5 @@ avvio** del backend se la tabella esiste; se manca, `GET /transactions?q=` rispo
 
 ## Stato
 
-Versione `0.1.0-phase14.3`, `phase` `"14"`, `alembic heads` = `0008`. Lo stato vivo (fasi, test, debiti
+Versione `0.1.0-phase14.4`, `phase` `"14"`, `alembic heads` = `0008`. Lo stato vivo (fasi, test, debiti
 aperti) è in [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).

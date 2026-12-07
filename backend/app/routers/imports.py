@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app import maintenance
 from app.db import Base, get_session
 from app.ingestion.master_sheet_parser import parse_master_sheet_xlsx
-from app.ingestion.my_finance_parser import parse_my_finance_xlsx
+from app.ingestion.my_finance_parser import parse_my_finance_xlsx, validate_my_finance_xlsx
 from app.ingestion.reconciliation import (
     ACCOUNT_ALIAS_CONFLICT_DETAIL,
     account_name_family,
@@ -34,7 +34,7 @@ from app.ingestion.reconciliation import (
     resolve_account_name,
     resolve_category,
 )
-from app.models import CategoryPending, ImportBatch, Transaction
+from app.models import CategoryMap, CategoryPending, ImportBatch, Transaction
 from app.services.settings import get_effective
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,25 @@ def _raw_row_hash(row: dict) -> str:
     """Hash che si salva per la riga: calcolato sul nome RAW del file, mai sul canonico
     (ADR-0039 p.3-4). Esplicito, non `family_hashes[0]` (R-16): non dipende dall'ordine della famiglia."""
     return compute_hash_dedup(row["date"], row["amount"], row["category_raw"], row["account_raw"], row["type"])
+
+
+def _split_new_duplicates(
+    rows: list[dict], family_hashes: list[list[str]], existing_hashes: set[str]
+) -> tuple[list[dict], int]:
+    """Separa le righe da importare dai duplicati: `(righe_nuove, n_duplicati)`. Condiviso da import
+    reale e dry-run My Finance, che quindi non possono divergere.
+
+    Duplicata = un hash della famiglia e' in `existing_hashes`. Evita anche che due righe con la
+    stessa famiglia nello stesso file (stessi campi stabili, trade-off di ADR-0005; con alias anche due
+    nomi dello stesso conto unito, ADR-0039 p.5) tentino un doppio insert: la seconda e' un duplicato.
+    Muta `existing_hashes`, aggiungendo l'hash del nome raw (quello che si salva)."""
+    new_rows: list[dict] = []
+    for row, row_family_hashes in zip(rows, family_hashes):
+        if any(h in existing_hashes for h in row_family_hashes):
+            continue
+        existing_hashes.add(_raw_row_hash(row))
+        new_rows.append(row)
+    return new_rows, len(rows) - len(new_rows)
 
 
 def _account_conflict_409(exc: IntegrityError) -> HTTPException | None:
@@ -118,11 +137,15 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (export My Finance).")
 
-    content = file.file.read()
+    buffer = io.BytesIO(file.file.read())
+    reasons = validate_my_finance_xlsx(buffer)
+    if reasons:
+        raise HTTPException(status_code=400, detail=" ".join(reasons))
     try:
-        rows, skipped_invalid_rows = parse_my_finance_xlsx(io.BytesIO(content))
-    except Exception as exc:  # file non è un export My Finance valido (sheet/colonne mancanti, ecc.)
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+        rows, skipped_invalid_rows = parse_my_finance_xlsx(buffer)
+    except Exception as exc:  # il formato ha superato la validazione ma il parse fallisce comunque
+        logger.warning("Import My Finance: parse fallito dopo la validazione", exc_info=True)
+        raise HTTPException(status_code=400, detail="Impossibile leggere il file: formato non riconosciuto.") from exc
 
     # Il parsing e' fuori dalla sezione. Da qui in poi letture decisionali (nomi, hash, categorie) e
     # scritture stanno sotto lo stesso lock (ADR-0038 p.6): un merge non puo' infilarsi in mezzo.
@@ -141,6 +164,79 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     return {**result, "skipped_invalid_rows": skipped_invalid_rows}
 
 
+def _sum_by_type(rows: list[dict]) -> dict[str, float]:
+    totals = {"expense": 0.0, "income": 0.0}
+    for row in rows:
+        totals[row["type"]] += row["amount"]
+    return {kind: round(total, 2) for kind, total in totals.items()}
+
+
+@router.post("/my-finance/dry-run")
+def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_session)):
+    """Test dell'import My Finance (ADR-0042): cosa farebbe `POST /import/my-finance`, senza scrivere.
+
+    Legge il DB VIVO in sola lettura, perche' "nuove / gia' presenti" dipende dalle righe esistenti e
+    da `account_aliases` (famiglia di hash, ADR-0039): solo `_prepare_dedup` e SELECT. Mai
+    `resolve_category` (creerebbe `CategoryPending`), `get_or_create_account`, `session.add`,
+    `maintenance.writer` ne' refresh della replica; `rollback()` in `finally`. E' una fotografia: l'import
+    reale resta l'autorita'. Gli esiti del file non sono errori HTTP: 200 con `ok: false` e i `reasons`
+    (frasi fisse, mai testo d'eccezione ne' path)."""
+    report: dict = {
+        "ok": False,
+        "reasons": [],
+        "warnings": [],
+        "months": [],
+        "month": None,
+        "totals": _sum_by_type([]),
+        "new_totals": _sum_by_type([]),
+        "rows": {"valid": 0, "new": 0, "duplicates": 0, "invalid": 0},
+        "unmapped_categories_count": 0,
+    }
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        report["reasons"] = ["Atteso un file .xlsx (export My Finance)."]
+        return report
+
+    # shortcut: nessun limite alla dimensione dell'upload (come l'import reale), da limitare se l'app esce dalla rete locale
+    buffer = io.BytesIO(file.file.read())
+    reasons = validate_my_finance_xlsx(buffer)
+    if reasons:
+        report["reasons"] = reasons
+        return report
+    try:
+        rows, invalid = parse_my_finance_xlsx(buffer)
+    except Exception:  # dettaglio solo nel log: la risposta ha una frase fissa
+        logger.warning("Dry-run My Finance: parse fallito dopo la validazione", exc_info=True)
+        report["reasons"] = ["Impossibile leggere il file: formato non riconosciuto."]
+        return report
+    report["rows"]["invalid"] = invalid
+    if not rows:
+        report["reasons"] = ["Nessuna riga valida nel file."]
+        return report
+
+    try:
+        _, family_hashes, existing_hashes = _prepare_dedup(session, rows)
+        new_rows, duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+        mapped = set(
+            session.execute(select(CategoryMap.source_name).where(CategoryMap.source == SOURCE)).scalars()
+        )
+    finally:
+        session.rollback()  # sola lettura: nessuna transazione resta aperta
+
+    months = sorted({f"{row['date']:%Y-%m}" for row in rows})
+    if len(months) > 1:
+        report["warnings"].append(f"Il file contiene più mesi ({', '.join(months)}): controlla che sia l'export giusto.")
+    report.update(
+        ok=True,
+        months=months,
+        month=months[0] if len(months) == 1 else None,
+        totals=_sum_by_type(rows),
+        new_totals=_sum_by_type(new_rows),
+        unmapped_categories_count=len({row["category_raw"] for row in new_rows} - mapped),
+    )
+    report["rows"].update(valid=len(rows), new=len(new_rows), duplicates=duplicates)
+    return report
+
+
 def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -> dict:
     """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa."""
     # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
@@ -157,16 +253,12 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
     session.flush()  # assegna batch.id
 
     imported = 0
-    skipped_duplicates = 0
     pending_categories: list[str] = []
     category_cache: dict[str, int | None] = {}
     known_accounts: set[str] = set()
 
-    for row, row_family_hashes in zip(rows, family_hashes):
-        if any(h in existing_hashes for h in row_family_hashes):
-            skipped_duplicates += 1
-            continue
-
+    new_rows, skipped_duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+    for row in new_rows:
         category_raw = row["category_raw"]
         if category_raw in category_cache:
             category_id = category_cache[category_raw]
@@ -185,7 +277,6 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
             get_or_create_account(session, account)
             known_accounts.add(account)
 
-        row_hash = _raw_row_hash(row)
         session.add(
             Transaction(
                 date=row["date"],
@@ -199,14 +290,9 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
                 tag=row["tag"],
                 source=SOURCE,
                 import_batch_id=batch.id,
-                hash_dedup=row_hash,
+                hash_dedup=_raw_row_hash(row),
             )
         )
-        # Evita che due righe con la stessa famiglia nello stesso file (stessi campi stabili,
-        # trade-off accettato in ADR-0005; con alias anche due nomi dello stesso conto unito,
-        # ADR-0039 p.5) tentino un doppio insert e violino l'unique constraint: la seconda
-        # viene trattata come duplicato. Entra l'hash del nome raw, quello che si salva.
-        existing_hashes.add(row_hash)
         imported += 1
 
     batch.row_count = imported
@@ -338,8 +424,20 @@ def import_historical_dry_run(file: UploadFile):
     min_year, _ = get_effective("import_min_year")
     try:
         parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
-    except Exception as exc:  # file/tab non nel formato master sheet atteso
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+    except Exception:  # file/tab non nel formato master sheet atteso: esito del file, non errore HTTP
+        logger.warning("Dry-run storico: parse fallito", exc_info=True)
+        return {
+            "ok": False,
+            "reasons": [f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}»."],
+            "period": None,
+            "totals": _sum_by_type([]),
+            "new_totals": _sum_by_type([]),
+            "would_import": 0,
+            "skipped_duplicates": 0,
+            "skipped_rows": [],
+            "pending_categories": [],
+            "monthly_quadrature": [],
+        }
 
     temp_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, future=True)
     Base.metadata.create_all(temp_engine)
@@ -352,7 +450,16 @@ def import_historical_dry_run(file: UploadFile):
     finally:
         temp_engine.dispose()  # scarta la connessione/engine effimero a fine richiesta
 
+    dates = [row["date"] for row in parsed["rows"]]
     return {
+        # Campi additivi (ux-import-dashboard, ADR-0042): `period` = intervallo di date del file; `totals` = tutte
+        # le righe valide del file, `new_totals` = le righe valide senza i duplicati INTERNI al file (DB effimero:
+        # il dry-run non vede le righe gia' presenti nel DB vivo, D2 aperta in ADR-0042 p.11). Quelli sotto sono invariati.
+        "ok": bool(dates),
+        "reasons": [] if dates else ["Nessuna riga valida nel file."],
+        "period": {"from": f"{min(dates):%Y-%m-%d}", "to": f"{max(dates):%Y-%m-%d}"} if dates else None,
+        "totals": _sum_by_type(parsed["rows"]),
+        "new_totals": _sum_by_type(stats["imported_rows"]),
         "would_import": stats["imported"],
         "skipped_duplicates": stats["skipped_duplicates"],
         "skipped_rows": parsed["skipped"],
@@ -375,7 +482,11 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
     try:
         parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Impossibile leggere il file: {exc}") from exc
+        logger.warning("Commit storico: parse fallito", exc_info=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}».",
+        ) from exc
 
     # Parsing fuori dalla sezione; letture decisionali e scritture sotto lo stesso lock (ADR-0038 p.6).
     with maintenance.writer(session):

@@ -430,7 +430,13 @@ Metabase). Dall'alto verso il basso:
 - **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», ultimi 12 mesi;
 - **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, ultimi 12 mesi;
 - **Confronto mese su mese**: spese per categoria dell'ultimo mese che ha transazioni contro il
-  precedente (non il mese del calendario, quindi un mese ancora vuoto non svuota il pannello);
+  precedente (non il mese del calendario, quindi un mese ancora vuoto non svuota il pannello). È una
+  **tabella**: Categoria · importo del mese corrente · importo del mese precedente (ognuno con una
+  mini-barra, nascosta sugli schermi stretti) · Δ € · Δ %. Le righe sono ordinate per importo
+  maggiore dei due mesi; si vedono le prime 8 categorie più una riga «Altre categorie (n)» che le
+  somma, e «Mostra tutte» / «Mostra meno» apre o chiude l'elenco. Aumento di spesa in rosso, calo in
+  verde, sempre con il segno + / −. Una categoria assente nel mese precedente è «nuova»; una spesa
+  azzerata nel mese corrente è «−100%»;
 - **Saldo per conto**: saldo attuale di ciascun conto.
 
 I dati arrivano da `GET /insights/panels` e `GET /insights`. I grafici seguono il tema chiaro/scuro
@@ -463,11 +469,37 @@ Da ogni riga si può:
 Due sezioni, che usano gli stessi endpoint descritti in «Import mensile My Finance» e «Migrazione
 storico»:
 
-- **Import My Finance (mensile)**: scegli il file `.xlsx` e premi «Importa». Sotto il pulsante compare
-  l'esito (`imported`, `skipped_duplicates`, `skipped_invalid_rows`, `pending_categories`).
-- **Import storico (master sheet)**: scegli il file e premi «Dry-run» per l'anteprima, che non scrive
-  nulla; solo dopo un dry-run riuscito si abilita «Commit», che carica davvero i dati. Cambiando
-  file il dry-run va rifatto.
+Ogni sezione ha in cima il riquadro «Requisiti del file». Gli errori di ogni operazione compaiono in
+chiaro sotto i pulsanti, mai come testo tecnico.
+
+- **Import My Finance (mensile)**. Requisiti: file `.xlsx` esportato da My Finance, con i fogli
+  «Spese» ed «Entrate» e, in riga 2 di ognuno, le colonne «Data e ora», «Categoria», «Conto»,
+  «Importo in valuta predefinita». Di norma un export copre un solo mese: con più mesi il test mostra
+  un avviso, non un errore.
+  1. Scegli il file e premi **«Test import»**: legge il file e mostra, senza scrivere nulla, mese,
+     righe nuove, righe già presenti, righe scartate, spese ed entrate «nel file» e «che verrebbero
+     aggiunte» (due numeri distinti) e le categorie da associare. Se il file non va, «Test non
+     superato» elenca i motivi.
+  2. **«Importa»** si abilita solo dopo un Test superato sullo stesso file (stessi byte; se scegli
+     un altro file il Test va rifatto) e se c'è almeno una riga nuova. Apre una conferma con mese,
+     righe, spese ed entrate nuove: «Annulla» o «Importa».
+  3. Il Test è una **fotografia**: l'**import reale resta l'autorità**. Se nel frattempo cambiano i
+     dati (per esempio unisci due conti), l'esito dell'import può differire dal Test.
+- **Import storico (master sheet)**. Requisiti: file `.xlsx` del master sheet, con il foglio
+  dell'anno di partenza dell'import (si cambia in «Impostazioni»), intestazioni in riga 1, marcatori
+  dei mesi, righe delle spese e righe «Totale %» per la quadratura.
+  1. **«Dry-run»** mostra l'anteprima (periodo, righe, spese ed entrate, righe saltate, quadratura
+     mensile in sezioni apribili) e non scrive nulla.
+  2. **«Commit»** si abilita solo dopo un Dry-run superato sullo stesso file, e chiede una **conferma**
+     con periodo, righe, spese ed entrate prima di scrivere. Per tornare indietro serve un restore da
+     backup.
+  3. I **duplicati del Dry-run sono solo quelli interni al file**: il Dry-run lavora su un database
+     temporaneo e non vede le righe già presenti nei tuoi dati, che invece il Commit salta. Quindi
+     «righe valide nel file, senza duplicati interni» è un massimo: il Commit può scriverne meno. Per
+     lo stesso motivo le «categorie presenti nel file» includono anche categorie che hai già
+     associato.
+- Le due sezioni scrivono negli stessi dati: mentre una sta importando, i pulsanti dell'altra restano
+  disabilitati.
 
 ### Categorie pending (`/categorie-pending`)
 

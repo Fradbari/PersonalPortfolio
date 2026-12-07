@@ -396,6 +396,8 @@ INSIDE_WRITER = {
 INSIDE_EXCLUSIVE = {("POST", "/backup/restore")}
 OUTSIDE = {
     ("POST", "/import/historical/dry-run"),
+    # ux-import-dashboard T2 (ADR-0042): legge il DB vivo in sola lettura, non scrive: niente sezione scrittore.
+    ("POST", "/import/my-finance/dry-run"),
     ("PUT", "/transactions/{transaction_id}"),
     ("DELETE", "/transactions/{transaction_id}"),
     ("PATCH", "/accounts/{account_id}"),
@@ -516,6 +518,7 @@ def test_merge_cannot_slip_between_the_import_reads_and_its_writes(wal, fake_bac
         for i in range(3)
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
     monkeypatch.setattr(
         imports_router,
         "parse_master_sheet_xlsx",

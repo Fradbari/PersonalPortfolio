@@ -36,7 +36,7 @@ e in `docs/ARCHITECTURE.md`, non qui.
   silenzia i logger dell'app).
 - `LOG_LEVEL` non abbassa mai sotto WARNING i logger di terze parti (ADR-0036).
 - `backend/tests/test_fts_triggers.py` è un canary: non invertirlo.
-- Parola vietata nel codice: "patrimonio" (si dice "saldo cumulato"): `git grep -i patrimon` = 0.
+- Parola vietata nel codice: "patrimonio" (si dice "saldo cumulato"): `git grep -i patrimon -- backend frontend/src` = 0 (il controllo vale per il codice; questa riga e i documenti possono citare il divieto).
 - Mai `SELECT fts5_version()` (non esiste): `PRAGMA compile_options` + virtual table di prova.
 
 ## Comandi

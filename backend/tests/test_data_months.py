@@ -526,6 +526,7 @@ def test_reimport_of_the_same_rows_after_the_deletion_imports_them_again(env, mo
     del mese (e salta solo quelle degli altri mesi, che ci sono ancora)."""
     rows = _import_rows()
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
     first = env.client.post("/import/my-finance", files={"file": XLSX_UPLOAD})
     assert first.status_code == 200
     assert first.json()["imported"] == 4
@@ -588,6 +589,7 @@ def test_month_delete_cannot_slip_between_the_import_reads_and_its_writes(wal, f
         for i in range(3)
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
+    monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
 
     settled = threading.Event()  # "la cancellazione e' finita" oppure "ha trovato il lock occupato"
     read_done = threading.Event()
