@@ -108,12 +108,19 @@ Tutti gli endpoint sono documentati in modo interattivo su `/docs` (Swagger UI).
 | `transactions` | `GET` `POST /transactions`, `PUT` `DELETE /transactions/{id}` | `POST` = inserimento manuale (`source='manual'`, `import_batch_id=NULL`, 409 se esiste la gemella); `PUT` modifica solo commento, tag, categoria |
 | `accounts` | `GET /accounts`, `GET /accounts/overview`, `PATCH /accounts/{id}`, `POST /accounts/{id}/merge`, `DELETE /accounts/{id}` | rinomina, unione (con alias) ed eliminazione di un conto senza transazioni |
 | `categories` | `GET /categories`, `GET /categories/pending`, `POST /categories/pending/{id}/resolve` | coda delle categorie non mappate |
-| `imports` | `POST /import/my-finance`, `POST /import/historical/dry-run`, `POST /import/historical/commit` | import mensile e migrazione dello storico |
+| `imports` | `POST /import/my-finance`, `POST /import/my-finance/dry-run`, `POST /import/historical/dry-run`, `POST /import/historical/commit` | import mensile e migrazione dello storico; i due dry-run non scrivono nulla (vedi sotto) |
 | `insights` | `GET /insights`, `GET /insights/panels` | KPI e pannelli della dashboard React |
 | `backup` | `POST` `GET /backup`, `GET /backup/last`, `POST /backup/gdrive-test`, `POST /backup/restore` | `restore` richiede `confirm: true`; il test Drive è un probe write→read→delete |
 | `data` | `GET` `DELETE /data/months/{ym}`, `POST /data/reset` | operazioni sui dati, con backup preventivo e `confirm` |
 | `settings` | `GET` `PUT /settings` | solo chiavi in whitelist; i secret escono come `{configured: bool}`, mai come valore |
 | `ai` | `POST /ai/query`, `GET /ai/models`, `POST /ai/models/verify`, `GET` `DELETE /ai/sessions`, `GET` `DELETE /ai/sessions/{id}` | `DELETE /ai/sessions` azzera tutto lo storico (`confirm: true`); il modello non scrive mai sul DB |
+
+**Dry-run degli import (ADR-0042).** `POST /import/my-finance/dry-run` legge il DB vivo in sola
+lettura e usa lo stesso percorso dell'import reale, quindi non può divergere da esso. Un file non
+valido non è un errore HTTP: risposta 200 con `ok: false` e i motivi in `reasons` (frasi fisse, mai
+testo d'eccezione). Il dry-run storico (`/import/historical/dry-run`) mantiene i campi esistenti e
+aggiunge `ok`, `reasons`, `period` (intervallo di date del file), `totals` (tutte le righe valide) e
+`new_totals` (senza i duplicati interni al file: non vede le righe già nel DB vivo, limite D2 aperto).
 
 `GET /transactions` accetta i filtri `date_from`, `date_to`, `amount_min`, `amount_max`, `q`
 (full-text) e `group_by`; `year_month` resta per compatibilità.

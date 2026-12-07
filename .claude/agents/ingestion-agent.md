@@ -20,4 +20,5 @@ Sei l'agente di ingestion di Personal Portfolio. Leggi sempre `CLAUDE.md`, `docs
 ## Vincoli
 - Ogni modifica di schema → delega a `schema-agent` (alembic revision, ADR-0003).
 - Fase 2: **dry-run obbligatorio** su DB temporaneo + report prima del live.
+- Da 14.4 (ADR-0042): `validate_my_finance_xlsx` precede il parse e `POST /import/my-finance/dry-run` condivide il percorso dell'import reale, leggendo il DB vivo in sola lettura: non deve mai divergere né scrivere.
 - Dubbi/incoerenze → fermati e chiedi.

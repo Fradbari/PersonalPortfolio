@@ -20,6 +20,7 @@ Subagent-Driven Development (SDD).
 | Blocco A — F8-F9 | [2026-07-21-f8-f9-detail-spec.md](specs/2026-07-21-f8-f9-detail-spec.md) | [f8-f9-implementation-plan.md](plans/f8-f9-implementation-plan.md) | ☑ |
 | Blocco B — F11-F13 | [2026-07-25-f11-f12-f13-detail-spec.md](specs/2026-07-25-f11-f12-f13-detail-spec.md) | [f11-f12-f13-implementation-plan.md](plans/f11-f12-f13-implementation-plan.md) | ☑ |
 | Blocco C — F10+F14 | [2026-10-14-f10-f14-detail-spec.md](specs/2026-10-14-f10-f14-detail-spec.md) | [f10-f14-implementation-plan.md](plans/f10-f14-implementation-plan.md) | ☑ chiuso e mergiato (`c18a86c`) |
+| Blocco 14.4 — ux-import-dashboard | (ADR-0042) | [ux-import-dashboard-plan.md](plans/ux-import-dashboard-plan.md) | ☑ chiuso e mergiato (`c5be4be`) |
 
 ## Nota
 
