@@ -6,6 +6,7 @@ import {
   ConfirmDialog,
   ErrorAlert,
   Facts,
+  OverlapWarning,
   QuadratureDetails,
   Requirements,
   TextDetails,
@@ -36,6 +37,12 @@ interface MyFinanceResult {
   pending_categories: string[]
 }
 
+// Fogli-anno non letti (ADR-0043): "anno precedente al minimo" o "formato non riconosciuto".
+interface IgnoredSheet {
+  name: string
+  reason: string
+}
+
 interface HistoricalDryRun {
   ok: boolean
   reasons: string[]
@@ -47,6 +54,8 @@ interface HistoricalDryRun {
   skipped_rows: SkippedRow[]
   pending_categories: string[]
   monthly_quadrature: QuadratureRow[]
+  sheets: { name: string; rows: number; would_import: number; totals: Totals; new_totals: Totals }[]
+  ignored_sheets: IgnoredSheet[]
 }
 
 interface HistoricalCommit {
@@ -55,6 +64,8 @@ interface HistoricalCommit {
   skipped_rows: SkippedRow[]
   pending_categories: string[]
   monthly_quadrature: QuadratureRow[]
+  sheets: { name: string; imported: number; skipped_duplicates: number }[]
+  ignored_sheets: IgnoredSheet[]
 }
 
 // Un esito vale solo per il file con cui e' stato ottenuto: "Importa" e "Commit" si sbloccano se `file`
@@ -78,7 +89,9 @@ async function testUpload<T>(path: string, f: File): Promise<{ upload: File; res
 }
 
 const isoToIt = (iso: string) => iso.split('-').reverse().join('/')
-const skippedLines = (rows: SkippedRow[]) => rows.map((r) => `riga ${r.row_number}: ${r.reason}`)
+const skippedLines = (rows: SkippedRow[]) =>
+  rows.map((r) => `${r.sheet ? `foglio ${r.sheet}, ` : ''}riga ${r.row_number}: ${r.reason}`)
+const ignoredLines = (sheets: IgnoredSheet[]) => sheets.map((s) => `${s.name}: ${s.reason}`)
 
 function PendingCategories({ names, preview = false }: { names: string[]; preview?: boolean }) {
   if (names.length === 0) return null
@@ -304,7 +317,9 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
       </h2>
       <Requirements>
         <p>
-          File .xlsx del master sheet, con il foglio dell'anno di partenza dell'import (si cambia in Impostazioni).
+          File .xlsx del master sheet, con uno o più fogli il cui nome è un anno. Si importano i fogli con nome uguale
+          o successivo all'anno minimo (si cambia in Impostazioni); i fogli con nome anno precedente sono elencati
+          come ignorati, gli altri fogli sono ignorati in silenzio.
         </p>
         <p>
           In riga 1 le intestazioni (colonna «Data:»), poi i marcatori dei mesi, le righe delle spese e le righe
@@ -356,6 +371,7 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
       {dry && !dry.ok ? (
         <Card tone="ko" title="Dry-run non superato">
           <Bullets items={dry.reasons} />
+          <TextDetails title="Fogli ignorati" lines={ignoredLines(dry.ignored_sheets)} />
         </Card>
       ) : null}
       {dry && dry.ok ? (
@@ -372,10 +388,18 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
               ['Categorie presenti nel file', dry.pending_categories.length],
             ]}
           />
+          <Facts
+            items={dry.sheets.map((s) => [
+              `Foglio ${s.name}`,
+              `${s.would_import} righe · spese ${formatCurrency(s.new_totals.expense)} · entrate ${formatCurrency(s.new_totals.income)}`,
+            ])}
+          />
+          <TextDetails title="Fogli ignorati" lines={ignoredLines(dry.ignored_sheets)} />
           <p className="text-muted-foreground">
             Il dry-run non vede le righe già presenti nei dati: sono contati solo i duplicati interni al file. Il commit
             salta anche quelle già presenti, quindi scrive di norma meno righe di quelle indicate qui.
           </p>
+          <OverlapWarning />
           <PendingCategories names={dry.pending_categories} preview />
           <TextDetails title="Righe saltate" lines={skippedLines(dry.skipped_rows)} />
           <QuadratureDetails rows={dry.monthly_quadrature} format={formatCurrency} />
@@ -390,6 +414,14 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
               ['Categorie da associare', commitMutation.data.pending_categories.length],
             ]}
           />
+          <Facts
+            items={commitMutation.data.sheets.map((s) => [
+              `Foglio ${s.name}`,
+              `${s.imported} importate · ${s.skipped_duplicates} già presenti`,
+            ])}
+          />
+          <TextDetails title="Fogli ignorati" lines={ignoredLines(commitMutation.data.ignored_sheets)} />
+          <OverlapWarning />
           <PendingCategories names={commitMutation.data.pending_categories} />
           <TextDetails title="Righe saltate" lines={skippedLines(commitMutation.data.skipped_rows)} />
           <QuadratureDetails rows={commitMutation.data.monthly_quadrature} format={formatCurrency} />
@@ -407,6 +439,7 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
           if (ready && tested) commitMutation.mutate(tested.upload)
         }}
       >
+        <OverlapWarning />
         {tested ? (
           <Facts
             items={[
