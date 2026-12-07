@@ -6,7 +6,6 @@ import {
   ConfirmDialog,
   ErrorAlert,
   Facts,
-  OverlapWarning,
   QuadratureDetails,
   Requirements,
   TextDetails,
@@ -43,6 +42,8 @@ interface IgnoredSheet {
   reason: string
 }
 
+// `would_import` / `new_totals` = cio' che il commit scrive di default (nuove senza i possibili doppioni da My
+// Finance); `skipped_duplicates` = gia' presenti; `new_rows` = nuove (= `would_import` + `my_finance_overlaps`).
 interface HistoricalDryRun {
   ok: boolean
   reasons: string[]
@@ -51,21 +52,40 @@ interface HistoricalDryRun {
   new_totals: Totals
   would_import: number
   skipped_duplicates: number
+  new_rows: number
+  my_finance_overlaps: number
+  overlap_totals: Totals
   skipped_rows: SkippedRow[]
   pending_categories: string[]
   monthly_quadrature: QuadratureRow[]
-  sheets: { name: string; rows: number; would_import: number; totals: Totals; new_totals: Totals }[]
+  sheets: {
+    name: string
+    rows: number
+    would_import: number
+    totals: Totals
+    new_totals: Totals
+    skipped_duplicates: number
+    new_rows: number
+    my_finance_overlaps: number
+    overlap_totals: Totals
+  }[]
   ignored_sheets: IgnoredSheet[]
 }
 
 interface HistoricalCommit {
   imported: number
   skipped_duplicates: number
+  my_finance_overlaps_excluded: number
   skipped_rows: SkippedRow[]
   pending_categories: string[]
   monthly_quadrature: QuadratureRow[]
-  sheets: { name: string; imported: number; skipped_duplicates: number }[]
+  sheets: { name: string; imported: number; skipped_duplicates: number; my_finance_overlaps_excluded: number }[]
   ignored_sheets: IgnoredSheet[]
+}
+
+interface HistoricalCommitArgs {
+  file: File
+  includeOverlaps: boolean
 }
 
 // Un esito vale solo per il file con cui e' stato ottenuto: "Importa" e "Commit" si sbloccano se `file`
@@ -95,7 +115,8 @@ const ignoredLines = (sheets: IgnoredSheet[]) => sheets.map((s) => `${s.name}: $
 
 function PendingCategories({ names, preview = false }: { names: string[]; preview?: boolean }) {
   if (names.length === 0) return null
-  // Dry-run storico: DB temporaneo, nessuna coda reale e nessuna mappa vera; l'elenco e' solo "categorie nel file".
+  // Dry-run storico: legge il DB vivo in sola lettura (hash per riconoscere le righe gia' presenti), non scrive
+  // nulla e non legge CategoryMap; nessuna coda reale: l'elenco e' solo "categorie nel file".
   if (preview) {
     return (
       <>
@@ -274,13 +295,19 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
   const [file, setFile] = useState<File | null>(null)
   const [tested, setTested] = useState<Tested<HistoricalDryRun> | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  // "Importa comunque anche questi" (possibili doppioni da My Finance): spenta a ogni apertura del dialog.
+  const [includeOverlaps, setIncludeOverlaps] = useState(false)
 
   const dryRunMutation = useMutation<{ upload: File; result: HistoricalDryRun }, Error, File>({
     mutationFn: (f) => testUpload<HistoricalDryRun>('/import/historical/dry-run', f),
     onSuccess: (data, f) => setTested({ file: f, ...data }),
   })
-  const commitMutation = useMutation<HistoricalCommit, Error, File>({
-    mutationFn: (f) => uploadFile<HistoricalCommit>('/import/historical/commit', f),
+  const commitMutation = useMutation<HistoricalCommit, Error, HistoricalCommitArgs>({
+    mutationFn: ({ file: f, includeOverlaps: include }) =>
+      uploadFile<HistoricalCommit>(
+        `/import/historical/commit${include ? '?include_my_finance_overlaps=true' : ''}`,
+        f,
+      ),
     onMutate: () => setWriting(true),
     onSuccess: () => setTested(null), // un nuovo commit richiede un nuovo dry-run
     onSettled: () => {
@@ -290,14 +317,14 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
   })
 
   const busy = dryRunMutation.isPending || commitMutation.isPending
-  const ready = tested !== null && tested.file === file && tested.result.ok && tested.result.would_import > 0
+  const ready = tested !== null && tested.file === file && tested.result.ok && tested.result.new_rows > 0
   const hint = !file
     ? 'Scegli un file.'
     : !tested || tested.file !== file
       ? 'Esegui prima il Dry-run su questo file.'
       : !tested.result.ok
         ? 'Il dry-run non è superato: correggi il file e ripeti.'
-        : tested.result.would_import === 0
+        : tested.result.new_rows === 0
           ? 'Nessuna riga da importare.'
           : null
 
@@ -309,6 +336,16 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
   }
   const dry = tested && tested.file === file ? tested.result : null
   const period = dry?.period ? `${isoToIt(dry.period.from)} – ${isoToIt(dry.period.to)}` : '—'
+  // Dialog: cio' che il commit scrivera' con la scelta corrente (il server ricalcola comunque tutto).
+  const overlaps = tested?.result.my_finance_overlaps ?? 0
+  const cents = (a: number, b: number) => Math.round((a + b) * 100) / 100
+  const toImport = (tested?.result.would_import ?? 0) + (includeOverlaps ? overlaps : 0)
+  const baseTotals = tested?.result.new_totals ?? { expense: 0, income: 0 }
+  const extraTotals = tested && includeOverlaps ? tested.result.overlap_totals : { expense: 0, income: 0 }
+  const toImportTotals = {
+    expense: cents(baseTotals.expense, extraTotals.expense),
+    income: cents(baseTotals.income, extraTotals.income),
+  }
 
   return (
     <section aria-labelledby="hist-title">
@@ -326,8 +363,8 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
           «Totale %» usate per la quadratura.
         </p>
         <p>
-          <span className="font-medium text-foreground">Dry-run</span>: legge il file e mostra cosa verrebbe importato,
-          su un database temporaneo; non scrive nei tuoi dati.{' '}
+          <span className="font-medium text-foreground">Dry-run</span>: legge il file e mostra cosa verrebbe importato
+          rispetto ai dati già presenti; non scrive nei tuoi dati.{' '}
           <span className="font-medium text-foreground">Commit</span>: scrive davvero nei dati, ed è sbloccato solo
           dopo un dry-run riuscito sullo stesso file.
         </p>
@@ -357,7 +394,10 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
         <Button
           variant="destructive"
           disabled={!ready || busy || writing}
-          onClick={() => setDialogOpen(true)}
+          onClick={() => {
+            setIncludeOverlaps(false)
+            setDialogOpen(true)
+          }}
           aria-describedby="hist-hint"
         >
           Commit
@@ -379,27 +419,32 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
           <Facts
             items={[
               ['Periodo', period],
-              ['Righe valide nel file, senza duplicati interni', dry.would_import],
-              ['Duplicati interni al file', dry.skipped_duplicates],
+              ['Righe valide nel file', dry.new_rows + dry.skipped_duplicates],
+              ['Righe nuove', dry.new_rows],
+              ['Righe già presenti', dry.skipped_duplicates],
+              ['Possibili doppioni da My Finance', dry.my_finance_overlaps],
+              ['Righe che il commit importa di default', dry.would_import],
               ['Spese nel file', formatCurrency(dry.totals.expense)],
               ['Entrate nel file', formatCurrency(dry.totals.income)],
-              ['Spese senza duplicati interni', formatCurrency(dry.new_totals.expense)],
-              ['Entrate senza duplicati interni', formatCurrency(dry.new_totals.income)],
+              ['Spese che verrebbero aggiunte', formatCurrency(dry.new_totals.expense)],
+              ['Entrate che verrebbero aggiunte', formatCurrency(dry.new_totals.income)],
               ['Categorie presenti nel file', dry.pending_categories.length],
             ]}
           />
           <Facts
             items={dry.sheets.map((s) => [
               `Foglio ${s.name}`,
-              `${s.would_import} righe · spese ${formatCurrency(s.new_totals.expense)} · entrate ${formatCurrency(s.new_totals.income)}`,
+              `${s.new_rows} nuove · ${s.skipped_duplicates} già presenti · ${s.my_finance_overlaps} possibili doppioni da My Finance · da importare: spese ${formatCurrency(s.new_totals.expense)}, entrate ${formatCurrency(s.new_totals.income)}`,
             ])}
           />
           <TextDetails title="Fogli ignorati" lines={ignoredLines(dry.ignored_sheets)} />
-          <p className="text-muted-foreground">
-            Il dry-run non vede le righe già presenti nei dati: sono contati solo i duplicati interni al file. Il commit
-            salta anche quelle già presenti, quindi scrive di norma meno righe di quelle indicate qui.
-          </p>
-          <OverlapWarning />
+          {dry.my_finance_overlaps > 0 ? (
+            <p className="rounded border border-warning bg-warning/15 p-2 text-foreground">
+              I possibili doppioni da My Finance sono righe nuove con la stessa data, lo stesso tipo e lo stesso importo
+              di una transazione già importata da My Finance, anche se conto o categoria sono diversi. Il commit le
+              esclude, a meno che tu scelga di importarle comunque.
+            </p>
+          ) : null}
           <PendingCategories names={dry.pending_categories} preview />
           <TextDetails title="Righe saltate" lines={skippedLines(dry.skipped_rows)} />
           <QuadratureDetails rows={dry.monthly_quadrature} format={formatCurrency} />
@@ -411,17 +456,17 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
             items={[
               ['Righe importate', commitMutation.data.imported],
               ['Righe già presenti, saltate', commitMutation.data.skipped_duplicates],
+              ['Esclusi perché già presenti da My Finance', commitMutation.data.my_finance_overlaps_excluded],
               ['Categorie da associare', commitMutation.data.pending_categories.length],
             ]}
           />
           <Facts
             items={commitMutation.data.sheets.map((s) => [
               `Foglio ${s.name}`,
-              `${s.imported} importate · ${s.skipped_duplicates} già presenti`,
+              `${s.imported} importate · ${s.skipped_duplicates} già presenti · ${s.my_finance_overlaps_excluded} esclusi (My Finance)`,
             ])}
           />
           <TextDetails title="Fogli ignorati" lines={ignoredLines(commitMutation.data.ignored_sheets)} />
-          <OverlapWarning />
           <PendingCategories names={commitMutation.data.pending_categories} />
           <TextDetails title="Righe saltate" lines={skippedLines(commitMutation.data.skipped_rows)} />
           <QuadratureDetails rows={commitMutation.data.monthly_quadrature} format={formatCurrency} />
@@ -431,15 +476,15 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
         open={dialogOpen && ready}
         onClose={() => setDialogOpen(false)}
         title="Avviare il commit dello storico?"
-        description="Il commit scrive nei dati. Le righe già presenti vengono saltate, quindi quelle scritte possono essere meno di quelle indicate sotto; per tornare indietro serve un restore da backup."
+        description="Il commit scrive nei dati. Le righe già presenti vengono saltate; per tornare indietro serve un restore da backup."
         confirmLabel="Commit"
         destructive
         busy={commitMutation.isPending}
+        confirmDisabled={tested !== null && toImport === 0}
         onConfirm={() => {
-          if (ready && tested) commitMutation.mutate(tested.upload)
+          if (ready && tested) commitMutation.mutate({ file: tested.upload, includeOverlaps })
         }}
       >
-        <OverlapWarning />
         {tested ? (
           <Facts
             items={[
@@ -449,11 +494,32 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
                   ? `${isoToIt(tested.result.period.from)} – ${isoToIt(tested.result.period.to)}`
                   : '—',
               ],
-              ['Righe nel file, senza duplicati interni', tested.result.would_import],
-              ['Spese', formatCurrency(tested.result.new_totals.expense)],
-              ['Entrate', formatCurrency(tested.result.new_totals.income)],
+              ['Righe nuove', tested.result.new_rows],
+              ['Righe da importare', toImport],
+              ['Spese', formatCurrency(toImportTotals.expense)],
+              ['Entrate', formatCurrency(toImportTotals.income)],
             ]}
           />
+        ) : null}
+        {overlaps > 0 ? (
+          <div className="mt-3 space-y-2">
+            <p aria-live="polite" className="rounded border border-warning bg-warning/15 p-2 text-foreground">
+              {includeOverlaps
+                ? `${overlaps} possibili doppioni da My Finance verranno importati.`
+                : `${overlaps} esclusi perché già presenti da My Finance.`}
+            </p>
+            <label htmlFor="hist-include-overlaps" className="flex items-center gap-2">
+              <input
+                id="hist-include-overlaps"
+                type="checkbox"
+                className="h-4 w-4 accent-primary"
+                checked={includeOverlaps}
+                disabled={commitMutation.isPending}
+                onChange={(e) => setIncludeOverlaps(e.target.checked)}
+              />
+              Importa comunque anche questi
+            </label>
+          </div>
         ) : null}
       </ConfirmDialog>
     </section>

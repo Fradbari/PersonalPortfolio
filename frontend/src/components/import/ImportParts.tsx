@@ -24,17 +24,6 @@ export interface SkippedRow {
   sheet?: string // import storico (ADR-0043): foglio di provenienza
 }
 
-/** Avviso fisso dell'import storico: master sheet e My Finance usano conti e categorie diverse, quindi lo stesso
- * mese importato da entrambe non e' un duplicato per il dedup (doppio conteggio). */
-export function OverlapWarning() {
-  return (
-    <p className="rounded border border-warning bg-warning/15 p-2 text-foreground">
-      Se gli stessi mesi sono già stati importati da My Finance, il dedup non li riconosce: verifica prima di
-      confermare.
-    </p>
-  )
-}
-
 export interface QuadratureRow {
   year: number | null
   month: number | null
@@ -169,10 +158,12 @@ export function ConfirmDialog(props: {
   confirmLabel: string
   busy: boolean
   destructive?: boolean
+  confirmDisabled?: boolean
   onConfirm: () => void
   children: ReactNode
 }) {
-  const { open, onClose, title, description, confirmLabel, busy, destructive, onConfirm, children } = props
+  const { open, onClose, title, description, confirmLabel, busy, destructive, confirmDisabled, onConfirm, children } =
+    props
   return (
     <AlertDialog open={open} onOpenChange={(o) => (!o && !busy ? onClose() : undefined)}>
       {open ? (
@@ -189,7 +180,7 @@ export function ConfirmDialog(props: {
             <AlertDialogAction asChild>
               <Button
                 variant={destructive ? 'destructive' : 'default'}
-                disabled={busy}
+                disabled={busy || confirmDisabled}
                 onClick={(e) => {
                   e.preventDefault() // Radix chiuderebbe il dialog: lo chiude `onSettled`, a richiesta finita
                   if (!busy) onConfirm()

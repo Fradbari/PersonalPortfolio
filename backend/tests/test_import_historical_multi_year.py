@@ -156,10 +156,10 @@ def test_commit_un_solo_batch_e_secondo_commit_tutti_duplicati(storico):
     data = build({"2091": [spesa(2091, 1, 5, 1.0), spesa(2091, 1, 6, 2.0)], "2092": [spesa(2092, 1, 5, 3.0)]})
     body = storico.post(COMMIT, data).json()
     assert body["imported"] == 3 and body["skipped_duplicates"] == 0
-    assert body["sheets"] == [
+    assert [{k: s[k] for k in ("name", "imported", "skipped_duplicates")} for s in body["sheets"]] == [
         {"name": "2091", "imported": 2, "skipped_duplicates": 0},
         {"name": "2092", "imported": 1, "skipped_duplicates": 0},
-    ]
+    ]  # `my_finance_overlaps_excluded` e' additivo (ADR-0043): coperto in test_import_historical_overlaps.py
     with storico.Session() as session:
         assert session.query(ImportBatch).count() == 1  # un solo batch per file
         assert {t.date.year for t in session.query(Transaction)} == {2091, 2092}
