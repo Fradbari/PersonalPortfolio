@@ -110,16 +110,16 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0012 — Import storico solo dal 2026, conti storici → principale
 - Status: Accepted — Fase: F0 (uso F2) — Data: 2026-07-12
-- Contesto: il master sheet ha tab 2024/2025/2026; l'utente vuole partire dal 2026.
+- Contesto: il master sheet ha un tab per anno (`<anno>`, `<anno>`, `<anno>`); l'utente vuole partire dall'anno `<min>`.
 - Decisione: import (incluso dry-run) limitato a `IMPORT_MIN_YEAR=2026`. Tutte le transazioni storiche
   assegnate al conto `principale` (lo storico wide non ha dettaglio conto).
-- Conseguenze: dataset iniziale coerente e circoscritto; tab pre-2026 non importati.
+- Conseguenze: dataset iniziale coerente e circoscritto; tab anteriori a `<min>` non importati.
 - Nota proposta 2026-11-25 (ADR-0039, Proposed): se `principale` viene unito a un altro conto,
   resta come alias e l'import storico lo risolve sul conto canonico.
 
 ## ADR-0013 — Parsing export My Finance: colonna importo, layout foglio, `category_raw`
 - Status: Accepted — Fase: F1 — Data: 2026-07-13
-- Contesto: ispezionato export reale (`2026_07_01_13_56_18_010808.xlsx`, sheet Spese/Entrate/Bonifici).
+- Contesto: ispezionato export reale (`<file-export>`, sheet Spese/Entrate/Bonifici).
   Riga 1 = titolo periodo (non dato), riga 2 = header, dati da riga 3. Colonne importo multi-valuta:
   `Importo in valuta predefinita` / `Valuta predefinita`, `Importo in valuta del conto` / `Valuta conto`,
   `Importo in valuta della transazione` / `Valuta transazione` (quest'ultime vuote se transazione già in
@@ -169,14 +169,14 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0015 — Adapter master sheet storico: un-pivot, righe "Entrate", quadratura dry-run
 - Status: Accepted — Fase: F2 — Data: 2026-07-14
-- Contesto: ispezionato file reale (`Spese - V.2.xlsx`, tab `2026`, 38 colonne, righe 2-395 dati).
+- Contesto: ispezionato file reale (`<file-backup>`, tab `<anno>`, <conteggio> colonne, <conteggio> righe di dati).
   Struttura più ricca di quanto assunto in ARCHITECTURE.md §3 Fase 2:
-  - Righe spesa: col1 (`Data:`) = data reale; colonne categoria (`Alimentari`…`Finance -`, indici 2-19,
+  - Righe spesa: col1 (`Data:`) = data reale; colonne categoria (da `<categoria>` a `<categoria>`, indici 2-19,
     dinamici = intervallo header tra `Data:` e `Commenti puliti` esclusi) possono essere valorizzate
     **più di una per riga** (stesso giorno, più categorie); `Commenti puliti` = commento condiviso.
   - Righe reddito: col1 = **stringa letterale `"Entrate"`** (non una data). Importo sempre in colonna 2
     per posizione (NON significa categoria "Alimentari"); categoria reddito reale = valore di
-    `Commenti puliti` (`Stipendio`, `Finance +`, `Regalo`, `Altro`, …). **Nessun giorno preciso
+    `Commenti puliti` (`<categoria>`, `<categoria>`, `<categoria>`, …). **Nessun giorno preciso
     disponibile** — solo il mese è deducibile dal blocco in cui la riga si trova.
   - Righe `Totale %`: aggregato di chiusura mese. Colonne 2-19 = percentuali per categoria (possono
     essere `#DIV/0!` se `Spese` mese = 0 → ignorate). Colonne `Totale cumulato:`, `Spese`, `Differenza:`,
@@ -184,9 +184,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   - Blocchi Gennaio-Giugno: nessun marcatore di mese esplicito, il mese si deduce dalla prima riga-data
     del blocco. Blocchi Luglio-Dicembre: marcatore esplicito (riga con col1 = nome mese italiano, es.
     `Luglio`), preceduto/seguito da righe vuote.
-  - Tab da considerare: solo `str(IMPORT_MIN_YEAR)` cioè `"2026"` (ADR-0012). Tab `2024`/`2025` e i tab
-    di lavoro manuale `Copia qui le spese`/`Copia qui le entrate`/`PRENDI I VALORI DA QUI` ignorati (non
-    sono dati, sono strumenti dell'utente per compilare il foglio a mano).
+  - Tab da considerare: solo `str(IMPORT_MIN_YEAR)` cioè `"<min>"` (ADR-0012). I tab `<anno>` anteriori e i
+    tab di lavoro manuale (`<foglio>`, `<foglio>`, `<foglio>`) ignorati (non sono dati, sono strumenti
+    dell'utente per compilare il foglio a mano).
   - Utente consultato su convenzione data per righe reddito (nessun giorno recuperabile dal foglio):
     scelta **ultimo giorno del mese** del blocco.
 - Decisione:

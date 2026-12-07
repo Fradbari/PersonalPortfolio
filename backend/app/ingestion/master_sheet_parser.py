@@ -1,6 +1,6 @@
 """Adapter master sheet storico: un-pivot wide -> long (ADR-0012/ADR-0015).
 
-Layout reale (ispezionato `Spese - V.2.xlsx`, tab `2026`): **riga 1 = header reale**
+Layout reale (ispezionato `<file-backup>`, tab `<anno>`): **riga 1 = header reale**
 (a differenza di My Finance/ADR-0013 dove riga 1 è un titolo da skippare) — colonne
 categoria in un intervallo dinamico tra `Data:` (esclusa) e `Commenti puliti` (esclusa).
 Tre tipi di riga distinti dal valore posizionale della colonna `Data:` (per riga):

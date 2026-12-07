@@ -590,11 +590,14 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     ambiente locale (non nominato per policy). Mitigazione: `docker compose down` prima di ogni
     operazione sul DB (restore, ricostruzione, copia, archiviazione) per fermare le scritture sui
     file `-wal`/`-shm` mentre il client di sincronizzazione li legge. Nessun'altra azione prevista.
-19. **ADR-0015 contiene dati reali (regola 9)** — segnalato dalla review finale di `ux-import-dashboard`:
-    nel testo dell'ADR compaiono categorie e un nome di file reali, in un repository pubblico. **Aperto,
-    da correggere in una sessione dedicata** (sostituire con segnaposto `<categoria>` / `<file-backup>`;
-    valutare se serve riscrivere la storia già pubblicata, come per il filter-repo del 2026-12-06).
-    Di proposito qui non si citano i valori.
+19. **ADR-0015 conteneva dati reali (regola 9) — CHIUSO nel blocco `storico-anni-dashboard` (T5)**,
+    segnalato dalla review finale di `ux-import-dashboard`: nome di file, nomi di fogli, anni, conteggi e
+    categorie reali nel testo dell'ADR. Sostituiti con segnaposto (`<file-backup>`, `<anno>`, `<min>`,
+    `<conteggio>`, `<categoria>`, `<foglio>`, `<file-export>`) nella **versione corrente** di ADR-0015, nel
+    contesto di ADR-0012 e ADR-0013 e nella docstring di `master_sheet_parser.py`; scansione con la denylist
+    locale (solo file e numeri di riga) senza corrispondenze. **La storia già pubblicata non è stata
+    riscritta** (decisione dell'utente): i valori restano nei commit precedenti. Di proposito qui non si
+    citano i valori.
 
 Non è debito: `/impostazioni` con `-1` su `ai_history_max_turns` è bloccato dal fumetto di validazione
 nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato dall'utente.
