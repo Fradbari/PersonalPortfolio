@@ -28,9 +28,9 @@ interface CashFlowPoint {
   net: number
 }
 
-export function CashFlowPanel({ data }: { data: CashFlowPoint[] }) {
+export function CashFlowPanel({ data, windowLabel }: { data: CashFlowPoint[]; windowLabel: string }) {
   return (
-    <DashboardPanel title="Cash flow mensile" subtitle="Entrate, uscite e netto · ultimi 12 mesi">
+    <DashboardPanel title="Cash flow mensile" subtitle={`Entrate, uscite e netto · ${windowLabel}`}>
       {data.length === 0 ? (
         <EmptyState />
       ) : (

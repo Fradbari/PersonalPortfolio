@@ -179,6 +179,18 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
   - M5 quadratura in ordine di workbook: lo stesso (anno, mese) può comparire due volte.
   - M6 test mancanti: nomi con spazi, cifre non ASCII, chiusura di `ExcelFile`, dettaglio del commit su non-xlsx, sentinella più stretta sul testo d'eccezione.
   - Note: `row_number` non è più univoco nel file (c'è `sheet`); il type hint del parser dice ancora `str | BinaryIO`.
+- **Review T3 (Opus, sola lettura, 2026-12-07): C=0, I=0, M=6 rinviati** (default invariato, URL valido/non valido,
+  MoM e Saldo per conto invariati, accessibilità del selettore: tutti OK):
+  - M1 barre del cash flow poco leggibili con molti anni (10 anni = 240 barre; a 375 px quasi invisibili, resta la linea
+    Netto; etichette dell'asse X ok): da giudicare al CP2, eventuale contro-proposta 2 (aggregazione annuale).
+  - M2 nessun `placeholderData`: al cambio periodo la griglia si smonta («Caricamento...») e MoM perde lo stato «Mostra
+    tutte». Con `keepPreviousData` servirebbe `isPlaceholderData` per non anticipare `windowLabel`.
+  - M3 commenti obsoleti: intestazione di `CumulativeBalancePanel.tsx` («NON tutto lo storico») e di `Dashboard.tsx`
+    («all-time vs finestrato»).
+  - M4 il commento del test `months=600` cita «months=12 esplicito» ma non lo verifica; facoltativo: assert che
+    `month_over_month` sia uguale fra 600 e default.
+  - M5 un `period` non valido (`ALL`, vuoto) resta nell'URL fino al primo click (cosmetico).
+  - M6 `setPeriod(value: string)` più largo del necessario.
 - **Eccezioni dichiarate (EXEC 1)**: test esistenti modificati per la nuova lettura multi-foglio
   (`test_import_accounts.py`, `test_writer_section.py`, `test_import_historical_dry_run.py`,
   `test_import_error_messages.py`) + fixture `fake_master_workbook` in `conftest.py`; etichetta «14.6» al titolo

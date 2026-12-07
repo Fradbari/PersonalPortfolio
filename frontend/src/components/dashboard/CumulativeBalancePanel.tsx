@@ -18,9 +18,9 @@ interface CumulativeBalancePoint {
   cumulative_balance: number
 }
 
-export function CumulativeBalancePanel({ data }: { data: CumulativeBalancePoint[] }) {
+export function CumulativeBalancePanel({ data, windowLabel }: { data: CumulativeBalancePoint[]; windowLabel: string }) {
   return (
-    <DashboardPanel title="Saldo cumulato" subtitle="Entrate meno uscite, cumulate · ultimi 12 mesi">
+    <DashboardPanel title="Saldo cumulato" subtitle={`Entrate meno uscite, cumulate · ${windowLabel}`}>
       {data.length === 0 ? (
         <EmptyState />
       ) : (

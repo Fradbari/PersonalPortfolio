@@ -14,6 +14,8 @@
 // sotto lo stesso nome avrebbe confuso più che aiutato. Decisione presa in
 // dispatch T14, da confermare a CP2 (checkpoint umano, giudizio visivo).
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
 import { BalanceByAccountPanel } from '@/components/dashboard/BalanceByAccountPanel'
 import { CashFlowPanel } from '@/components/dashboard/CashFlowPanel'
 import { CategoryDonutPanel } from '@/components/dashboard/CategoryDonutPanel'
@@ -42,33 +44,80 @@ interface InsightsPanels {
   }
 }
 
+// Selettore di periodo (ADR-0043): filtro di VISTA, non configurazione — stato solo
+// nell'URL (`?period=all`), come i filtri di Transactions. Assente o con qualunque
+// valore diverso da `all` = ultimi 12 mesi (default storico del backend).
+// shortcut: "Tutto" = months=600 (50 anni di finestra, massimo ammesso dal backend);
+// da sostituire con un parametro esplicito solo se lo storico supera i 50 anni.
+const PERIODS = [
+  { value: '12m', label: 'Ultimi 12 mesi', windowLabel: 'ultimi 12 mesi' },
+  { value: 'all', label: 'Tutto', windowLabel: 'tutto lo storico' },
+] as const
+
 export function Dashboard() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const period = searchParams.get('period') === 'all' ? 'all' : '12m'
+  const windowLabel = PERIODS.find((p) => p.value === period)!.windowLabel
+
+  function setPeriod(value: string) {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (value === 'all') {
+          next.set('period', 'all')
+        } else {
+          next.delete('period')
+        }
+        return next
+      },
+      { replace: true },
+    )
+  }
+
   const {
     data: panels,
     isLoading: panelsLoading,
     error: panelsError,
   } = useQuery<InsightsPanels>({
-    queryKey: ['insights', 'panels'],
-    queryFn: () => api.get<InsightsPanels>('/insights/panels'),
+    queryKey: ['insights', 'panels', period],
+    queryFn: () => api.get<InsightsPanels>(period === 'all' ? '/insights/panels?months=600' : '/insights/panels'),
   })
 
   // `GET /insights` (solo "Saldo per conto") è fuori dal gate: lo gestisce il
-  // pannello stesso (T8), un suo fallimento non svuota la dashboard.
-  if (panelsLoading) return <p>Caricamento...</p>
-  if (panelsError) return <p className="text-destructive">Errore: {(panelsError as Error).message}</p>
-  if (!panels) return null
-
+  // pannello stesso (T8), un suo fallimento non svuota la dashboard. Il selettore
+  // sta fuori dal gate: cambiando periodo la query riparte e deve restare visibile.
   return (
     <div className="space-y-6">
-      <KpiCards kpi={panels.kpi} />
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <CumulativeBalancePanel data={panels.cumulative_balance} />
-        <CashFlowPanel data={panels.cash_flow} />
-        <CategoryDonutPanel data={panels.category_donut} />
-        <SavingsTrendPanel data={panels.savings_trend} />
-        <MonthOverMonthPanel data={panels.month_over_month} />
-        <BalanceByAccountPanel />
+      <div role="group" aria-label="Periodo" className="flex gap-2">
+        {PERIODS.map((p) => (
+          <Button
+            key={p.value}
+            size="sm"
+            variant={period === p.value ? 'default' : 'outline'}
+            aria-pressed={period === p.value}
+            onClick={() => setPeriod(p.value)}
+          >
+            {p.label}
+          </Button>
+        ))}
       </div>
+      {panelsLoading ? (
+        <p>Caricamento...</p>
+      ) : panelsError ? (
+        <p className="text-destructive">Errore: {(panelsError as Error).message}</p>
+      ) : panels ? (
+        <>
+          <KpiCards kpi={panels.kpi} />
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            <CumulativeBalancePanel data={panels.cumulative_balance} windowLabel={windowLabel} />
+            <CashFlowPanel data={panels.cash_flow} windowLabel={windowLabel} />
+            <CategoryDonutPanel data={panels.category_donut} windowLabel={windowLabel} />
+            <SavingsTrendPanel data={panels.savings_trend} windowLabel={windowLabel} />
+            <MonthOverMonthPanel data={panels.month_over_month} />
+            <BalanceByAccountPanel />
+          </div>
+        </>
+      ) : null}
     </div>
   )
 }
