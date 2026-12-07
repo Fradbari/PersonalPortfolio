@@ -21,6 +21,6 @@ def test_health_reports_phase_14():
 
 
 def test_app_version_matches_phase():
-    # debt-sweep (".1") e data-ops (".2") non sono fasi di roadmap: `phase` resta "14", la version
-    # porta il suffisso del blocco.
-    assert app.version == "0.1.0-phase14.3"
+    # debt-sweep (".1"), data-ops (".2"), ai-chat-ux (".3") e ux-import-dashboard (".4") non sono fasi
+    # di roadmap: `phase` resta "14", la version porta il suffisso del blocco.
+    assert app.version == "0.1.0-phase14.4"

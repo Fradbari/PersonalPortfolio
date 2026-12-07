@@ -253,5 +253,30 @@ M7 (limite upload) **rinviato**: l'app non esce dalla rete locale, shortcut gia'
   colonna davvero mancante resta KO.
 - **Lezione**: le fixture generate da openpyxl dichiarano la dimensione giusta e non riproducono gli export reali.
 
+## Registro di esecuzione (T9, 2026-12-07)
+`app.version` `0.1.0-phase14.4`; USER_GUIDE (Import, Dashboard), README (riga Import, versione), CLAUDE.md, ARCHITECTURE
+(Prompt di ripresa, debito 14 chiuso). ADR-0042 resta `Proposed` (p.13: D2 aperta). Gate: pytest `1115 + 2 skip`, `alembic heads`
+`0008`, `tsc -b` + `vite build` + oxlint con `node` diretto e `builtin cd` (`npm run build` fallisce per il wrapper rtk/fnm).
+
+**Review finale 2a1d10d..HEAD** (agente `claude-code-guide`, modello Opus, solo Read/Grep/Glob, ponytail spenta; letti per intero:
+`imports.py`, `my_finance_parser.py`, `Import.tsx`, `ImportParts.tsx`, `MonthOverMonthPanel.tsx`, `month-over-month.ts`, `index.css`,
+`alert-dialog.tsx`, il piano, i 5 test nuovi, il diff; ADR-0042 per intero; **letti solo in parte**: resto di `DECISIONS.md`,
+`conftest.py` e i 4 test esistenti (solo diff), `reconciliation.py`, `settings.py`, `insights.py`, `transactions.py`, `chart-config.ts`,
+`master_sheet_parser.py` (grep)). **0 Critical, 2 Important (corretti), 13 Minor.** Punti obbligati: dry-run senza scritture (autoflush
+compreso) OK; nessun path/secret/testo d'eccezione OK; contrasti I2 ricalcolati e confermati.
+- I1 corretta: il dry-run storico presentava `would_import`/`new_totals` come "verrebbero aggiunte", ma e' calcolato su DB vuoto
+  (D2). Etichette e dialog riscritti ("senza duplicati interni", titolo senza conteggio), commento in `imports.py` e ADR-0042 p.5
+  corretti (`new_totals` storico = tetto, non valore).
+- I2 corretta: nel dry-run storico "Categorie presenti nel file" con testo proprio (nessuna coda reale in un dry-run).
+- M5 corretto (categoria del test sostituita da `CategoriaC`); M6 corretto: `conftest.py` e' un'eccezione dichiarata, solo fixture
+  nuove (`make_my_finance_xlsx`, `import_env`); M7 corretto (ADR-0042 p.12a segnata chiusa).
+- **Minor registrati, non corretti** (nessuno blocca il merge): M1 copia inline del dedup in `_ingest_master_sheet_rows` (dichiarata in
+  ADR-0042 p.2); M2-M4 casi limite MoM con importi negativi, scala che include l'aggregato, "Altre categorie (1)" (gia' M3-M7 del T5);
+  M8 un Test resta valido dopo un import nell'altra sezione (il dedup protegge, effetto solo informativo); M9 `role="status"` montato
+  col contenuto puo' non essere annunciato; M10 focus sul `body` dopo l'import (gia' rinviato); M11 `onClose` chiamato due volte da
+  Annulla (idempotente); M12 nessun test del dry-run storico con `get_effective` reale (verificato a mano: una sola SELECT di
+  `import_min_year`); M13 errore in `_prepare_dedup` = 500 generico, senza testo (regola 7 regge).
+- Nota fuori diff: ADR-0015 cita categorie e un nome di file reali (preesistente), da valutare a parte con la denylist.
+
 - Risposte ai punti obbligati: file diverso → no per identita', no per contenuto dopo I1; concorrenza ok; nessun testo
   d'eccezione/path nelle risposte; dialog ok (focus su Annulla, Esc non durante busy, titolo/descrizione); nessun JSON grezzo.

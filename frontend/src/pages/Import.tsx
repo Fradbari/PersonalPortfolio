@@ -80,8 +80,20 @@ async function testUpload<T>(path: string, f: File): Promise<{ upload: File; res
 const isoToIt = (iso: string) => iso.split('-').reverse().join('/')
 const skippedLines = (rows: SkippedRow[]) => rows.map((r) => `riga ${r.row_number}: ${r.reason}`)
 
-function PendingCategories({ names }: { names: string[] }) {
+function PendingCategories({ names, preview = false }: { names: string[]; preview?: boolean }) {
   if (names.length === 0) return null
+  // Dry-run storico: DB temporaneo, nessuna coda reale e nessuna mappa vera; l'elenco e' solo "categorie nel file".
+  if (preview) {
+    return (
+      <>
+        <TextDetails title="Categorie presenti nel file" lines={names} />
+        <p className="text-muted-foreground">
+          Il dry-run non conosce le associazioni già salvate: dopo il commit le categorie ancora senza associazione
+          compaiono in «Categorie in sospeso».
+        </p>
+      </>
+    )
+  }
   return (
     <>
       <TextDetails title="Categorie da associare" lines={names} />
@@ -351,20 +363,20 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
           <Facts
             items={[
               ['Periodo', period],
-              ['Righe che verrebbero importate', dry.would_import],
+              ['Righe valide nel file, senza duplicati interni', dry.would_import],
               ['Duplicati interni al file', dry.skipped_duplicates],
               ['Spese nel file', formatCurrency(dry.totals.expense)],
               ['Entrate nel file', formatCurrency(dry.totals.income)],
-              ['Spese che verrebbero aggiunte', formatCurrency(dry.new_totals.expense)],
-              ['Entrate che verrebbero aggiunte', formatCurrency(dry.new_totals.income)],
-              ['Categorie da associare', dry.pending_categories.length],
+              ['Spese senza duplicati interni', formatCurrency(dry.new_totals.expense)],
+              ['Entrate senza duplicati interni', formatCurrency(dry.new_totals.income)],
+              ['Categorie presenti nel file', dry.pending_categories.length],
             ]}
           />
           <p className="text-muted-foreground">
-            Duplicati solo interni al file: il dry-run non vede le righe già presenti nei dati. Il commit invece le
-            salta.
+            Il dry-run non vede le righe già presenti nei dati: sono contati solo i duplicati interni al file. Il commit
+            salta anche quelle già presenti, quindi scrive di norma meno righe di quelle indicate qui.
           </p>
-          <PendingCategories names={dry.pending_categories} />
+          <PendingCategories names={dry.pending_categories} preview />
           <TextDetails title="Righe saltate" lines={skippedLines(dry.skipped_rows)} />
           <QuadratureDetails rows={dry.monthly_quadrature} format={formatCurrency} />
         </Card>
@@ -386,8 +398,8 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
       <ConfirmDialog
         open={dialogOpen && ready}
         onClose={() => setDialogOpen(false)}
-        title={`Importare ${tested?.result.would_import ?? 0} righe dello storico?`}
-        description="Il commit scrive nei dati. Le righe già presenti vengono saltate; per tornare indietro serve un restore da backup."
+        title="Avviare il commit dello storico?"
+        description="Il commit scrive nei dati. Le righe già presenti vengono saltate, quindi quelle scritte possono essere meno di quelle indicate sotto; per tornare indietro serve un restore da backup."
         confirmLabel="Commit"
         destructive
         busy={commitMutation.isPending}
@@ -404,7 +416,7 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
                   ? `${isoToIt(tested.result.period.from)} – ${isoToIt(tested.result.period.to)}`
                   : '—',
               ],
-              ['Righe', tested.result.would_import],
+              ['Righe nel file, senza duplicati interni', tested.result.would_import],
               ['Spese', formatCurrency(tested.result.new_totals.expense)],
               ['Entrate', formatCurrency(tested.result.new_totals.income)],
             ]}

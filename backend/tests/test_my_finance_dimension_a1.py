@@ -13,7 +13,7 @@ from datetime import datetime
 from app.ingestion.my_finance_parser import parse_my_finance_xlsx, validate_my_finance_xlsx
 
 SPESE = [(datetime(2026, 9, 10, 12), "CategoriaA", "ContoTest", 40.0), (datetime(2026, 9, 11, 12), "CategoriaB", "ContoTest", 5.5)]
-ENTRATE = [(datetime(2026, 9, 15, 12), "Stipendio", "ContoTest", 1000.0)]
+ENTRATE = [(datetime(2026, 9, 15, 12), "CategoriaC", "ContoTest", 1000.0)]
 
 
 def _dimension_a1(data: bytes, extra_sheet: bool = False) -> bytes:

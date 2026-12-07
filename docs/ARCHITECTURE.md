@@ -645,6 +645,16 @@ STATO
   `/settings`; "Automatico" con catena di ripiego) con elenco da Google e "Verifica modelli" a un clic,
   traccia dei tool chiusa, risposta mai vuota al cap. Piano
   `docs/superpowers/plans/ai-chat-ux-plan.md`.
+- Blocco `ux-import-dashboard` (14.4): **CHIUSO sul branch `ux-import-dashboard`, in attesa di merge**.
+  T1-T9, CP1 e CP2 superati (CP2 anche con un export My Finance reale e il master sheet reale),
+  review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0008`, `app.version`
+  `0.1.0-phase14.4`, `phase` `"14"`, nessuna revision, nessuna dipendenza nuova. Nuovo:
+  `POST /import/my-finance/dry-run` (sola lettura sul DB vivo, ADR-0042), `validate_my_finance_xlsx`
+  (400 chiaro anche nell'import reale), campi additivi nel dry-run storico, Import con Test/Dry-run,
+  conferma e errori in chiaro, confronto mese su mese a tabella, `--destructive` light a norma.
+  **Debito 14 chiuso.** **D2 aperta**: il dry-run storico vede solo i duplicati interni al file, non
+  le righe già presenti nel DB (ADR-0042 p.11, da decidere). ADR-0042 resta `Proposed`. Piano
+  `docs/superpowers/plans/ux-import-dashboard-plan.md`. Prossimo: Blocco 3 `metabase-optional` (14.5).
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
@@ -665,7 +675,7 @@ STATO
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);
-  13, 14 e 17 restano; 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
+  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (sul branch); 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)

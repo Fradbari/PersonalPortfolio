@@ -102,7 +102,7 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 |---|---|---|
 | Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese) |
 | Transazioni | `/transazioni` | Elenco paginato con filtri nell'indirizzo, ricerca testuale, inserimento manuale, modifica ed eliminazione |
-| Import | `/import` | Caricamento del file mensile My Finance; import storico con dry-run e commit |
+| Import | `/import` | Caricamento del file mensile My Finance (con «Test import» e conferma); import storico con dry-run e commit con conferma |
 | Categorie pending | `/categorie-pending` | Assegni una categoria canonica alle voci non riconosciute durante l'import |
 | Conti | `/conti` | Rinomini un conto, ne unisci due, elimini un conto senza transazioni |
 | Backup | `/backup-restore` | Backup manuale, test di Google Drive, elenco e restore, «Zona pericolosa» (elimina un mese, azzera i dati) |
@@ -205,7 +205,7 @@ Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 
 ## Stato e versione
 
-Versione **0.1.0-phase14.3**. Il backend, l'interfaccia (8 pagine), il backup, la
+Versione **0.1.0-phase14.4**. Il backend, l'interfaccia (8 pagine), il backup, la
 chat AI con storico e le operazioni sui dati (unione e eliminazione conti, cancellazione di un
 mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i prossimi passi
 (tra cui rendere Metabase opzionale) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

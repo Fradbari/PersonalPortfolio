@@ -453,8 +453,8 @@ def import_historical_dry_run(file: UploadFile):
     dates = [row["date"] for row in parsed["rows"]]
     return {
         # Campi additivi (ux-import-dashboard, ADR-0042): `period` = intervallo di date del file; `totals` = tutte
-        # le righe valide del file, `new_totals` = solo quelle che il commit aggiungerebbe (stessa semantica del
-        # dry-run My Finance). Quelli sotto sono invariati.
+        # le righe valide del file, `new_totals` = le righe valide senza i duplicati INTERNI al file (DB effimero:
+        # il dry-run non vede le righe gia' presenti nel DB vivo, D2 aperta in ADR-0042 p.11). Quelli sotto sono invariati.
         "ok": bool(dates),
         "reasons": [] if dates else ["Nessuna riga valida nel file."],
         "period": {"from": f"{min(dates):%Y-%m-%d}", "to": f"{max(dates):%Y-%m-%d}"} if dates else None,

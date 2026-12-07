@@ -2394,9 +2394,12 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
      **Più mesi → `warnings`, non KO (D1).** Differenza nota: il dry-run storico, per estensione sbagliata,
      resta 400 (invariato); per parse fallito diventa 200 `ok: false`. Un file My Finance con 0 righe
      valide è KO nel dry-run mentre l'import reale lo accetta e crea un `ImportBatch` vuoto (preesistente).
-  5. **Semantica unica di `totals` e `new_totals`, per entrambi i dry-run**: `totals` = **tutte le righe
-     valide del file** (duplicati interni e già presenti inclusi); `new_totals` = **solo le righe che
-     l'import aggiungerebbe**. Risposta My Finance: `{ ok, reasons[], warnings[], months[], month|null,
+  5. **Semantica di `totals` e `new_totals`, per entrambi i dry-run**: `totals` = **tutte le righe
+     valide del file** (duplicati inclusi); `new_totals` = **le righe valide senza i duplicati che il
+     dry-run è in grado di vedere**: per My Finance (DB vivo) sono le righe che l'import aggiungerebbe;
+     per lo storico (DB effimero, p.6) solo i duplicati interni al file, quindi è un **tetto** di ciò che
+     il commit scrive, non il suo valore. La UI dello storico non usa "verrebbero aggiunte" (rettifica
+     della review finale). Risposta My Finance: `{ ok, reasons[], warnings[], months[], month|null,
      totals, new_totals, rows:{valid,new,duplicates,invalid}, unmapped_categories_count }`. La prima
      versione del dry-run storico (T3, branch non mergiato, nessun consumatore) metteva in `totals` le
      sole righe aggiunte: ora `totals` = tutte le valide e le aggiunte passano a `new_totals`. La UI non
@@ -2420,12 +2423,16 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   11. **Punto aperto D2 (non deciso)**: se il dry-run storico debba leggere il DB vivo, come quello My
       Finance, per contare i duplicati reali invece dei soli duplicati interni al file. Da decidere a
       sviluppo avanzato, dopo CP2; finché non decisa vale il punto 6.
-  12. **Scorciatoie dichiarate** (anche nel codice, come `shortcut:`): (a) `/import/my-finance` reale tiene
-      in `detail` il testo dell'eccezione se il parse fallisce dopo la validazione, come il commit storico
-      (preesistente), da sostituire con una frase fissa entro T8, quando la UI lo mostra in chiaro; (b)
-      nessun limite alla dimensione dell'upload, come l'import reale, e la validazione apre il workbook una
-      volta in più: da limitare se l'app esce dalla rete locale.
+  12. **Scorciatoie dichiarate** (anche nel codice, come `shortcut:`): (a) **chiusa in T8**: il `detail` di
+      `/import/my-finance` reale e del commit storico, se il parse fallisce, è una frase fissa; il testo
+      dell'eccezione va solo nel log; (b) nessun limite alla dimensione dell'upload, come l'import reale, e
+      la validazione apre il workbook una volta in più: da limitare se l'app esce dalla rete locale.
+  13. **Perché resta `Proposed` a fine blocco**: il punto 11 (D2) è ancora aperto e riguarda il contratto
+      del dry-run storico (se legga o no il DB vivo, quindi il significato di `skipped_duplicates` e di
+      `new_totals`). Accettare l'ADR adesso fisserebbe il punto 6 come definitivo prima di quella
+      decisione. Passerà ad `Accepted` quando la D2 sarà decisa (o dichiarata chiusa dall'utente); il
+      resto (punti 1-5, 7-10, 12) è implementato e verificato (CP2 compreso).
 - Conseguenze: nessuna revision Alembic (`alembic heads` = `0008`), nessuna dipendenza nuova, nessuna route
   SPA in collisione con un path API (regola 8: `/import/my-finance/dry-run` è un endpoint, la pagina resta
-  `/import`). Rischio accettato: la fotografia del dry-run può differire dall'import reale. Da aggiornare
-  all'accettazione: `docs/ARCHITECTURE.md` (debito 14 chiuso a T8) e `USER_GUIDE.md`.
+  `/import`). Rischio accettato: la fotografia del dry-run può differire dall'import reale.
+  `docs/ARCHITECTURE.md` (debito 14 chiuso) e `USER_GUIDE.md` sono già allineati (T9).

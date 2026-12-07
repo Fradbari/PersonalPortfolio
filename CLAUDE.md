@@ -46,7 +46,14 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Fase corrente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`f5bacfb`, `--no-ff`, 2026-12-06, pushato
+**Blocco `ux-import-dashboard` (14.4) CHIUSO sul branch `ux-import-dashboard`, in attesa di merge**: T1-T9, CP1 e CP2
+superati, review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0008`, `app.version`
+`0.1.0-phase14.4`, `phase` `"14"`, nessuna revision. Debito 14 chiuso; **D2 aperta** (il dry-run storico vede solo i
+duplicati interni al file); ADR-0042 `Proposed`. Piano
+[docs/superpowers/plans/ux-import-dashboard-plan.md](docs/superpowers/plans/ux-import-dashboard-plan.md).
+Prossimo: Blocco 3 `metabase-optional` (14.5), solo su istruzione dell'utente.
+
+**Fase precedente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`f5bacfb`, `--no-ff`, 2026-12-06, pushato
 dopo la riscrittura dei commit non pubblicati, vedi "Prompt di ripresa"); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in
 `data/archive/<file-backup>`, immagine `:pre-phase14.3` conservata, conteggi
 invariati <conteggio> per ogni tabella). Da fare dall'utente in `/impostazioni`: "Automatico" + una "Verifica
