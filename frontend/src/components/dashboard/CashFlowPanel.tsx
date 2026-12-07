@@ -17,18 +17,63 @@ import {
   YAxis,
 } from 'recharts'
 import { chartAxis, chartColors, chartGrid, chartTooltip } from '@/lib/chart-config'
-import { formatCurrencyTooltip } from '@/lib/format'
+import { aggregateByYear, cashFlowDomain, type MonthlyCashFlowPoint } from '@/lib/aggregate-by-year'
+import { formatCurrency, formatCurrencyAxis, formatCurrencyTooltip } from '@/lib/format'
 import { DashboardPanel } from './DashboardPanel'
 import { EmptyState } from './EmptyState'
 
-interface CashFlowPoint {
-  year_month: string
-  income: number
-  expense: number
-  net: number
-}
+// Con `period="all"` (ADR-0043) i mesi di molti anni sono aggregati per anno:
+// ~50 barre mensili affiancate sarebbero illeggibili. Con "12m" resta il
+// grafico mensile invariato.
+export function CashFlowPanel({
+  data,
+  windowLabel,
+  period,
+}: {
+  data: MonthlyCashFlowPoint[]
+  windowLabel: string
+  period: 'all' | '12m'
+}) {
+  if (period === 'all') {
+    const yearly = aggregateByYear(data)
+    return (
+      <DashboardPanel title="Cash flow annuale" subtitle={`Entrate, uscite e netto, per anno · ${windowLabel}`}>
+        {yearly.length === 0 ? (
+          <EmptyState />
+        ) : (
+          <div
+            role="img"
+            aria-label={`Cash flow annuale: entrate, uscite e netto per anno. ${yearly
+              .map(
+                (p) =>
+                  `${p.year}: entrate ${formatCurrency(p.income)}, uscite ${formatCurrency(p.expense)}, netto ${formatCurrency(p.net)}`,
+              )
+              .join('; ')}`}
+          >
+            <ResponsiveContainer width="100%" height={250}>
+              <ComposedChart data={yearly}>
+                <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} />
+                <XAxis dataKey="year" stroke={chartAxis} tick={{ fill: chartAxis }} />
+                <YAxis
+                  stroke={chartAxis}
+                  tick={{ fill: chartAxis }}
+                  width={80}
+                  domain={cashFlowDomain(yearly)}
+                  tickFormatter={formatCurrencyAxis}
+                />
+                <Tooltip contentStyle={chartTooltip} formatter={formatCurrencyTooltip} />
+                <Legend />
+                <Bar dataKey="income" name="Entrate (per anno)" fill={chartColors[1]} />
+                <Bar dataKey="expense" name="Uscite (per anno)" fill={chartColors[0]} />
+                <Line type="monotone" dataKey="net" name="Netto (per anno)" stroke={chartColors[3]} strokeWidth={2} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </DashboardPanel>
+    )
+  }
 
-export function CashFlowPanel({ data, windowLabel }: { data: CashFlowPoint[]; windowLabel: string }) {
   return (
     <DashboardPanel title="Cash flow mensile" subtitle={`Entrate, uscite e netto · ${windowLabel}`}>
       {data.length === 0 ? (

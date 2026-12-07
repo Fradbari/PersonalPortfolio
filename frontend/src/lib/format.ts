@@ -12,6 +12,12 @@ export function formatCurrency(value: number): string {
   return `${value.toFixed(2)} €`
 }
 
+/** Etichetta di tick per l'asse Y in euro: come `formatCurrency` ma senza
+ * decimali (i tick sono valori "tondi", i centesimi sarebbero solo rumore). */
+export function formatCurrencyAxis(value: number): string {
+  return `${Math.round(value)} €`
+}
+
 /** Wrapper di `formatCurrency` per il prop `formatter` di `<Tooltip>`
  * (Recharts): il tipo dichiarato da Recharts è `ValueType | undefined`
  * (`number | string | ReadonlyArray<...> | undefined`), condiviso con

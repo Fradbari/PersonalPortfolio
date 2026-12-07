@@ -110,7 +110,7 @@ export function Dashboard() {
           <KpiCards kpi={panels.kpi} />
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <CumulativeBalancePanel data={panels.cumulative_balance} windowLabel={windowLabel} />
-            <CashFlowPanel data={panels.cash_flow} windowLabel={windowLabel} />
+            <CashFlowPanel data={panels.cash_flow} windowLabel={windowLabel} period={period} />
             <CategoryDonutPanel data={panels.category_donut} windowLabel={windowLabel} />
             <SavingsTrendPanel data={panels.savings_trend} windowLabel={windowLabel} />
             <MonthOverMonthPanel data={panels.month_over_month} />
