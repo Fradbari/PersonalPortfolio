@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import io
 import logging
+import re
+from contextlib import closing
 
+import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
@@ -412,32 +415,94 @@ def _monthly_quadrature(imported_rows: list[dict], monthly_reference: list[dict]
     return quadrature
 
 
+UNREADABLE_FILE = "Impossibile leggere il file: formato non riconosciuto."
+_YEAR_SHEET = re.compile(r"[0-9]{4}")
+
+
+def _open_workbook(content: bytes) -> pd.ExcelFile:
+    return pd.ExcelFile(io.BytesIO(content), engine="openpyxl")
+
+
+def _parse_master_sheets(content: bytes, min_year: int) -> dict:
+    """Legge ogni foglio il cui nome e' un anno (4 cifre) `>= min_year`, ognuno col proprio `sheet_year`
+    (ADR-0043). Righe, righe saltate e riferimenti mensili di tutti i fogli sono concatenati (e marcati con
+    `sheet`) cosi' dedup e quadratura lavorano sull'insieme. Fogli non-anno: ignorati in silenzio (strumenti di
+    compilazione, ADR-0015). Un foglio-anno che non si legge va in `ignored_sheets` con frase fissa (l'eccezione
+    solo nel log) e gli altri proseguono. Solleva se il file non e' un `.xlsx` apribile.
+    Ritorna `rows`, `skipped`, `monthly_reference`, `sheets` (nomi letti), `ignored_sheets`, `found` (tutti i nomi)."""
+    parsed: dict = {"rows": [], "skipped": [], "monthly_reference": [], "sheets": [], "ignored_sheets": []}
+    with closing(_open_workbook(content)) as xls:
+        parsed["found"] = [str(name) for name in xls.sheet_names]
+        for name in parsed["found"]:
+            label = name.strip()
+            if not _YEAR_SHEET.fullmatch(label):
+                continue
+            if int(label) < min_year:
+                parsed["ignored_sheets"].append({"name": label, "reason": "anno precedente al minimo"})
+                continue
+            try:
+                part = parse_master_sheet_xlsx(xls, sheet_name=name, sheet_year=int(label))
+            except Exception:  # dettaglio solo nel log: la risposta ha una frase fissa (regola 7)
+                logger.warning("Storico: foglio %s non leggibile", label, exc_info=True)
+                parsed["ignored_sheets"].append({"name": label, "reason": "formato non riconosciuto"})
+                continue
+            parsed["sheets"].append(label)
+            for key in ("rows", "skipped", "monthly_reference"):
+                parsed[key] += [{**item, "sheet": label} for item in part[key]]
+    return parsed
+
+
+def _no_year_sheet_reason(min_year: int, found: list[str]) -> str:
+    return f"Nessun foglio con nome anno uguale o successivo a «{min_year}». Fogli trovati: {', '.join(found)}."
+
+
+def _per_sheet(parsed: dict, imported_rows: list[dict]) -> list[tuple[str, list[dict], list[dict]]]:
+    """`(foglio, righe lette, righe importate)` per ogni foglio letto: le somme per foglio fanno il totale del file."""
+    return [
+        (
+            name,
+            [r for r in parsed["rows"] if r["sheet"] == name],
+            [r for r in imported_rows if r["sheet"] == name],
+        )
+        for name in parsed["sheets"]
+    ]
+
+
+def _historical_dry_run_ko(reason: str, ignored_sheets: list[dict] | None = None) -> dict:
+    return {
+        "ok": False,
+        "reasons": [reason],
+        "period": None,
+        "totals": _sum_by_type([]),
+        "new_totals": _sum_by_type([]),
+        "would_import": 0,
+        "skipped_duplicates": 0,
+        "skipped_rows": [],
+        "pending_categories": [],
+        "monthly_quadrature": [],
+        "sheets": [],
+        "ignored_sheets": ignored_sheets or [],
+    }
+
+
 @router.post("/historical/dry-run")
 def import_historical_dry_run(file: UploadFile):
     """Dry-run import storico master sheet (R1, ADR-0015 punto 6): parse + pipeline
     dedup/reconciliation contro un **DB temporaneo effimero** (mai `data/portfolio.db`
-    reale). Report di validazione manuale prima del commit su DB live."""
+    reale). Report di validazione manuale prima del commit su DB live. Legge tutti i fogli-anno
+    `>= import_min_year` (ADR-0043); gli esiti del file non sono errori HTTP (`ok: false`)."""
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (master sheet storico).")
 
     content = file.file.read()
     min_year, _ = get_effective("import_min_year")
     try:
-        parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
-    except Exception:  # file/tab non nel formato master sheet atteso: esito del file, non errore HTTP
+        parsed = _parse_master_sheets(content, min_year)
+    except Exception:  # file non apribile come .xlsx: esito del file, non errore HTTP
         logger.warning("Dry-run storico: parse fallito", exc_info=True)
-        return {
-            "ok": False,
-            "reasons": [f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}»."],
-            "period": None,
-            "totals": _sum_by_type([]),
-            "new_totals": _sum_by_type([]),
-            "would_import": 0,
-            "skipped_duplicates": 0,
-            "skipped_rows": [],
-            "pending_categories": [],
-            "monthly_quadrature": [],
-        }
+        return _historical_dry_run_ko(UNREADABLE_FILE)
+    if not parsed["sheets"]:
+        return _historical_dry_run_ko(_no_year_sheet_reason(min_year, parsed["found"]), parsed["ignored_sheets"])
 
     temp_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, future=True)
     Base.metadata.create_all(temp_engine)
@@ -465,6 +530,18 @@ def import_historical_dry_run(file: UploadFile):
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],
         "monthly_quadrature": _monthly_quadrature(stats["imported_rows"], parsed["monthly_reference"]),
+        # Additivi (ADR-0043): riepilogo per foglio letto (le somme fanno `totals`/`new_totals`) e fogli-anno non letti.
+        "sheets": [
+            {
+                "name": name,
+                "rows": len(sheet_rows),
+                "would_import": len(new_rows),
+                "totals": _sum_by_type(sheet_rows),
+                "new_totals": _sum_by_type(new_rows),
+            }
+            for name, sheet_rows, new_rows in _per_sheet(parsed, stats["imported_rows"])
+        ],
+        "ignored_sheets": parsed["ignored_sheets"],
     }
 
 
@@ -480,13 +557,12 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
     content = file.file.read()
     min_year, _ = get_effective("import_min_year", session=session)
     try:
-        parsed = parse_master_sheet_xlsx(io.BytesIO(content), sheet_name=str(min_year), sheet_year=min_year)
+        parsed = _parse_master_sheets(content, min_year)
     except Exception as exc:
         logger.warning("Commit storico: parse fallito", exc_info=True)
-        raise HTTPException(
-            status_code=400,
-            detail=f"Impossibile leggere il file: atteso il master sheet con il foglio «{min_year}».",
-        ) from exc
+        raise HTTPException(status_code=400, detail=UNREADABLE_FILE) from exc
+    if not parsed["sheets"]:
+        raise HTTPException(status_code=400, detail=_no_year_sheet_reason(min_year, parsed["found"]))
 
     # Parsing fuori dalla sezione; letture decisionali e scritture sotto lo stesso lock (ADR-0038 p.6).
     with maintenance.writer(session):
@@ -512,4 +588,10 @@ def import_historical_commit(file: UploadFile, session: Session = Depends(get_se
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],
         "monthly_quadrature": _monthly_quadrature(stats["imported_rows"], parsed["monthly_reference"]),
+        # Additivi (ADR-0043): un solo `ImportBatch` per file, riepilogo per foglio letto.
+        "sheets": [
+            {"name": name, "imported": len(new_rows), "skipped_duplicates": len(sheet_rows) - len(new_rows)}
+            for name, sheet_rows, new_rows in _per_sheet(parsed, stats["imported_rows"])
+        ],
+        "ignored_sheets": parsed["ignored_sheets"],
     }

@@ -29,7 +29,7 @@ def fake_parser(monkeypatch, rows):
     )
 
 
-def test_campi_additivi_e_campi_esistenti_invariati(import_env, monkeypatch):
+def test_campi_additivi_e_campi_esistenti_invariati(import_env, fake_master_workbook, monkeypatch):
     rows = [row(2, 10.0), row(2, 10.0), row(5, 20.0, month=3), row(9, 100.0, "income", month=2)]
     fake_parser(monkeypatch, rows)
     resp = import_env.post(DRY, b"x")
@@ -43,7 +43,7 @@ def test_campi_additivi_e_campi_esistenti_invariati(import_env, monkeypatch):
     assert body["new_totals"] == {"expense": 30.0, "income": 100.0}  # solo quelle che il commit aggiungerebbe
 
 
-def test_parse_ko_e_200_con_motivo_senza_testo_d_eccezione(import_env, monkeypatch):
+def test_parse_ko_e_200_con_motivo_senza_testo_d_eccezione(import_env, fake_master_workbook, monkeypatch):
     def parse_ko(_f, **_k):
         raise RuntimeError(r"C:\segreto\percorso.xlsx")
 
@@ -57,7 +57,7 @@ def test_parse_ko_e_200_con_motivo_senza_testo_d_eccezione(import_env, monkeypat
     assert "segreto" not in json.dumps(body)
 
 
-def test_zero_righe_e_ko(import_env, monkeypatch):
+def test_zero_righe_e_ko(import_env, fake_master_workbook, monkeypatch):
     fake_parser(monkeypatch, [])
     body = import_env.post(DRY, b"x").json()
     assert body["ok"] is False and body["reasons"] == ["Nessuna riga valida nel file."] and body["period"] is None

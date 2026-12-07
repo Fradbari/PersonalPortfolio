@@ -283,6 +283,19 @@ def make_my_finance_xlsx():
 
 
 @pytest.fixture
+def fake_master_workbook(monkeypatch):
+    """Per i test che sostituiscono `parse_master_sheet_xlsx`: i byte caricati non sono un `.xlsx`, quindi
+    il workbook finto ha il solo foglio `2026` (ADR-0043: l'import legge i fogli-anno `>=` minimo)."""
+    from types import SimpleNamespace
+
+    from app.routers import imports as imports_router
+
+    monkeypatch.setattr(
+        imports_router, "_open_workbook", lambda _content: SimpleNamespace(sheet_names=["2026"], close=lambda: None)
+    )
+
+
+@pytest.fixture
 def import_env(monkeypatch):
     """App con solo il router `imports` su un DB in-memory (`create_all`), parser VERI (nessun finto).
 

@@ -498,7 +498,9 @@ class ContendedLock:
 
 
 @pytest.mark.parametrize("importer", ["my_finance", "master_sheet"])
-def test_merge_cannot_slip_between_the_import_reads_and_its_writes(wal, fake_backup, monkeypatch, importer):
+def test_merge_cannot_slip_between_the_import_reads_and_its_writes(
+    wal, fake_backup, fake_master_workbook, monkeypatch, importer
+):
     """L'import legge nome e famiglia di hash, il merge si completa, l'import scrive: senza
     sezione nascono un conto e un alias con lo stesso nome. Con la sezione il merge aspetta
     l'import (o viceversa) e lo stato finale e' coerente. Deterministico, senza `sleep`."""

@@ -64,7 +64,7 @@ MERGE_DIRECTIONS = [
 
 
 @pytest.fixture
-def env(monkeypatch, fake_backup):
+def env(monkeypatch, fake_backup, fake_master_workbook):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True
     )
