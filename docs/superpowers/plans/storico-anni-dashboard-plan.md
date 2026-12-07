@@ -110,16 +110,20 @@ Dettaglio di (a):
   le impostazioni persistenti dell'app); nell'URL è condivisibile, sopravvive al reload, "indietro" funziona,
   e due schede possono mostrare finestre diverse.
 - Controllo: due pulsanti `Button` con `aria-pressed` sopra i KPI (componenti della casa, nessun select nuovo).
-- Backend: **nessuna modifica** (deciso dall'utente). "Tutto" = `GET /insights/panels?months=600` (massimo
+- Backend: **nessun parametro nuovo** (deciso dall'utente). "Tutto" = `GET /insights/panels?months=600` (massimo
   già ammesso).
   `shortcut: "Tutto" = 50 anni di finestra, da sostituire con un parametro esplicito solo se lo storico supera
-  i 50 anni` (commento nel codice). Contratto, fuso e `month_over_month` invariati.
+  i 50 anni` (commento nel codice). Contratto e fuso invariati. **Rettifica EXEC 3**: una modifica backend
+  additiva, il tetto di fine mese della finestra (punto A, ADR-0043 p.12), che vale anche per
+  `month_over_month`.
 - `queryKey: ['insights', 'panels', period]`; i quattro pannelli con sottotitolo ricevono una prop
   `windowLabel` ("ultimi 12 mesi" | "tutto lo storico"); i KPI mostrano la finestra attiva tramite il
   selettore stesso.
 - Prestazioni: `monthly_trend` e `category_breakdown` fanno `GROUP BY` mese in SQLite su poche migliaia di
   righe; senza `date_from` è una scansione completa comunque piccola. Aggregazione **mensile** anche con
-  "Tutto" (~12 punti per anno, leggibile fino a qualche anno); aggregazione annuale saltata (contro-proposta 2).
+  "Tutto" (~12 punti per anno, leggibile fino a qualche anno); aggregazione annuale inizialmente saltata
+  (contro-proposta 2), **poi approvata dall'utente solo per il Cash flow con "Tutto"** (EXEC 3, punto B,
+  ADR-0043 p.13); Trend risparmio e Saldo cumulato restano mensili.
 
 ## ADR
 - **ADR-0043 (Proposed)**: (1) import storico su tutti i fogli-anno `>= import_min_year`, campi additivi
@@ -165,9 +169,12 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
 
 ## Registro dei rinvii
 - **Sovrapposizione master sheet / My Finance**: stessi mesi importati da entrambe le fonti non sono visti dal
-  dedup (conto e `category_raw` diversi → hash diversi) → doppio conteggio. Mitigazione: avviso fisso in UI
-  (T2). Nessun controllo automatico in questo blocco.
-- **D2** (dry-run storico sul DB vivo) resta aperta; con più fogli pesa di più: nota nella UI invariata.
+  dedup (conto e `category_raw` diversi → hash diversi) → doppio conteggio. Mitigazione iniziale: avviso fisso
+  in UI (T2). **Superata (punto C, ADR-0043 p.9)**: controllo in sola lettura (data + tipo + importo contro le
+  transazioni My Finance), esclusione di default nel commit, opt-in `include_my_finance_overlaps`; l'avviso
+  generico è stato rimosso.
+- **D2** (dry-run storico sul DB vivo) **chiusa** (punto C, ADR-0043 p.8): il dry-run legge il DB vivo in sola
+  lettura; `skipped_duplicates` e `new_totals` contano i duplicati reali.
 - Test runner frontend: assente (nessun vitest); la logica UI si verifica a CP1/CP2.
 - Debito 19, parte "storia già pubblicata": non si riscrive (decisione dell'utente).
 - Debito 13 e Blocco 3: fuori perimetro.
@@ -191,6 +198,11 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
     `month_over_month` sia uguale fra 600 e default.
   - M5 un `period` non valido (`ALL`, vuoto) resta nell'URL fino al primo click (cosmetico).
   - M6 `setPeriod(value: string)` più largo del necessario.
+- **EXEC 3**: A tetto fine mese, B cash flow annuale con Tutto, C D2 chiusa. Esiti della review Opus: 0 Critical,
+  4 Important corretti (dominio Y, documentazione, limiti della regola documentati in ADR-0043 p.11). Minor
+  rinviati: anno parziale non segnalato nel grafico annuale; comando/testo UI «Esclusi perché già presenti» che
+  afferma certezza (dicitura voluta dall'utente); `ImportBatch.row_count=0` su commit diretto con soli doppioni
+  (la UI lo impedisce); commento `test_writer_section.py:398` senza la motivazione nuova.
 - **Eccezioni dichiarate (EXEC 1)**: test esistenti modificati per la nuova lettura multi-foglio
   (`test_import_accounts.py`, `test_writer_section.py`, `test_import_historical_dry_run.py`,
   `test_import_error_messages.py`) + fixture `fake_master_workbook` in `conftest.py`; etichetta «14.6» al titolo
@@ -201,15 +213,18 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
 - Nessun rename di `import_min_year` né della variabile d'ambiente.
 - Nessun `ImportBatch` per foglio: uno per file, come oggi.
 - Fogli non-anno non elencati negli ignorati (sono strumenti di compilazione, ADR-0015).
-- Nessun parametro backend nuovo per la dashboard; nessuna aggregazione annuale; nessun selettore anno/intervallo
-  libero (solo 12 mesi / Tutto).
+- Nessun parametro backend nuovo per la dashboard (solo il tetto di fine mese, EXEC 3); nessuna aggregazione
+  annuale **salvo il Cash flow con "Tutto"** (EXEC 3); nessun selettore anno/intervallo libero (solo 12 mesi /
+  Tutto).
 - Nessun cambio a Metabase, replica, schema.
 
 ## Contro-proposte
 1. "Tutto" con parametro esplicito `period=12m|all` invece di `months=600`: ~5 righe backend + 2 test, niente
    numero magico, ma due manopole (`months` e `period`) sullo stesso endpoint.
 2. Aggregazione annuale automatica per cash flow e trend sopra i 36 mesi: solo se il CP2 mostra barre
-   illeggibili.
+   illeggibili. **APPROVATA dall'utente (EXEC 3), solo per il Cash flow con "Tutto"** (annuale, netto a
+   linea); Trend risparmio (non aggregabile: il tasso annuale va ricalcolato sui totali) e Saldo cumulato
+   (è un livello) restano mensili.
 
 ## Numerazione e ordine rispetto a `metabase-optional` (deciso dall'utente: opzione A)
 Prima questo blocco = **14.5** (`0.1.0-phase14.5`), poi `metabase-optional` = **14.6** (sola etichetta: quel

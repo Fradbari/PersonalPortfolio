@@ -126,16 +126,20 @@ POST /import/historical/dry-run
 
 Carica il file `.xlsx` del master sheet. Il file viene interpretato (righe categoria in
 colonna trasformate in singole transazioni, una per cella valorizzata) e fatto passare
-attraverso tutta la pipeline di importazione — incluso il controllo duplicati e la
-risoluzione categorie — ma su un **database temporaneo**, creato al volo e scartato subito
-dopo la richiesta. Il tuo database reale non viene toccato in nessun modo, anche se lanci
-questa chiamata più volte.
+attraverso la pipeline di importazione — incluso il controllo duplicati e la risoluzione
+categorie — leggendo il tuo database **in sola lettura**: il dry-run confronta le righe con
+quelle già presenti, ma non scrive nulla, anche se lanci questa chiamata più volte.
 
 Il report restituito contiene:
 
-- `would_import` — quante transazioni verrebbero effettivamente importate se confermassi.
+- `would_import` — quante transazioni verrebbero effettivamente importate se confermassi
+  (escluse quelle già presenti e i possibili doppioni da My Finance).
 - `skipped_duplicates` — quante risultano già presenti nel database reale (quindi verrebbero
   saltate anche al commit).
+- `new_rows` — le righe nuove, cioè non ancora presenti.
+- `my_finance_overlaps` — i **possibili doppioni da My Finance**: righe nuove che hanno la
+  stessa data, lo stesso tipo (spesa/entrata) e lo stesso importo di una transazione già
+  importata da My Finance. Sono riportati per foglio e in totale (con `overlap_totals`).
 - `skipped_rows` — l'elenco dettagliato delle righe del foglio scartate durante
   l'interpretazione, con il motivo per ciascuna (riga vuota, marcatore di mese, riga di
   totale/aggregato che non è una transazione, riga "Entrate" senza un mese deducibile, ecc.):
@@ -173,6 +177,21 @@ stato del database (ad esempio un altro import intermedio).
 Anche qui vale la stessa protezione anti-duplicati dell'import mensile: se per qualsiasi
 motivo lanci il commit più di una volta (o hai già importato in parte quello stesso storico),
 le transazioni già presenti vengono riconosciute e saltate, senza creare doppioni.
+
+I **possibili doppioni da My Finance** (stessa data, tipo e importo di una transazione già
+importata da My Finance) sono **esclusi per default** dal commit, che li conta in
+`my_finance_overlaps_excluded`. Se sai che non sono doppioni (per esempio due acquisti
+diversi dello stesso giorno e importo) puoi importarli lo stesso con il parametro
+`include_my_finance_overlaps=true`; nella pagina Import è la casella «Importa comunque anche
+questi».
+
+**Ordine consigliato: importa prima My Finance, poi lo storico.** Solo il commit dello storico
+confronta le righe con My Finance: se importi My Finance **dopo** lo storico dello stesso mese,
+nessun avviso segnala le righe doppie. Inoltre le **entrate** dello storico sono datate
+all'ultimo giorno del mese, mentre My Finance usa la data reale (esempio inventato: stipendio
+del 27/03 in My Finance e «Entrate» del 31/03 nello storico): così non vengono riconosciute come
+doppioni e, se i mesi sono già stati importati da My Finance, risultano contate due volte.
+Verifica a mano le entrate dei mesi in comune.
 
 ---
 
@@ -424,6 +443,9 @@ Il menu laterale ha otto voci. Ogni pagina ha qui sotto la sua sezione.
 Mostra i dati **live**, ricalcolati sul database a ogni apertura della pagina (non sulla replica di
 Metabase). Dall'alto verso il basso:
 
+- il selettore **«Ultimi 12 mesi» / «Tutto»** (scelta nell'indirizzo della pagina, `?period=all`):
+  con **«Tutto»** i pannelli coprono tutto lo storico fino al mese corrente e il **Cash flow** è
+  mostrato **per anno** (barre entrate e uscite affiancate, netto a linea); con 12 mesi resta mensile;
 - quattro schede riassuntive: **Entrate**, **Uscite**, **Netto**, **Tasso di risparmio**;
 - **Saldo cumulato**: entrate meno uscite, cumulate mese su mese, ultimi 12 mesi;
 - **Cash flow mensile**: entrate, uscite e netto di ogni mese, ultimi 12 mesi;
@@ -493,11 +515,14 @@ chiaro sotto i pulsanti, mai come testo tecnico.
   2. **«Commit»** si abilita solo dopo un Dry-run superato sullo stesso file, e chiede una **conferma**
      con periodo, righe, spese ed entrate prima di scrivere. Per tornare indietro serve un restore da
      backup.
-  3. I **duplicati del Dry-run sono solo quelli interni al file**: il Dry-run lavora su un database
-     temporaneo e non vede le righe già presenti nei tuoi dati, che invece il Commit salta. Quindi
-     «righe valide nel file, senza duplicati interni» è un massimo: il Commit può scriverne meno. Per
-     lo stesso motivo le «categorie presenti nel file» includono anche categorie che hai già
-     associato.
+  3. Il Dry-run **legge i tuoi dati in sola lettura** (non scrive nulla) e mostra, per foglio e in
+     totale, le righe **nuove**, quelle **già presenti** e i **possibili doppioni da My Finance**
+     (stessa data, tipo e importo di una transazione My Finance). Il **Commit esclude per default**
+     i possibili doppioni; la casella **«Importa comunque anche questi»** (spenta di default,
+     nascosta se non ce ne sono) li include. Consiglio: importa **My Finance prima** e lo storico
+     **dopo**; le entrate dello storico sono datate a fine mese e quindi possono non essere
+     riconosciute come doppioni (vedi «Migrazione storico»). Le «categorie presenti nel file»
+     includono anche categorie che hai già associato.
 - Le due sezioni scrivono negli stessi dati: mentre una sta importando, i pulsanti dell'altra restano
   disabilitati.
 

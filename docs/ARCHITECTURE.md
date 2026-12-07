@@ -664,8 +664,9 @@ STATO
   `POST /import/my-finance/dry-run` (sola lettura sul DB vivo, ADR-0042), `validate_my_finance_xlsx`
   (400 chiaro anche nell'import reale), campi additivi nel dry-run storico, Import con Test/Dry-run,
   conferma e errori in chiaro, confronto mese su mese a tabella, `--destructive` light a norma.
-  **Debito 14 chiuso.** **D2 aperta**: il dry-run storico vede solo i duplicati interni al file, non
-  le righe già presenti nel DB (ADR-0042 p.11, da decidere). ADR-0042 resta `Proposed`. Piano
+  **Debito 14 chiuso.** **D2 chiusa (ADR-0043 p.8-10, Proposed)**: il dry-run storico legge il DB vivo
+  in sola lettura e il commit esclude di default i possibili doppioni da My Finance (stessa data, tipo e
+  importo; opt-in `include_my_finance_overlaps`). ADR-0042 resta `Proposed`. Piano
   `docs/superpowers/plans/ux-import-dashboard-plan.md`. Prossimo: Blocco 3 `metabase-optional` (14.6).
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
