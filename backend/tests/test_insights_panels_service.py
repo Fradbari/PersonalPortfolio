@@ -6,8 +6,9 @@ nessun TestClient): qui il service e' chiamato direttamente.
 
 `GET /insights/panels` e il suo wiring HTTP sono testati separatamente in
 `test_insights_panels.py`."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -15,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.db import Base
 from app.models import Transaction
 from app.services import clock
+from app.services.settings import set_values
 from app.services.insights import (
     previous_year_month,
     resolve_window_start,
@@ -507,3 +509,152 @@ def test_panels_summary_month_over_month_ignores_the_months_window():
     assert result["cash_flow"] == []
     assert result["month_over_month"]["current_month"] == f"{old_date.year:04d}-{old_date.month:02d}"
     assert result["month_over_month"]["current"] == {"Alimentari": 50.0}
+
+
+# --- tetto in alto: nessun futuro nei pannelli (storico-anni, ADR-0043) ----------
+#
+# Orologio fermo con `clock._utcnow` (unico punto sostituito, come test_clock.py).
+# Dati inventati; l'anno 2091 simula un foglio storico con anno sbagliato.
+
+
+def _freeze(monkeypatch, instant: datetime) -> None:
+    monkeypatch.setattr(clock, "_utcnow", lambda: instant)
+
+
+_DIC_2026 = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)  # Roma: 15 dicembre 2026, 13:00
+
+
+def _seed_past_and_future(session) -> None:
+    session.add_all(
+        [
+            _txn(date=datetime(2026, 11, 10), amount=50.0, type="expense", category_raw="Alimentari",
+                 hash_dedup="cap-1"),
+            _txn(date=datetime(2026, 12, 10), amount=80.0, type="expense", category_raw="Alimentari",
+                 hash_dedup="cap-2"),
+            _txn(date=datetime(2091, 3, 10), amount=9999.0, type="expense", category_raw="Alimentari",
+                 hash_dedup="cap-3"),
+        ]
+    )
+    session.commit()
+
+
+@pytest.mark.parametrize("months", [12, 600])
+def test_panels_summary_excludes_future_rows_from_every_panel(monkeypatch, months):
+    _freeze(monkeypatch, _DIC_2026)
+    Session = _build_test_session()
+    with Session() as session:
+        _seed_past_and_future(session)
+        result = panels_summary(session, months=months)
+
+    assert result["kpi"]["expense"] == 130.0
+    assert [p["year_month"] for p in result["cash_flow"]] == ["2026-11", "2026-12"]
+    assert [p["year_month"] for p in result["cumulative_balance"]] == ["2026-11", "2026-12"]
+    assert [p["year_month"] for p in result["savings_trend"]] == ["2026-11", "2026-12"]
+    assert result["category_donut"] == [{"category_raw": "Alimentari", "total": 130.0}]
+    assert result["month_over_month"]["current_month"] == "2026-12"
+    assert result["month_over_month"]["current"] == {"Alimentari": 80.0}
+    assert result["month_over_month"]["previous"] == {"Alimentari": 50.0}
+
+
+def test_panels_summary_explicit_date_to_in_the_future_includes_future_rows(monkeypatch):
+    _freeze(monkeypatch, _DIC_2026)
+    Session = _build_test_session()
+    with Session() as session:
+        _seed_past_and_future(session)
+        result = panels_summary(session, months=600, date_to=datetime(2091, 12, 31))
+
+    assert result["kpi"]["expense"] == 10129.0
+    assert [p["year_month"] for p in result["cash_flow"]][-1] == "2091-03"
+    assert result["month_over_month"]["current_month"] == "2091-03"
+
+
+def test_panels_summary_explicit_date_to_in_the_past_is_not_widened_by_the_cap(monkeypatch):
+    _freeze(monkeypatch, _DIC_2026)
+    Session = _build_test_session()
+    with Session() as session:
+        _seed_past_and_future(session)
+        result = panels_summary(session, months=600, date_to=datetime(2026, 11, 30))
+
+    assert result["kpi"]["expense"] == 50.0
+    assert [p["year_month"] for p in result["cash_flow"]] == ["2026-11"]
+    assert result["month_over_month"]["current_month"] == "2026-11"
+
+
+@pytest.mark.parametrize("months", [12, 600])
+@pytest.mark.parametrize(
+    "instant, last_instant, first_after, year_month",
+    [
+        # Dicembre -> gennaio: il tetto scavalca l'anno senza sbagliare mese.
+        # Niente microsecondi nella riga: `strftime` di SQLite arrotonda ai millisecondi e
+        # `23:59:59.999999` finirebbe nel bucket del mese dopo (artefatto del bucket, non del tetto).
+        (_DIC_2026, datetime(2026, 12, 31, 23, 59, 59), datetime(2027, 1, 1), "2026-12"),
+        # Mese a meta' anno.
+        (datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc), datetime(2026, 6, 30, 23, 59, 59),
+         datetime(2026, 7, 1), "2026-06"),
+    ],
+)
+def test_panels_summary_cap_includes_last_instant_of_month_and_excludes_next_month_start(
+    monkeypatch, months, instant, last_instant, first_after, year_month
+):
+    _freeze(monkeypatch, instant)
+    Session = _build_test_session()
+    with Session() as session:
+        session.add_all(
+            [
+                _txn(date=last_instant, amount=10.0, type="expense", category_raw="Alimentari",
+                     hash_dedup="edge-1"),
+                _txn(date=first_after, amount=1000.0, type="expense", category_raw="Alimentari",
+                     hash_dedup="edge-2"),
+            ]
+        )
+        session.commit()
+        result = panels_summary(session, months=months)
+
+    assert result["kpi"]["expense"] == 10.0
+    assert [p["year_month"] for p in result["cash_flow"]] == [year_month]
+    assert result["month_over_month"]["current_month"] == year_month
+
+
+def test_panels_summary_cap_follows_user_timezone_when_utc_and_user_months_differ(monkeypatch):
+    # 2026-11-30T23:30Z: a Roma (default) e' gia' 1 dicembre, in UTC e' ancora novembre.
+    _freeze(monkeypatch, datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc))
+    row_1_dec = datetime(2026, 12, 1, 10, 0)
+
+    def run(tz: str | None) -> dict:
+        Session = _build_test_session()
+        with Session() as session:
+            session.add(_txn(date=row_1_dec, amount=70.0, type="expense", category_raw="Alimentari",
+                             hash_dedup="tzcap-1"))
+            session.commit()
+            if tz is not None:
+                set_values(session, {"timezone": tz})
+            return panels_summary(session, months=600)
+
+    assert run(None)["kpi"]["expense"] == 70.0  # Roma: dicembre e' il mese corrente
+    assert run("UTC")["kpi"]["expense"] == 0.0  # UTC: dicembre e' futuro
+
+
+def test_panels_summary_month_over_month_never_picks_a_future_month(monkeypatch):
+    # Solo dati passati + una riga nel futuro: l'ultimo mese con dati e' novembre 2026,
+    # non il 2091 (e non esiste alcun dato di dicembre, il mese corrente).
+    _freeze(monkeypatch, _DIC_2026)
+    Session = _build_test_session()
+    with Session() as session:
+        session.add_all(
+            [
+                _txn(date=datetime(2026, 10, 5), amount=40.0, type="expense", category_raw="Alimentari",
+                     hash_dedup="mom-1"),
+                _txn(date=datetime(2026, 11, 5), amount=60.0, type="expense", category_raw="Alimentari",
+                     hash_dedup="mom-2"),
+                _txn(date=datetime(2091, 3, 5), amount=500.0, type="expense", category_raw="Alimentari",
+                     hash_dedup="mom-3"),
+            ]
+        )
+        session.commit()
+        mom = panels_summary(session, months=600)["month_over_month"]
+
+    assert mom["current_month"] == "2026-11"
+    assert mom["previous_month"] == "2026-10"
+    assert mom["current"] == {"Alimentari": 60.0}
+    assert mom["previous"] == {"Alimentari": 40.0}
+    assert mom["delta_pct"] == {"Alimentari": 50.0}
