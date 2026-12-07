@@ -54,7 +54,7 @@ superati, review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0
 duplicati interni al file); **debito 19 aperto** (ADR-0015 con dati reali, regola 9: da correggere in sessione
 dedicata); ADR-0042 `Proposed`. Piano
 [docs/superpowers/plans/ux-import-dashboard-plan.md](docs/superpowers/plans/ux-import-dashboard-plan.md).
-Prossimo: Blocco 3 `metabase-optional` (14.5), solo su istruzione dell'utente.
+Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
 
 **Fase precedente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`f5bacfb`, `--no-ff`, 2026-12-06, pushato
 dopo la riscrittura dei commit non pubblicati, vedi "Prompt di ripresa"); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in

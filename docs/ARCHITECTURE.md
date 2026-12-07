@@ -663,7 +663,7 @@ STATO
   conferma e errori in chiaro, confronto mese su mese a tabella, `--destructive` light a norma.
   **Debito 14 chiuso.** **D2 aperta**: il dry-run storico vede solo i duplicati interni al file, non
   le righe già presenti nel DB (ADR-0042 p.11, da decidere). ADR-0042 resta `Proposed`. Piano
-  `docs/superpowers/plans/ux-import-dashboard-plan.md`. Prossimo: Blocco 3 `metabase-optional` (14.5).
+  `docs/superpowers/plans/ux-import-dashboard-plan.md`. Prossimo: Blocco 3 `metabase-optional` (14.6).
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
