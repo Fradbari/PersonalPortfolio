@@ -590,6 +590,11 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     ambiente locale (non nominato per policy). Mitigazione: `docker compose down` prima di ogni
     operazione sul DB (restore, ricostruzione, copia, archiviazione) per fermare le scritture sui
     file `-wal`/`-shm` mentre il client di sincronizzazione li legge. Nessun'altra azione prevista.
+19. **ADR-0015 contiene dati reali (regola 9)** — segnalato dalla review finale di `ux-import-dashboard`:
+    nel testo dell'ADR compaiono categorie e un nome di file reali, in un repository pubblico. **Aperto,
+    da correggere in una sessione dedicata** (sostituire con segnaposto `<categoria>` / `<file-backup>`;
+    valutare se serve riscrivere la storia già pubblicata, come per il filter-repo del 2026-12-06).
+    Di proposito qui non si citano i valori.
 
 Non è debito: `/impostazioni` con `-1` su `ai_history_max_turns` è bloccato dal fumetto di validazione
 nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato dall'utente.
@@ -645,7 +650,11 @@ STATO
   `/settings`; "Automatico" con catena di ripiego) con elenco da Google e "Verifica modelli" a un clic,
   traccia dei tool chiusa, risposta mai vuota al cap. Piano
   `docs/superpowers/plans/ai-chat-ux-plan.md`.
-- Blocco `ux-import-dashboard` (14.4): **CHIUSO sul branch `ux-import-dashboard`, in attesa di merge**.
+- Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato; il
+  branch `ux-import-dashboard` resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4** (a stack fermo:
+  conteggi invariati prima/dopo, integrity_check ok, FK check vuoto, RestartCount 0; backup in
+  data/archive/<file-backup>, da non cancellare; immagine `personalportfolio-backend:pre-phase14.4`
+  conservata, insieme a `:pre-phase14.3` e `:pre-0008`).
   T1-T9, CP1 e CP2 superati (CP2 anche con un export My Finance reale e il master sheet reale),
   review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0008`, `app.version`
   `0.1.0-phase14.4`, `phase` `"14"`, nessuna revision, nessuna dipendenza nuova. Nuovo:
@@ -675,7 +684,7 @@ STATO
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);
-  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (sul branch); 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
+  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (mergiato); 19 (ADR-0015 con dati reali, regola 9) aperto; 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)
