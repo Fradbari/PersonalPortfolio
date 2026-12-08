@@ -26,10 +26,18 @@ file SQLite sul tuo disco.
 ## Cosa fa
 
 - **Import** dell'export mensile My Finance e migrazione una tantum dello storico (con anteprima
-  *dry-run* obbligatoria prima di scrivere); i duplicati vengono riconosciuti e saltati.
+  *dry-run* obbligatoria prima di scrivere). Lo storico legge tutti i fogli-anno a partire dall'anno
+  minimo impostato, ed elenca quelli non letti con il motivo.
+- **Selezione nell'import**: prima di scrivere si scelgono le transazioni da importare con un albero
+  Anno > Mese > Giorno, navigabile da tastiera; le righe non selezionate non vengono scritte.
+- **Doppioni tra le due fonti**: le transazioni che coincidono tra My Finance e storico (stessa data,
+  tipo e importo; per le entrate stesso anno, mese e importo) sono segnalate in entrambi gli ordini di
+  import ed escluse di default; si possono includere selezionandole nell'albero. I duplicati della
+  stessa fonte vengono sempre riconosciuti e saltati.
 - **Transazioni**: elenco con filtri avanzati e ricerca testuale, inserimento manuale, modifica di
   commento, tag e categoria, eliminazione.
-- **Dashboard** nell'interfaccia React (dati live) e in **Metabase** (su una replica in sola lettura).
+- **Dashboard** nell'interfaccia React (dati live), con selettore «Ultimi 12 mesi» / «Tutto» e cash
+  flow annuale con «Tutto»; e in **Metabase** (su una replica in sola lettura).
 - **Backup** del database e export `.xlsx` in chiaro, in locale e (opzionale) su Google Drive,
   con rotazione e ripristino.
 - **Assistente AI** (opzionale, disattivo di default): domande in linguaggio naturale; il modello
@@ -100,7 +108,7 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 
 | Pagina | Percorso | Cosa ci fai |
 |---|---|---|
-| Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese), con selettore «12 mesi» / «Tutto» |
+| Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese), con selettore «Ultimi 12 mesi» / «Tutto» (il cash flow passa a vista annuale con «Tutto») |
 | Transazioni | `/transazioni` | Elenco paginato con filtri nell'indirizzo, ricerca testuale, inserimento manuale, modifica ed eliminazione |
 | Import | `/import` | Caricamento del file mensile My Finance (con «Test import» e conferma); import storico su tutti gli anni dal minimo impostato, con dry-run e commit con conferma; per entrambi, scelta delle transazioni da importare con un albero Anno > Mese > Giorno |
 | Categorie pending | `/categorie-pending` | Assegni una categoria canonica alle voci non riconosciute durante l'import |
@@ -198,7 +206,7 @@ i piani storici in `docs/superpowers/`.
 | Debito tecnico | Rientro del debito, logging | 0036, 0037 |
 | Blocco 1 `data-ops` | Azzeramento dati, cancellazione di un mese, unione ed eliminazione conti | 0038, 0039 |
 | Blocco 2 `ai-chat-ux` | Chat AI: data e fuso, attesa visibile, modello selezionabile | 0040 |
-| Blocco `storico-anni-dashboard` (14.5, in attesa di merge) | Import storico su tutti gli anni, selezione delle transazioni da importare, doppioni tra le due fonti, dashboard su 12 mesi o tutto lo storico | 0043 (proposto) |
+| Blocco `storico-anni-dashboard` (14.5, mergiato) | Import storico su tutti gli anni, selezione delle transazioni da importare, doppioni tra le due fonti, dashboard su 12 mesi o tutto lo storico | 0043 (proposto) |
 | Blocco 3 `metabase-optional` | Metabase spenta di default (pianificato) | 0041 (proposto) |
 
 Il registro completo degli ADR, con motivazioni e alternative scartate, è in
@@ -206,8 +214,7 @@ Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 
 ## Stato e versione
 
-Versione **0.1.0-phase14.5**, sul blocco `storico-anni-dashboard` in attesa di merge (la produzione
-è ancora alla 14.4). Il backend, l'interfaccia (8 pagine), il backup, la
+Versione **0.1.0-phase14.5**: il blocco `storico-anni-dashboard` è mergiato e in produzione. Il backend, l'interfaccia (8 pagine), il backup, la
 chat AI con storico e le operazioni sui dati (unione e eliminazione conti, cancellazione di un
 mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i prossimi passi
 (tra cui rendere Metabase opzionale) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

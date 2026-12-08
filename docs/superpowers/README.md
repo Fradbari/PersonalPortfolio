@@ -21,6 +21,7 @@ Subagent-Driven Development (SDD).
 | Blocco B — F11-F13 | [2026-07-25-f11-f12-f13-detail-spec.md](specs/2026-07-25-f11-f12-f13-detail-spec.md) | [f11-f12-f13-implementation-plan.md](plans/f11-f12-f13-implementation-plan.md) | ☑ |
 | Blocco C — F10+F14 | [2026-10-14-f10-f14-detail-spec.md](specs/2026-10-14-f10-f14-detail-spec.md) | [f10-f14-implementation-plan.md](plans/f10-f14-implementation-plan.md) | ☑ chiuso e mergiato (`c18a86c`) |
 | Blocco 14.4 — ux-import-dashboard | (ADR-0042) | [ux-import-dashboard-plan.md](plans/ux-import-dashboard-plan.md) | ☑ chiuso e mergiato (`c5be4be`) |
+| Blocco 14.5 — storico-anni-dashboard | (ADR-0043) | [storico-anni-dashboard-plan.md](plans/storico-anni-dashboard-plan.md) | ☑ chiuso e mergiato su `master` (`dc3c838`, 2026-12-08): import storico multi-foglio, selettore periodo dashboard («12 mesi» / «Tutto») e cash flow annuale, selezione transazioni nell'import, doppioni tra fonti; ADR-0043 `Accepted` |
 
 ## Nota
 

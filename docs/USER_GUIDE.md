@@ -494,7 +494,9 @@ Metabase). Dall'alto verso il basso:
 
 - il selettore **«Ultimi 12 mesi» / «Tutto»** (scelta nell'indirizzo della pagina, `?period=all`):
   con **«Tutto»** i pannelli coprono tutto lo storico fino al mese corrente e il **Cash flow** è
-  mostrato **per anno** (barre entrate e uscite affiancate, netto a linea); con 12 mesi resta mensile;
+  mostrato **per anno** (barre entrate e uscite affiancate, netto a linea); con 12 mesi resta mensile.
+  Le transazioni datate oltre la fine del mese corrente restano fuori da tutti i pannelli, anche con
+  «Tutto»;
 - quattro schede riassuntive: **Entrate**, **Uscite**, **Netto**, **Tasso di risparmio**;
 - **Saldo cumulato**: entrate meno uscite, cumulate mese su mese; con «12 mesi» gli ultimi 12 mesi,
   con «Tutto» dall'inizio dello storico;

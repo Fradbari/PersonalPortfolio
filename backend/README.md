@@ -120,7 +120,56 @@ lettura e usa lo stesso percorso dell'import reale, quindi non può divergere da
 valido non è un errore HTTP: risposta 200 con `ok: false` e i motivi in `reasons` (frasi fisse, mai
 testo d'eccezione). Il dry-run storico (`/import/historical/dry-run`) mantiene i campi esistenti e
 aggiunge `ok`, `reasons`, `period` (intervallo di date del file), `totals` (tutte le righe valide) e
-`new_totals` (senza i duplicati interni al file: non vede le righe già nel DB vivo, limite D2 aperto).
+`new_totals` (senza i duplicati interni al file e senza le righe già nel DB vivo).
+
+**Campi aggiuntivi del dry-run (ADR-0043).** Il dry-run storico legge il DB vivo **solo in lettura**
+(solo `SELECT`, `rollback()` in `finally`): non crea categorie pending, conti né batch.
+
+- `sheets`: una voce per ogni foglio-anno letto (solo nel dry-run storico), con `name`, `rows`,
+  `would_import`, `totals`, `new_totals`, `skipped_duplicates`, `new_rows`, `my_finance_overlaps`,
+  `overlap_totals`.
+- `ignored_sheets`: fogli-anno non letti, come `{name, reason}`. Le `reason` sono frasi fisse
+  (`anno precedente al minimo`, `anno duplicato`, `formato non riconosciuto`). I fogli il cui nome non è
+  un anno vengono ignorati in silenzio.
+- `skipped_rows[].sheet`: foglio di provenienza di ogni riga saltata.
+- `new_rows`: righe nuove per hash (uguale a `would_import` più `my_finance_overlaps`).
+- `my_finance_overlaps` e `overlap_totals` `{expense, income}`: possibili doppioni con My Finance, sottoinsieme
+  delle righe nuove. Il commit li esclude di default.
+- `selectable_rows`: una voce per ogni riga nuova, ordinata per data, con `id`, `date`, `type`, `amount`,
+  `category`, `overlap`. L'`id` è l'hash di dedup base del nome raw della riga (senza suffisso `#n`).
+
+Nel dry-run My Finance il controllo simmetrico verso il master sheet non ha un campo di primo livello
+`my_finance_overlaps`: i conteggi stanno in `rows` (`new`, `overlaps`, `would_import`), mentre `overlap_totals` e
+`selectable_rows` hanno la stessa forma del dry-run storico. Le righe sono confrontate con il master sheet
+per data e importo (chiave dell'avviso, ADR-0043 p.14).
+
+**Campi aggiuntivi dei commit (ADR-0043).**
+
+- `selected_ids` (campo multipart facoltativo): stringa JSON con un array di id, come `selectable_rows[].id`.
+  Il server scrive solo l'intersezione tra la selezione e le righe nuove valide, ricalcolate lato server; la
+  classificazione non si fida del client. Gli id sconosciuti, già presenti o con suffisso `#n` finiscono in
+  `ignored_ids`. Un array vuoto risponde 400 `Nessuna transazione selezionata.`; un valore che non è un array
+  di stringhe risponde 400 `Selezione non valida.`. Vale per `POST /import/my-finance` e per
+  `POST /import/historical/commit`.
+- `not_selected`: righe nuove non scritte per scelta (doppioni inclusi).
+- `selected_overlaps_written`: doppioni che la selezione ha scelto di scrivere.
+- `my_finance_overlaps_excluded` (commit storico) o `master_sheet_overlaps_excluded` (commit My Finance): doppioni
+  non scritti. I due nomi differiscono nel codice e vanno usati così come sono.
+- `include_my_finance_overlaps` (query param, default `false`, solo `POST /import/historical/commit`): con `true`
+  importa anche i possibili doppioni da My Finance. Con `selected_ids` il parametro viene ignorato.
+- Il commit storico restituisce anche `sheets` (`name`, `imported`, `skipped_duplicates`,
+  `my_finance_overlaps_excluded`) e `ignored_sheets`.
+
+**Limite di 1 MB sul corpo multipart.** Il limite è quello di default di Starlette (`max_part_size`, 1 MiB) per
+ogni campo non-file del corpo multipart; il repository non lo configura. In pratica colpisce `selected_ids`. Oltre
+il limite la risposta è 400 con `{"detail": "Selezione troppo grande: importa un mese alla volta."}`, la frase fissa
+di `FORM_PART_TOO_LARGE_DETAIL` in `app/main.py`, che sostituisce il testo inglese di Starlette. Il file `.xlsx`
+è un campo file e non è soggetto a questo limite.
+
+**Tetto di fine mese in `GET /insights/panels` (ADR-0043).** Senza `date_to` esplicito la finestra termina alla
+fine del mese corrente nel fuso dell'utente (`end_of_month` in `app/services/insights.py`, `23:59:59.999999`): le
+righe con data futura restano fuori da tutti i pannelli, anche con `months=600`. Un `date_to` esplicito prevale
+sempre sul tetto.
 
 `GET /transactions` accetta i filtri `date_from`, `date_to`, `amount_min`, `amount_max`, `q`
 (full-text) e `group_by`; `year_month` resta per compatibilità.

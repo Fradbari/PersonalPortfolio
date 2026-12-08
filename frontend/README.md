@@ -46,7 +46,7 @@ pagina (elenco completo per router in [../backend/README.md](../backend/README.m
 
 | Route | Componente | Endpoint principali |
 |---|---|---|
-| `/` | `Dashboard.tsx` | `GET /insights/panels` (più `GET /insights` per il saldo per conto) |
+| `/` | `Dashboard.tsx` | `GET /insights/panels` (più `GET /insights` per il saldo per conto); selettore «Ultimi 12 mesi» / «Tutto» in `?period=all` |
 | `/transazioni` | `Transactions.tsx` | `GET` `POST /transactions` (`POST` = form manuale), `PUT` `DELETE /transactions/{id}`, `GET /categories`, `GET /accounts` |
 | `/import` | `Import.tsx` (parti condivise in `components/import/ImportParts.tsx`) | `POST /import/my-finance`, `POST /import/my-finance/dry-run`, `POST /import/historical/dry-run`, `POST /import/historical/commit` |
 | `/categorie-pending` | `CategoriesPending.tsx` | `GET /categories/pending`, `POST /categories/pending/{id}/resolve` |
@@ -74,6 +74,26 @@ ci siano collisioni.
 - **Pagina Import (ADR-0042).** `components/import/ImportParts.tsx` raccoglie le parti di sola vista
   (errore in chiaro, dialog di conferma, riepilogo, elenchi): la UI non mostra mai JSON grezzo né testo
   d'eccezione, solo il `detail`/`reasons` fissato dal backend.
+- **Selezione delle transazioni (ADR-0043).** `components/import/SelectionTree.tsx` è l'albero
+  Anno > Mese > Giorno condiviso dai due import (My Finance e storico), alimentato da `selectable_rows`
+  del dry-run. Segue il pattern WAI-ARIA `tree`: `ul[role=tree]`, `li[role=treeitem]` con `aria-checked`
+  (`true`, `false`, `mixed`) e `aria-expanded` solo sui gruppi, `ul[role=group]` per i figli. Tastiera:
+  frecce su/giù per spostarsi, → e ← per espandere, comprimere o risalire di livello, `Home`/`End` per
+  il primo e l'ultimo elemento visibile, `Invio` o `Spazio` per (de)selezionare. Le scorciatoie «Tutto»,
+  «Uscite», «Entrate» e «Nessuna» sostituiscono la selezione.
+- **Logica dell'albero (`lib/selection-tree.ts`).** Funzioni pure, senza React: `buildTree` costruisce
+  l'albero dalle righe, `defaultSelection` seleziona le righe che non sono possibili doppioni (`overlap: false`),
+  `checkState` e `toggleIds` gestiscono lo stato a tre valori dei gruppi, `shortcutSelection` applica le
+  scorciatoie, `selectionTotals` calcola i totali della selezione e `visibleNodes` restituisce i nodi visibili.
+  Il componente è solo vista: la selezione inviata al commit è l'elenco di `id` (`selected_ids`), che il
+  backend ricontrolla.
+- **Aggregazione annuale (`lib/aggregate-by-year.ts`).** `aggregateByYear` somma i punti mensili del Cash flow
+  per anno (chiave `YYYY-MM`, nessun `Date`, somme in centesimi interi) ed è usata con il periodo «Tutto»
+  (`period=all`). Restituisce lista vuota se non ci sono dati, senza anni inventati. `cashFlowDomain` calcola il
+  dominio dell'asse. Le convenzioni dei segni sono quelle di `GET /insights/panels`.
+- **Periodo della dashboard.** Lo stato sta nell'URL (`?period=all`, assente = ultimi 12 mesi) e alimenta la
+  `queryKey` di TanStack Query, come i filtri di Transazioni. «Tutto» chiede `/insights/panels?months=600`
+  (massimo ammesso dal backend), mentre il Cash flow passa alla vista annuale.
 - **Confronto mese su mese.** La logica (delta € e %, casi `new`/`cleared`) è pura in
   `src/lib/month-over-month.ts`; `MonthOverMonthPanel.tsx` è solo vista. Il contratto di
   `/insights/panels` non cambia.

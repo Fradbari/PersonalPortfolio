@@ -46,20 +46,21 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Blocco `storico-anni-dashboard` (14.5) CHIUSO sul branch `storico-anni-dashboard`, IN ATTESA DI MERGE** (non
-mergiato, non pushato; produzione ancora a `0008` / `0.1.0-phase14.4`, da ricostruire solo nella sessione di merge su
-istruzione dell'utente). `app.version` `0.1.0-phase14.5`, `phase` `"14"`; **1217 test + 2 skip**, `alembic heads` = `0008`,
-nessuna revision. Contenuto: import storico su tutti i fogli-anno `>= import_min_year` (campi additivi `sheets`,
-`ignored_sheets`, `skipped_rows[].sheet`); selezione delle transazioni con albero Anno > Mese > Giorno e `selected_ids` nel
-commit di entrambi gli import (tastiera ARIA, «Nessuna», `not_selected`); doppioni tra le due fonti rilevati in entrambi
-gli ordini (solo avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto» nell'URL e cash flow annuale con
-«Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB); **debito 19 chiuso**; ADR-0043 resta `Proposed` (passaggio
-ad `Accepted` da valutare nella sessione di merge). Piano:
+**Blocco `storico-anni-dashboard` (14.5) MERGIATO su `master` (`dc3c838`, merge `--no-ff`, 2026-12-08) e pushato su
+`origin/master`** (il branch `storico-anni-dashboard` resta solo locale); **produzione ricostruita a `0008` / `0.1.0-phase14.5`**
+(`phase` `"14"`, conteggi invariati <conteggio>, integrity_check ok, FK check vuoto; backup in `data/archive/<file-backup>`;
+immagine `personalportfolio-backend:pre-phase14.5` conservata, si rimuove solo dopo un periodo di stabilità deciso
+dall'utente). `app.version` `0.1.0-phase14.5`; **1217 test + 2 skip**, `alembic heads` = `0008`, nessuna revision.
+Contenuto: import storico su tutti i fogli-anno `>= import_min_year` (campi additivi `sheets`, `ignored_sheets`,
+`skipped_rows[].sheet`); selezione delle transazioni con albero Anno > Mese > Giorno e `selected_ids` nel commit di entrambi
+gli import (tastiera ARIA, «Nessuna», `not_selected`); doppioni tra le due fonti rilevati in entrambi gli ordini (solo
+avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto» nell'URL e cash flow annuale con «Tutto». **D2
+chiusa**; **debito 19 chiuso**; ADR-0043 `Accepted` (2026-12-08). Piano:
 [docs/superpowers/plans/storico-anni-dashboard-plan.md](docs/superpowers/plans/storico-anni-dashboard-plan.md).
-Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
+Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente. F7 parcheggiata.
 
 **Fase precedente: Blocco `ux-import-dashboard` (14.4) MERGIATO su `master` (`c5be4be`, `--no-ff`, 2026-12-07), NON
-pushato; produzione ricostruita a `0008` / `0.1.0-phase14.4`** (backup in `data/archive/<file-backup>`, immagine
+pushato; produzione ricostruita a `0008` / `0.1.0-phase14.4`, storica: superata dalla 14.5 sopra** (backup in `data/archive/<file-backup>`, immagine
 `:pre-phase14.4` conservata, conteggi invariati <conteggio>): 1115 test + 2 skip, `alembic heads` = `0008`, nessuna
 revision. Debito 14 chiuso; ADR-0042 `Proposed`. Piano:
 [docs/superpowers/plans/ux-import-dashboard-plan.md](docs/superpowers/plans/ux-import-dashboard-plan.md).
