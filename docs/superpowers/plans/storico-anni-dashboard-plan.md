@@ -1,6 +1,6 @@
 # Piano: blocco `storico-anni-dashboard` (0.1.0-phase14.5)
 
-Stato: **APPROVATO dall'utente il 2026-12-07** (risposte in §Domande, chiuse). Branch
+Stato: **T6 eseguito (EXEC 5), in attesa di review finale e merge.** **APPROVATO dall'utente il 2026-12-07** (risposte in §Domande, chiuse). Branch
 `storico-anni-dashboard` da `master` (`5af558b` = `origin/master`, status pulito, produzione a
 `0.1.0-phase14.4`): commit 1 = questo piano, commit 2 = etichetta 14.6 per `metabase-optional`
 (CLAUDE.md, ARCHITECTURE.md, suo piano). Nessun push. Il codice parte da T1 in una nuova sessione.
@@ -179,12 +179,12 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
 - Debito 19, parte "storia già pubblicata": non si riscrive (decisione dell'utente).
 - Debito 13 e Blocco 3: fuori perimetro.
 - **Review T1 (Opus, 2026-12-07): C=0, I=1 (corretto, `909126c`), M=6 rinviati**:
-  - M1 somme per foglio arrotondate al centesimo: la loro somma può differire da `totals` di ±0.01.
-  - M2 tutti i fogli-anno validi rotti: il KO dice «nessun foglio» ma i fogli ci sono; il commit non espone `ignored_sheets`.
-  - M3 commit con 0 righe valide crea un batch con `row_count=0` mentre il dry-run dà KO.
-  - M4 elenco «Fogli trovati» senza troncamento (può essere vuoto o molto lungo).
-  - M5 quadratura in ordine di workbook: lo stesso (anno, mese) può comparire due volte.
-  - M6 test mancanti: nomi con spazi, cifre non ASCII, chiusura di `ExcelFile`, dettaglio del commit su non-xlsx, sentinella più stretta sul testo d'eccezione.
+  - M1 somme per foglio arrotondate al centesimo: la loro somma può differire da `totals` di ±0.01. Esito EXEC 5: rinviato (scarto ±0,01 solo cosmetico).
+  - M2 tutti i fogli-anno validi rotti: il KO dice «nessun foglio» ma i fogli ci sono; il commit non espone `ignored_sheets`. Esito EXEC 5: rinviato (solo se tutti i fogli-anno sono rotti, caso raro; il messaggio resta corretto sul KO).
+  - M3 commit con 0 righe valide crea un batch con `row_count=0` mentre il dry-run dà KO. Esito EXEC 5: rinviato (la UI impedisce il commit a zero righe).
+  - M4 elenco «Fogli trovati» senza troncamento (può essere vuoto o molto lungo). Esito EXEC 5: rinviato (elenco fogli lungo: caso raro).
+  - M5 quadratura in ordine di workbook: lo stesso (anno, mese) può comparire due volte. Esito EXEC 5: rinviato (stesso mese due volte nello stesso file: caso raro).
+  - M6 test mancanti: nomi con spazi, cifre non ASCII, chiusura di `ExcelFile`, dettaglio del commit su non-xlsx, sentinella più stretta sul testo d'eccezione. Esito EXEC 5: rinviato (test di robustezza senza difetto noto).
   - Note: `row_number` non è più univoco nel file (c'è `sheet`); il type hint del parser dice ancora `str | BinaryIO`.
 - **Review T3 (Opus, sola lettura, 2026-12-07): C=0, I=0, M=6 rinviati** (default invariato, URL valido/non valido,
   MoM e Saldo per conto invariati, accessibilità del selettore: tutti OK):
@@ -198,24 +198,33 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
     `month_over_month` sia uguale fra 600 e default.
   - M5 un `period` non valido (`ALL`, vuoto) resta nell'URL fino al primo click (cosmetico).
   - M6 `setPeriod(value: string)` più largo del necessario.
+  - Esiti EXEC 5: M1 SUPERATO (cash flow annuale con «Tutto», EXEC 3 B); M2–M6 rinviati (M2 `placeholderData`,
+    M3 commenti obsoleti, M4 assert facoltativo, M5 `period` non valido, M6 tipo di `setPeriod`: cosmetici).
 - **EXEC 3**: A tetto fine mese, B cash flow annuale con Tutto, C D2 chiusa. Esiti della review Opus: 0 Critical,
   4 Important corretti (dominio Y, documentazione, limiti della regola documentati in ADR-0043 p.11). Minor
   rinviati: anno parziale non segnalato nel grafico annuale; comando/testo UI «Esclusi perché già presenti» che
   afferma certezza (dicitura voluta dall'utente); `ImportBatch.row_count=0` su commit diretto con soli doppioni
   (la UI lo impedisce); commento `test_writer_section.py:398` senza la motivazione nuova.
+  - Esiti EXEC 5: anno parziale non segnalato → rinviato; «Esclusi perché già presenti» → CHIUSO (dicitura mantenuta
+    su scelta dell'utente); `row_count=0` su commit con soli doppioni → rinviato (la UI lo impedisce); commento
+    `test_writer_section.py:398` → CHIUSO.
 - **Eccezioni dichiarate (EXEC 1)**: test esistenti modificati per la nuova lettura multi-foglio
   (`test_import_accounts.py`, `test_writer_section.py`, `test_import_historical_dry_run.py`,
   `test_import_error_messages.py`) + fixture `fake_master_workbook` in `conftest.py`; etichetta «14.6» al titolo
   del piano `metabase-optional` (solo etichetta).
-- **Review EXEC 4 M1**: docstring `backend/app/routers/imports.py` (riga 12, non 10-13/424) e commento `frontend/src/pages/Import.tsx` (riga 490, non 477-479) parlano ancora di «stessa data» / «transazione My Finance»: allineare alla chiave del p.14 e al controllo simmetrico del p.15.
-- **Review EXEC 4 M2**: limite di 1 MB dei campi form Starlette: con ~15.000 id selezionati il commit risponde 400 con testo Starlette (non fisso; ~600 righe vanno bene). Shortcut dichiarato, da chiudere con un limite di campo esplicito o un upload separato.
-- **Review EXEC 4 M3**: arrotondamento: la UI somma importi già arrotondati a 2 decimali, con importi convertiti può comparire uno scarto di 0,01 rispetto al totale del server.
-- **Review EXEC 4 M4**: l'albero non ha role `tree`/`treeitem`/`group`, non ha `tabindex` mobile (2 tab stop per gruppo) e non gestisce ArrowLeft/Home/End. La guida dichiara già che le frecce non sono supportate.
-- **Review EXEC 4 M5**: Invio su una foglia spunta la casella (serve `preventDefault`); target della checkbox 16 px sotto i 24 px di WCAG 2.5.8.
-- **Review EXEC 4 M6**: l'etichetta «Apri/Chiudi…» è ridondante con `aria-expanded`; il badge «possibile doppione» viene letto due volte (va `aria-hidden`).
-- **Review EXEC 4 M8**: manca il test della finestra dicembre→gennaio con seme al 1 gennaio e del rollback del dry-run se `_classify_rows` solleva.
-- **Review EXEC 4 M9**: la risposta del commit con selezione non conta le righe nuove non selezionate; da aggiungere come campo additivo `not_selected` (non ancora documentato nella guida).
-- **Review EXEC 4 M10**: il piano chiedeva l'etichetta «storico» per My Finance; codice e guida usano «master sheet». Piano allineato alla guida (addendum C).
+- **Review EXEC 4 M1**: docstring `backend/app/routers/imports.py` (riga 12, non 10-13/424) e commento `frontend/src/pages/Import.tsx` (riga 490, non 477-479) parlano ancora di «stessa data» / «transazione My Finance»: allineare alla chiave del p.14 e al controllo simmetrico del p.15. Esito EXEC 5: CHIUSO (docstring e commento allineati).
+- **Review EXEC 4 M2**: limite di 1 MB dei campi form Starlette: con ~15.000 id selezionati il commit risponde 400 con testo Starlette (non fisso; ~600 righe vanno bene). Shortcut dichiarato, da chiudere con un limite di campo esplicito o un upload separato. Esito EXEC 5: CHIUSO (risposta 400 con frase fissa italiana, `main.py`; limite di 1 MB invariato).
+- **Review EXEC 4 M3**: arrotondamento: la UI somma importi già arrotondati a 2 decimali, con importi convertiti può comparire uno scarto di 0,01 rispetto al totale del server. Esito EXEC 5: rinviato (scarto di 0,01 solo cosmetico).
+- **Review EXEC 4 M4**: l'albero non ha role `tree`/`treeitem`/`group`, non ha `tabindex` mobile (2 tab stop per gruppo) e non gestisce ArrowLeft/Home/End. La guida dichiara già che le frecce non sono supportate. Esito EXEC 5: CHIUSO (role ARIA, roving tabindex, frecce/Home/Fine; guida corretta).
+- **Review EXEC 4 M5**: Invio su una foglia spunta la casella (serve `preventDefault`); target della checkbox 16 px sotto i 24 px di WCAG 2.5.8. Esito EXEC 5: CHIUSO (Invio non spunta più la casella; aree 24 px).
+- **Review EXEC 4 M6**: l'etichetta «Apri/Chiudi…» è ridondante con `aria-expanded`; il badge «possibile doppione» viene letto due volte (va `aria-hidden`). Esito EXEC 5: CHIUSO (etichetta rimossa, badge con `aria-hidden`).
+- **Review EXEC 4 M8**: manca il test della finestra dicembre→gennaio con seme al 1 gennaio e del rollback del dry-run se `_classify_rows` solleva. Esito EXEC 5: rinviato (test di copertura, nessun difetto noto).
+- **Review EXEC 4 M9**: la risposta del commit con selezione non conta le righe nuove non selezionate; da aggiungere come campo additivo `not_selected` (non ancora documentato nella guida). Esito EXEC 5: CHIUSO (campo `not_selected` implementato e documentato in guida).
+- **Review EXEC 4 M10**: il piano chiedeva l'etichetta «storico» per My Finance; codice e guida usano «master sheet». Piano allineato alla guida (addendum C). Esito EXEC 5: CHIUSO.
+- **Voce aggiuntiva: ADR-0043** resta `Proposed` fino a merge e decisione dell'utente. Esito EXEC 5: rinviato (stato dell'ADR non cambiato in questo blocco).
+- **Voce aggiuntiva: pulsante «Nessuna»** nell'albero di selezione: tenuto e documentato in guida. Esito EXEC 5: CHIUSO (decisione mantenuta).
+- **Voce aggiuntiva: fixture `import_env`** in `conftest.py` registra l'handler di eccezioni di `app.main` (eccezione dichiarata alla regola «nessun codice toccato», solo `conftest.py`). Esito EXEC 5: CHIUSO come eccezione dichiarata.
+- **Review finale EXEC 5 (Opus, sola lettura, 2026-12-08): C=0, I=0, M=5.** File letti per intero: imports.py, SelectionTree.tsx, selection-tree.ts, Import.tsx, aggregate-by-year.ts, CashFlowPanel.tsx e i quattro file di test nuovi. Esito: m1 CHIUSO (avviso storico in Import.tsx: «stessa data (per le entrate: stesso mese)»); m2 CHIUSO (`not_selected` mostrato nell'esito del commit, tipi aggiunti); m3 CHIUSO (`get_effective(..., session=session)` anche nel dry-run storico); m4 CHIUSO (`aria-live` solo sul contatore «Selezionate X di Y»); m5 rinviato (dopo un nuovo dry-run il focus può finire su body se il nodo attivo sparisce; raro, il pulsante di avvio sta fuori dall'albero). Nota: la nota del 2026-12-07 in ADR-0015 cita ancora la chiave «stessa data, tipo e importo»: superata da ADR-0043 p.14, ADR passati non si riscrivono.
 
 ## Saltato di proposito
 - Nessuna modifica a `master_sheet_parser.py` (salvo docstring se T5 esteso): è già per foglio.

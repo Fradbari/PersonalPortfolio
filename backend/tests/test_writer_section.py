@@ -521,6 +521,8 @@ def test_merge_cannot_slip_between_the_import_reads_and_its_writes(
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
     monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
+    # EXEC 1 (ADR-0043): la fixture `fake_master_workbook` serve perche' il commit storico ora legge i fogli-anno
+    # (multi-foglio) e i byte caricati non sono un .xlsx: il workbook finto espone il solo foglio `2026`.
     monkeypatch.setattr(
         imports_router,
         "parse_master_sheet_xlsx",

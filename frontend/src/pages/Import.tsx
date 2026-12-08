@@ -39,6 +39,7 @@ interface MyFinanceResult {
   skipped_invalid_rows: number
   master_sheet_overlaps_excluded: number
   ignored_ids: number
+  not_selected?: number
   selected_overlaps_written: number
   pending_categories: string[]
 }
@@ -57,6 +58,15 @@ function SelectedOverlaps({ count }: { count: number }) {
     <p className="rounded border border-warning bg-warning/15 p-2 text-foreground">
       {count} {count === 1 ? 'riga scritta risulta' : 'righe scritte risultano'} possibil{count === 1 ? 'e doppione' : 'i doppioni'}{' '}
       dell'altra fonte, selezionat{count === 1 ? 'a' : 'e'} da te.
+    </p>
+  )
+}
+
+function NotSelected({ count }: { count?: number }) {
+  if (!count || count <= 0) return null
+  return (
+    <p className="text-muted-foreground">
+      {count} {count === 1 ? 'transazione nuova non selezionata, non importata' : 'transazioni nuove non selezionate, non importate'}.
     </p>
   )
 }
@@ -113,6 +123,7 @@ interface HistoricalCommit {
   skipped_duplicates: number
   my_finance_overlaps_excluded: number
   ignored_ids: number
+  not_selected?: number
   selected_overlaps_written: number
   skipped_rows: SkippedRow[]
   pending_categories: string[]
@@ -328,6 +339,7 @@ function MyFinanceSection({ writing, setWriting, version, onCommitted }: Section
             ]}
           />
           <IgnoredIds count={importMutation.data.ignored_ids} />
+          <NotSelected count={importMutation.data.not_selected} />
           <SelectedOverlaps count={importMutation.data.selected_overlaps_written} />
           <PendingCategories names={importMutation.data.pending_categories} />
         </Card>
@@ -505,7 +517,7 @@ function HistoricalSection({ writing, setWriting, version, onCommitted }: Sectio
           <TextDetails title="Fogli ignorati" lines={ignoredLines(dry.ignored_sheets)} />
           {dry.my_finance_overlaps > 0 ? (
             <p className="rounded border border-warning bg-warning/15 p-2 text-foreground">
-              I possibili doppioni da My Finance sono righe nuove con la stessa data, lo stesso tipo e lo stesso importo
+              I possibili doppioni da My Finance sono righe nuove con stessa data (per le entrate: stesso mese), stesso tipo e stesso importo
               di una transazione già importata da My Finance, anche se conto o categoria sono diversi. Sono escluse
               dalla selezione di default: puoi sceglierle una per una nell'albero qui sotto.
             </p>
@@ -529,6 +541,7 @@ function HistoricalSection({ writing, setWriting, version, onCommitted }: Sectio
             ]}
           />
           <IgnoredIds count={commitMutation.data.ignored_ids} />
+          <NotSelected count={commitMutation.data.not_selected} />
           <SelectedOverlaps count={commitMutation.data.selected_overlaps_written} />
           <Facts
             items={commitMutation.data.sheets.map((s) => [

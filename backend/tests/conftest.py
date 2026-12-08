@@ -322,6 +322,11 @@ def import_env(monkeypatch):
             session.close()
 
     app = FastAPI()
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    from app.main import _http_exception_handler
+
+    app.add_exception_handler(StarletteHTTPException, _http_exception_handler)  # frase fissa sul limite multipart
     app.include_router(imports_router.router)
     app.dependency_overrides[get_session] = override_get_session
     monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))

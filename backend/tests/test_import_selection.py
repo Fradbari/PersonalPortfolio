@@ -291,3 +291,38 @@ def test_selezione_non_valida_400_senza_scritture_ne_batch(flavor, raw, expected
     assert resp.json() == expected  # frase fissa: nessun testo d'eccezione
     assert flavor.batches() == 0 and flavor.rows_in_db() == []
     assert not [s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))], statements
+
+
+TOO_LARGE = {"detail": "Selezione troppo grande: importa un mese alla volta."}
+
+
+def test_selezione_oltre_1mb_400_con_frase_fissa_senza_batch(flavor):
+    """Starlette limita ogni campo multipart a 1 MB: la risposta e' una frase fissa italiana, mai il suo testo."""
+    data = flavor.payload(SPEC)
+    resp = flavor.commit(data, json.dumps(["a" * (1024 * 1024 + 10)]))
+    assert resp.status_code == 400
+    assert resp.json() == TOO_LARGE
+    assert "Part exceeded" not in resp.text and "KB" not in resp.text
+    assert flavor.batches() == 0 and flavor.rows_in_db() == []
+
+
+def test_selezione_sotto_1mb_non_scatta_il_limite(flavor):
+    """Controllo anti falso verde: il 400 fisso e' solo del campo oltre soglia, non di ogni selezione grande."""
+    resp = flavor.commit(flavor.payload(SPEC), json.dumps(["a" * (900 * 1024)]))
+    assert resp.status_code == 200
+    assert resp.json()["imported"] == 0 and resp.json()["ignored_ids"] == 1
+
+
+def test_not_selected_conta_le_righe_nuove_non_scritte(flavor):
+    flavor.seed_other(datetime(2091, 3, 10), "expense", 10.0)  # SPEC[0] e' un doppione non selezionato
+    data = flavor.payload(SPEC)
+    body = flavor.commit(data, select_json(*ids_of(SPEC[1:3]))).json()
+    assert body["imported"] == 2 and body["not_selected"] == 2  # SPEC[0] (doppione) e SPEC[3]
+    tutte = flavor.commit(flavor.payload(SPEC), select_json(*ids_of(SPEC))).json()
+    assert tutte["not_selected"] == 0  # SPEC[1:3] ora gia' presenti: non sono piu' righe nuove
+    assert tutte["imported"] == 2
+
+
+def test_not_selected_zero_senza_selezione(flavor):
+    flavor.seed_other(datetime(2091, 3, 10), "expense", 10.0)
+    assert flavor.commit(flavor.payload(SPEC)).json()["not_selected"] == 0  # doppione escluso, ma non "per scelta"

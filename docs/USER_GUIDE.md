@@ -114,6 +114,9 @@ portare nel sistema lo storico pregresso, a partire dall'anno impostato in «Ann
 storico» (Impostazioni, default 2026). Non è pensata per uso
 ricorrente come l'import mensile.
 
+Il file può avere un foglio per anno: vengono importati tutti i fogli il cui nome di 4 cifre è uguale
+o successivo al minimo, in un solo passaggio. Lo storico precedente al minimo non viene considerato.
+
 Trattandosi di dato finanziario storico e di un'operazione che, una volta confermata, **non
 si può annullare**, il flusso è sempre in due passi obbligatori: prima un'anteprima
 (dry-run) che non scrive nulla nel database reale, poi — solo dopo aver controllato il
@@ -143,10 +146,16 @@ Il report restituito contiene:
   le entrate anno, mese, tipo e importo (vedi «Possibili doppioni» più sotto). Sono riportati per foglio
   e in totale (con `overlap_totals`). `selectable_rows` elenca tutte le righe nuove, con l'id da usare
   per la selezione (vedi «Scegliere cosa importare» e «Selezione via API»).
-- `skipped_rows` — l'elenco dettagliato delle righe del foglio scartate durante
+- `sheets` e `ignored_sheets` — il riepilogo per foglio-anno letto (righe, totali, nuove) e l'elenco
+  dei fogli-anno non importati, con il motivo: «anno precedente al minimo», «anno duplicato» (lo
+  stesso anno compare due volte nel file) o «formato non riconosciuto» (il foglio non si legge).
+  I fogli che non hanno un nome di 4 cifre (per esempio gli strumenti di compilazione) sono saltati
+  senza essere elencati.
+- `skipped_rows` — l'elenco dettagliato delle righe dei fogli scartate durante
   l'interpretazione, con il motivo per ciascuna (riga vuota, marcatore di mese, riga di
   totale/aggregato che non è una transazione, riga "Entrate" senza un mese deducibile, ecc.):
-  utile per verificare che nulla di importante sia stato escluso per errore.
+  utile per verificare che nulla di importante sia stato escluso per errore. Ogni riga indica il
+  foglio di provenienza (`sheet`).
 - `pending_categories` — le categorie del foglio storico non ancora mappate, che finirebbero
   in coda da risolvere.
 - `monthly_quadrature` — per ogni mese, il confronto tra la somma delle spese che verrebbero
@@ -218,11 +227,16 @@ curl -F file=@<file>.xlsx -F 'selected_ids=["<id-1>","<id-2>"]' localhost:8000/i
 - **Stringa non JSON o non array di stringhe**: 400 con «Selezione non valida.»
 - **Presente e valida**: vengono scritte solo le righe nuove con un id selezionato, doppioni compresi;
   `include_my_finance_overlaps` è ignorato.
+- **Limite di dimensione**: il campo `selected_ids` non può superare 1 MB (circa 15.000 id). Oltre
+  il limite la risposta è 400 con «Selezione troppo grande: importa un mese alla volta.». Un mese
+  alla volta (anche qualche centinaio di righe) sta sempre sotto il limite.
 
 Nella risposta del commit:
 
 - `ignored_ids` — gli id selezionati che non corrispondono a una riga nuova importabile (sconosciuti,
   già presenti nel frattempo, o con suffisso `#n`); 0 senza selezione.
+- `not_selected` — quante righe nuove valide non sono state selezionate, quindi non sono state
+  scritte; 0 senza selezione.
 - `selected_overlaps_written` — quante delle righe scritte sono possibili doppioni, importati perché
   selezionati.
 - `my_finance_overlaps_excluded` (storico) e `master_sheet_overlaps_excluded` (My Finance) — quanti
@@ -482,10 +496,14 @@ Metabase). Dall'alto verso il basso:
   con **«Tutto»** i pannelli coprono tutto lo storico fino al mese corrente e il **Cash flow** è
   mostrato **per anno** (barre entrate e uscite affiancate, netto a linea); con 12 mesi resta mensile;
 - quattro schede riassuntive: **Entrate**, **Uscite**, **Netto**, **Tasso di risparmio**;
-- **Saldo cumulato**: entrate meno uscite, cumulate mese su mese, ultimi 12 mesi;
-- **Cash flow mensile**: entrate, uscite e netto di ogni mese, ultimi 12 mesi;
-- **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», ultimi 12 mesi;
-- **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, ultimi 12 mesi;
+- **Saldo cumulato**: entrate meno uscite, cumulate mese su mese; con «12 mesi» gli ultimi 12 mesi,
+  con «Tutto» dall'inizio dello storico;
+- **Cash flow**: entrate, uscite e netto. Con «12 mesi» è mensile (ultimi 12 mesi); con «Tutto» è
+  **per anno** (barre entrate e uscite affiancate, netto a linea). Un anno in corso è parziale;
+- **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», nella finestra
+  scelta nel selettore;
+- **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, nella finestra scelta nel
+  selettore; resta mensile anche con «Tutto»;
 - **Confronto mese su mese**: spese per categoria dell'ultimo mese che ha transazioni contro il
   precedente (non il mese del calendario, quindi un mese ancora vuoto non svuota il pannello). È una
   **tabella**: Categoria · importo del mese corrente · importo del mese precedente (ognuno con una
@@ -543,9 +561,10 @@ chiaro sotto i pulsanti, mai come testo tecnico.
      importare»). Apre una conferma con mese, righe, spese ed entrate selezionate: «Annulla» o «Importa».
   3. Il Test è una **fotografia**: l'**import reale resta l'autorità**. Se nel frattempo cambiano i
      dati (per esempio unisci due conti), l'esito dell'import può differire dal Test.
-- **Import storico (master sheet)**. Requisiti: file `.xlsx` del master sheet, con il foglio
-  con un foglio per anno (nome di 4 cifre, es. «2091»), dall'anno impostato in «Anno minimo import
-  storico» (Impostazioni) in poi; gli altri fogli-anno sono elencati come ignorati nel report.
+- **Import storico (master sheet)**. Requisiti: file `.xlsx` del master sheet, con un foglio
+  per anno (nome di 4 cifre, es. «2091»). Si importano tutti i fogli-anno uguali o successivi
+  all'«Anno minimo import storico» (Impostazioni), in un solo passaggio; quelli precedenti sono
+  elencati come ignorati nel report.
   Intestazioni in riga 1, marcatori dei mesi, righe delle spese e righe «Totale %» per la quadratura.
   1. **«Dry-run»** mostra l'anteprima (periodo, righe, spese ed entrate, righe saltate, quadratura
      mensile in sezioni apribili) e non scrive nulla.
@@ -580,8 +599,14 @@ una parte la casella mostra «–» (stato misto).
 - **Import/Commit** resta disabilitato con selezione vuota; la conferma riporta righe, spese ed
   entrate selezionate. Se alcune righe selezionate non risultano più importabili (per esempio già
   presenti nel frattempo), l'esito lo segnala.
-- **Tastiera**: Tab per muoverti, Spazio per spuntare, il pulsante di apertura di un gruppo per aprirlo
-  e chiuderlo. Le frecce per scorrere l'albero non sono ancora supportate.
+- **Tastiera** (l'albero è un unico punto di Tab: Tab entra e esce):
+  - Freccia giù / Freccia su: nodo visibile successivo / precedente;
+  - Freccia destra: apre un gruppo (se è già aperto, va al primo figlio);
+  - Freccia sinistra: chiude un gruppo aperto (altrimenti va al genitore);
+  - Home / Fine: primo / ultimo nodo visibile;
+  - Spazio o Invio: spuntano il nodo, gruppo o transazione.
+
+  Il triangolo ▸ / ▾ di apertura si usa con il mouse. Le aree cliccabili sono alte almeno 24 px.
 
 ### Categorie pending (`/categorie-pending`)
 

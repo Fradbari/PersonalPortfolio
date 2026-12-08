@@ -9,8 +9,11 @@ audit -> commit -> replica read-only atomica per Metabase (ADR-0004, best-effort
 
 Storico: il dry-run legge il DB VIVO in sola lettura (come il dry-run My Finance, ADR-0042; ADR-0043
 chiude la D2) e classifica le righe con la STESSA funzione del commit (`_classify_historical_rows`):
-nuove / gia' presenti per hash (ADR-0005) / possibili doppioni da My Finance (stessa data, tipo e
-importo: solo lettura, fuori dall'hash). Il commit esclude di default i possibili doppioni.
+nuove / gia' presenti per hash (ADR-0005) / possibili doppioni da My Finance (ADR-0043 p.14: spesa =
+stessa data, tipo e importo; entrata = stesso anno-mese, tipo e importo, perche' il master sheet le data
+a fine mese; solo lettura, fuori dall'hash). Il controllo e' simmetrico (p.15): anche il dry-run e l'import
+My Finance segnalano come possibili doppioni le righe gia' presenti dal master sheet, con la stessa chiave.
+Il commit esclude di default i possibili doppioni.
 """
 from __future__ import annotations
 
@@ -159,13 +162,15 @@ def _parse_selected_ids(raw: str | None) -> set[str] | None:
 def _apply_selection(classified: dict, selected_ids: set[str]) -> dict:
     """Restringe una classificazione alla selezione: si scrivono le righe NUOVE (doppioni compresi) con
     `id in selected_ids`. `ignored_ids` = id che non sono righe nuove valide (sconosciuti, gia' presenti,
-    con suffisso `#n`). `excluded_overlaps` = doppioni che restano non scritti."""
+    con suffisso `#n`). `excluded_overlaps` = doppioni che restano non scritti. `not_selected` = righe nuove
+    per hash non scritte per scelta (`len(new_rows) - len(to_import)`, doppioni inclusi; 0 senza selezione)."""
     new_ids = {_raw_row_hash(row) for row in classified["new_rows"]}
     return {
         **classified,
         "to_import": [row for row in classified["new_rows"] if _raw_row_hash(row) in selected_ids],
         "excluded_overlaps": [row for row in classified["overlaps"] if _raw_row_hash(row) not in selected_ids],
         "ignored_ids": len(selected_ids - new_ids),
+        "not_selected": sum(1 for row in classified["new_rows"] if _raw_row_hash(row) not in selected_ids),
         # Doppioni (classificazione rifatta ORA dal server) che la selezione scrive: scelta dell'utente, ma da segnalare.
         "selected_overlaps_written": sum(1 for row in classified["overlaps"] if _raw_row_hash(row) in selected_ids),
     }
@@ -381,6 +386,7 @@ def _import_my_finance_rows(
         "skipped_duplicates": classified["skipped_duplicates"],
         "master_sheet_overlaps_excluded": len(classified["excluded_overlaps"]),
         "ignored_ids": classified.get("ignored_ids", 0),
+        "not_selected": classified.get("not_selected", 0),
         "selected_overlaps_written": classified.get("selected_overlaps_written", 0),
         "pending_categories": pending_categories,
     }
@@ -642,7 +648,7 @@ def import_historical_dry_run(file: UploadFile, session: Session = Depends(get_s
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (master sheet storico).")
 
     content = file.file.read()
-    min_year, _ = get_effective("import_min_year")
+    min_year, _ = get_effective("import_min_year", session=session)
     try:
         parsed = _parse_master_sheets(content, min_year)
     except Exception:  # file non apribile come .xlsx: esito del file, non errore HTTP
@@ -757,6 +763,7 @@ def import_historical_commit(
         # Additivo (ADR-0043): possibili doppioni da My Finance NON scritti (0 con `include_my_finance_overlaps`).
         "my_finance_overlaps_excluded": len(classified["excluded_overlaps"]),
         "ignored_ids": classified.get("ignored_ids", 0),
+        "not_selected": classified.get("not_selected", 0),
         "selected_overlaps_written": classified.get("selected_overlaps_written", 0),
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],

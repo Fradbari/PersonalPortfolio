@@ -4,11 +4,13 @@ import os
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
 from app.db import engine
@@ -89,7 +91,19 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.4", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.5", lifespan=lifespan)
+
+FORM_PART_TOO_LARGE_DETAIL = "Selezione troppo grande: importa un mese alla volta."
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Comportamento standard di FastAPI, tranne il limite di 1 MB per campo multipart di Starlette
+    (`selected_ids` enorme): il suo testo inglese diventa una frase fissa italiana (ADR-0043 p.16)."""
+    if exc.status_code == 400 and str(exc.detail).startswith("Part exceeded maximum size"):
+        return JSONResponse({"detail": FORM_PART_TOO_LARGE_DETAIL}, status_code=400)
+    return await fastapi_http_exception_handler(request, exc)
+
 
 app.include_router(imports.router)
 app.include_router(categories.router)
