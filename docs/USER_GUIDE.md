@@ -517,14 +517,35 @@ chiaro sotto i pulsanti, mai come testo tecnico.
      backup.
   3. Il Dry-run **legge i tuoi dati in sola lettura** (non scrive nulla) e mostra, per foglio e in
      totale, le righe **nuove**, quelle **già presenti** e i **possibili doppioni da My Finance**
-     (stessa data, tipo e importo di una transazione My Finance). Il **Commit esclude per default**
-     i possibili doppioni; la casella **«Importa comunque anche questi»** (spenta di default,
-     nascosta se non ce ne sono) li include. Consiglio: importa **My Finance prima** e lo storico
+     (stessa data, tipo e importo di una transazione My Finance). I possibili doppioni sono **esclusi
+     dalla selezione di default**; si possono scegliere uno per uno (vedi «Scegliere cosa importare»
+     qui sotto). Consiglio: importa **My Finance prima** e lo storico
      **dopo**; le entrate dello storico sono datate a fine mese e quindi possono non essere
      riconosciute come doppioni (vedi «Migrazione storico»). Le «categorie presenti nel file»
      includono anche categorie che hai già associato.
 - Le due sezioni scrivono negli stessi dati: mentre una sta importando, i pulsanti dell'altra restano
   disabilitati.
+
+#### Scegliere cosa importare (selezione)
+
+Dopo il Test (My Finance) o il Dry-run (storico) compare sotto l'esito un **albero** Anno > Mese >
+Giorno > transazioni, con tutti i livelli chiusi (si aprono con la freccia o con Invio). Ogni livello
+ha una casella: spuntandola si selezionano tutte le transazioni che contiene; se ne è spuntata solo
+una parte la casella mostra «–» (stato misto).
+
+- **Default**: sono selezionate le righe nuove; i **possibili doppioni** (badge «possibile doppione»)
+  no. L'etichetta dice da dove vengono: «My Finance» nello storico, «master sheet» in My Finance.
+- **Scorciatoie**: «Tutto», «Solo spese», «Solo entrate» sostituiscono la selezione e **non includono
+  mai i possibili doppioni**; «Nessuna» la svuota. Spuntare invece un anno, un mese o un giorno
+  seleziona anche i doppioni che contiene: il contatore «doppioni selezionati» lo rende visibile.
+- **Contatori sempre visibili**: «Selezionate 12 di 15 transazioni», spese ed entrate con importo,
+  doppioni selezionati. Esempio inventato: marzo 2091 con 3 spese e 1 entrata; scegli «Solo spese» e
+  il riepilogo passa a «Selezionate 3 di 4».
+- **Import/Commit** resta disabilitato con selezione vuota; la conferma riporta righe, spese ed
+  entrate selezionate. Se alcune righe selezionate non risultano più importabili (per esempio già
+  presenti nel frattempo), l'esito lo segnala.
+- **Tastiera**: Tab per muoverti, Spazio per spuntare, Invio o frecce destra/sinistra per aprire e
+  chiudere un gruppo, frecce su/giù per scorrere le righe visibili.
 
 ### Categorie pending (`/categorie-pending`)
 
