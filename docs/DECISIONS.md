@@ -2534,7 +2534,8 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
       Commit, in più: `my_finance_overlaps_excluded` (totale e per foglio). I campi esistenti restano.
       Un dry-run `ok: false` espone comunque i campi nuovi a zero. Nessuna revision Alembic.
   11. **Limiti noti della regola data + tipo + importo (p.9), dichiarati e non risolti.** La regola **non
-      cambia**; restano da decidere con l'utente le alternative indicate.
+      cambia**; restano da decidere con l'utente le alternative indicate. (Rettifica 2026-12-08: (i) e (ii)
+      chiusi dai p.14-15.)
       (i) **Falso negativo sistematico sulle entrate.** Le righe «Entrate» del master sheet sono datate
       all'**ultimo giorno del mese** (`master_sheet_parser`), My Finance usa la **data reale**: lo stipendio
       del 27/03 in My Finance e «Entrate» del 31/03 nello storico, stesso importo, **non** sono riconosciuti
@@ -2563,9 +2564,26 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
       entrate, la media dei tassi mensili sarebbe sbagliata) né il Saldo cumulato (è un **livello**, non un
       flusso; con ~50 punti la linea resta leggibile: Recharts salta le etichette sovrapposte e il tooltip
       mostra il mese esatto). Aggregazione solo nel frontend (`lib/aggregate-by-year.ts`).
+  14. **Rettifica 2026-12-08 (EXEC 4, addendum del piano): chiave per le entrate** (chiude p.11 (i), rettifica
+      p.9). Per `type = income` la chiave del possibile doppione è `(anno, mese, tipo, importo)`; per le spese
+      resta `(data, tipo, importo)`. Solo l'avviso cambia: hash e dedup (ADR-0005, regola 4) invariati.
+  15. **Rettifica 2026-12-08: controllo simmetrico** (chiude p.11 (ii)). Il dry-run My Finance segnala, in sola
+      lettura, le righe nuove con una transazione `source = "master_sheet"` con la stessa chiave del p.14;
+      `POST /import/my-finance` le esclude di default. Una sola funzione di confronto per le due direzioni.
+      Non serve più un ordine consigliato fra le fonti.
+  16. **Rettifica 2026-12-08: selezione granulare nei due import** (rettifica p.9 sull'opt-in e p.10). Il
+      dry-run espone `selectable_rows` (id = hash di dedup base della riga nuova); il commit accetta il campo
+      facoltativo `selected_ids` e il server scrive solo selezione ∩ righe nuove valide (id sconosciuti in
+      `ignored_ids`; `[]` o formato errato → 400 a frase fissa). Senza selezione vale il default; con selezione
+      `include_my_finance_overlaps` è ignorato e la casella "Importa comunque" lascia il posto all'albero
+      condiviso. L'invariante del p.9 diventa: senza selezione `would_import == imported`; con selezione
+      `imported == |selezione ∩ id|`, mentre `new_rows` resta il totale delle righe nuove. Contratto esatto,
+      gestione delle righe ripetute (ADR-0028) e test nell'addendum EXEC 4 del piano. I limiti (iii)-(v) del
+      p.11 restano.
 - Conseguenze: nessuna revision Alembic (`alembic heads` = `0008`), nessuna dipendenza nuova, nessuna
   route SPA in collisione con un path API (regola 8). Rischi accettati: la regola del p.9 non è esatta
-  (limiti del p.11, tra cui il falso negativo sistematico sulle entrate); abbassare il minimo importa anni
+  (limiti del p.11; il falso negativo sulle entrate e la protezione in un solo ordine sono chiusi dai
+  p.14-15, restano i falsi positivi, più probabili sulle entrate con la chiave mensile); abbassare il minimo importa anni
   oggi esclusi da ADR-0012; il selettore non ha ancora una finestra intermedia (es. ultimi 3 anni); con
   molti anni il Cash flow annuale può mostrare un anno parziale senza segnalarlo (voce di registro). Resta
   `Proposed` fino al CP2.

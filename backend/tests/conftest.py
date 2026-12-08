@@ -327,8 +327,9 @@ def import_env(monkeypatch):
     monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))
     client = TestClient(app)
 
-    def post(path: str, data: bytes, name: str = "export.xlsx"):
-        return client.post(path, files={"file": (name, data, "application/octet-stream")})
+    def post(path: str, data: bytes, name: str = "export.xlsx", form: dict | None = None):
+        """`form`: campi multipart aggiuntivi (es. `{"selected_ids": json.dumps([...])}`)."""
+        return client.post(path, files={"file": (name, data, "application/octet-stream")}, data=form or {})
 
     try:
         yield SimpleNamespace(client=client, Session=Session, engine=engine, post=post)

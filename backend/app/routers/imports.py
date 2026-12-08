@@ -17,12 +17,13 @@ from __future__ import annotations
 import io
 import logging
 import re
+import json
 from collections import Counter
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -138,10 +139,61 @@ def _prepare_dedup(
     return canonical_by_raw, family_hashes, existing_hashes
 
 
+def _parse_selected_ids(raw: str | None) -> set[str] | None:
+    """Campo multipart `selected_ids` (ADR-0043 p.16): `None` se assente, altrimenti l'insieme degli id.
+    Stringa JSON che non e' un array di stringhe -> 400 "Selezione non valida."; array vuoto -> 400
+    "Nessuna transazione selezionata." Frasi fisse, mai testo d'eccezione."""
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Selezione non valida.") from None
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise HTTPException(status_code=400, detail="Selezione non valida.")
+    if not value:
+        raise HTTPException(status_code=400, detail="Nessuna transazione selezionata.")
+    return set(value)
+
+
+def _apply_selection(classified: dict, selected_ids: set[str]) -> dict:
+    """Restringe una classificazione alla selezione: si scrivono le righe NUOVE (doppioni compresi) con
+    `id in selected_ids`. `ignored_ids` = id che non sono righe nuove valide (sconosciuti, gia' presenti,
+    con suffisso `#n`). `excluded_overlaps` = doppioni che restano non scritti."""
+    new_ids = {_raw_row_hash(row) for row in classified["new_rows"]}
+    return {
+        **classified,
+        "to_import": [row for row in classified["new_rows"] if _raw_row_hash(row) in selected_ids],
+        "excluded_overlaps": [row for row in classified["overlaps"] if _raw_row_hash(row) not in selected_ids],
+        "ignored_ids": len(selected_ids - new_ids),
+    }
+
+
+def _selectable_rows(classified: dict) -> list[dict]:
+    """Una voce per ogni riga nuova per hash (doppioni inclusi), per data e poi ordine del file.
+    `id` = hash del nome raw (ids unici: i duplicati interni al file non sono righe nuove)."""
+    overlap_ids = {_raw_row_hash(row) for row in classified["overlaps"]}
+    ordered = sorted(classified["new_rows"], key=lambda row: row["date"])  # sort stabile
+    return [
+        {
+            "id": _raw_row_hash(row),
+            "date": f"{row['date']:%Y-%m-%d}",
+            "type": row["type"],
+            "amount": round(row["amount"], 2),
+            "category": row["category_raw"],
+            "overlap": _raw_row_hash(row) in overlap_ids,
+        }
+        for row in ordered
+    ]
+
+
 @router.post("/my-finance")
-def import_my_finance(file: UploadFile, session: Session = Depends(get_session)):
+def import_my_finance(
+    file: UploadFile, selected_ids: str | None = Form(None), session: Session = Depends(get_session)
+):
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (export My Finance).")
+    ids = _parse_selected_ids(selected_ids)  # prima del writer e di ogni ImportBatch
 
     buffer = io.BytesIO(file.file.read())
     reasons = validate_my_finance_xlsx(buffer)
@@ -157,7 +209,7 @@ def import_my_finance(file: UploadFile, session: Session = Depends(get_session))
     # scritture stanno sotto lo stesso lock (ADR-0038 p.6): un merge non puo' infilarsi in mezzo.
     with maintenance.writer(session):
         try:
-            result = _import_my_finance_rows(session, rows, file.filename)
+            result = _import_my_finance_rows(session, rows, file.filename, ids)
             session.commit()
         except IntegrityError as exc:
             session.rollback()
@@ -195,8 +247,10 @@ def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_s
         "month": None,
         "totals": _sum_by_type([]),
         "new_totals": _sum_by_type([]),
-        "rows": {"valid": 0, "new": 0, "duplicates": 0, "invalid": 0},
+        "rows": {"valid": 0, "new": 0, "duplicates": 0, "invalid": 0, "overlaps": 0, "would_import": 0},
         "unmapped_categories_count": 0,
+        "overlap_totals": _sum_by_type([]),
+        "selectable_rows": [],
     }
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         report["reasons"] = ["Atteso un file .xlsx (export My Finance)."]
@@ -220,8 +274,9 @@ def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_s
         return report
 
     try:
-        _, family_hashes, existing_hashes = _prepare_dedup(session, rows)
-        new_rows, duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+        classified = _classify_my_finance_rows(session, rows)
+        new_rows = classified["new_rows"]
+        would_import = classified["to_import"]
         mapped = set(
             session.execute(select(CategoryMap.source_name).where(CategoryMap.source == SOURCE)).scalars()
         )
@@ -236,17 +291,34 @@ def import_my_finance_dry_run(file: UploadFile, session: Session = Depends(get_s
         months=months,
         month=months[0] if len(months) == 1 else None,
         totals=_sum_by_type(rows),
-        new_totals=_sum_by_type(new_rows),
-        unmapped_categories_count=len({row["category_raw"] for row in new_rows} - mapped),
+        # ADR-0043 p.15: `new_totals` e categorie non mappate sulle righe che l'import scrive (nuove meno doppioni).
+        new_totals=_sum_by_type(would_import),
+        unmapped_categories_count=len({row["category_raw"] for row in would_import} - mapped),
+        overlap_totals=_sum_by_type(classified["overlaps"]),
+        selectable_rows=_selectable_rows(classified),
     )
-    report["rows"].update(valid=len(rows), new=len(new_rows), duplicates=duplicates)
+    report["rows"].update(
+        valid=len(rows),
+        new=len(new_rows),
+        duplicates=classified["skipped_duplicates"],
+        overlaps=len(classified["overlaps"]),
+        would_import=len(would_import),
+    )
     return report
 
 
-def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -> dict:
-    """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa."""
-    # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5): una sola query batch, a blocchi.
-    canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
+def _import_my_finance_rows(
+    session: Session, rows: list[dict], filename: str, selected_ids: set[str] | None = None
+) -> dict:
+    """Corpo dell'import My Finance, da eseguire DENTRO `maintenance.writer`. Non committa.
+    Stessa `_classify_my_finance_rows` del dry-run (non possono divergere); con `selected_ids` si scrivono
+    solo le righe nuove selezionate (ADR-0043 p.16)."""
+    # Dedup per famiglia di hash (ADR-0005, ADR-0039 p.3-5) e possibili doppioni dal master sheet: solo SELECT,
+    # prima di ogni oggetto in sessione.
+    classified = _classify_my_finance_rows(session, rows)
+    if selected_ids is not None:
+        classified = _apply_selection(classified, selected_ids)
+    canonical_by_raw = classified["canonical_by_raw"]
 
     # Categorie già in coda pending PRIMA di questo batch: usate per distinguere le
     # pending "nuove" (create in questo batch) da quelle già note da import precedenti.
@@ -263,8 +335,7 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
     category_cache: dict[str, int | None] = {}
     known_accounts: set[str] = set()
 
-    new_rows, skipped_duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
-    for row in new_rows:
+    for row in classified["to_import"]:
         category_raw = row["category_raw"]
         if category_raw in category_cache:
             category_id = category_cache[category_raw]
@@ -305,36 +376,50 @@ def _import_my_finance_rows(session: Session, rows: list[dict], filename: str) -
     return {
         "import_batch_id": batch.id,
         "imported": imported,
-        "skipped_duplicates": skipped_duplicates,
+        "skipped_duplicates": classified["skipped_duplicates"],
+        "master_sheet_overlaps_excluded": len(classified["excluded_overlaps"]),
+        "ignored_ids": classified.get("ignored_ids", 0),
         "pending_categories": pending_categories,
     }
 
 
-def _split_my_finance_overlaps(session: Session, rows: list[dict]) -> tuple[list[dict], list[dict]]:
+def _overlap_key(date: datetime, type_: str, amount: float) -> tuple:
+    """Chiave del possibile doppione tra fonti (ADR-0043 p.14), SOLO per l'avviso (fuori dall'hash, regola 4).
+    Entrate: `(anno, mese, "income", importo)` (il master sheet le data a fine mese, My Finance alla data
+    reale); spese: `(giorno, "expense", importo)`. Importo a 2 decimali."""
+    amount = round(amount, 2)
+    if type_ == "income":
+        return (date.year, date.month, "income", amount)
+    return (date.date(), "expense", amount)
+
+
+def _split_cross_source_overlaps(
+    session: Session, rows: list[dict], other_source: str
+) -> tuple[list[dict], list[dict]]:
     """Separa `rows` (gia' "nuove" per hash) in `(possibili_doppioni, importabili)`, SOLO LETTURA.
 
-    Possibile doppione da My Finance = la riga ha nel DB una transazione `source = "my_finance"` con
-    STESSA data (al giorno), STESSO tipo e STESSO importo (al centesimo), anche se conto o categoria
-    differiscono. Controllo fuori dall'hash: non tocca la dedup (ADR-0005, regola 4). Una sola SELECT
-    sull'intervallo di date del file, poi un `Counter` in Python."""
+    Possibile doppione = la riga ha nel DB una transazione `source = other_source` con la stessa
+    `_overlap_key`, anche se conto o categoria differiscono. Una sola SELECT dal primo giorno del mese della
+    data minima al primo del mese successivo alla massima, poi un `Counter` (molteplicita': una transazione
+    dell'altra fonte copre UNA sola riga)."""
     if not rows:
         return [], []
     first = min(row["date"] for row in rows)
     last = max(row["date"] for row in rows)
-    start = datetime(first.year, first.month, first.day)
-    end = datetime(last.year, last.month, last.day) + timedelta(days=1)
+    start = datetime(first.year, first.month, 1)
+    end = datetime(last.year + (last.month == 12), last.month % 12 + 1, 1)
     available: Counter = Counter()
     for date, type_, amount in session.execute(
         select(Transaction.date, Transaction.type, Transaction.amount).where(
-            Transaction.source == SOURCE, Transaction.date >= start, Transaction.date < end
+            Transaction.source == other_source, Transaction.date >= start, Transaction.date < end
         )
     ):
-        available[(date.date(), type_, round(amount, 2))] += 1
+        available[_overlap_key(date, type_, amount)] += 1
 
     overlaps: list[dict] = []
     importable: list[dict] = []
     for row in rows:
-        key = (row["date"].date(), row["type"], round(row["amount"], 2))
+        key = _overlap_key(row["date"], row["type"], row["amount"])
         if available[key] > 0:
             available[key] -= 1  # molteplicita': una transazione My Finance copre UNA sola riga del file
             overlaps.append(row)
@@ -351,9 +436,21 @@ def _classify_historical_rows(session: Session, rows: list[dict], include_overla
     - `overlaps`: sottoinsieme di `new_rows` con un possibile doppione My Finance (disgiunto dai duplicati);
     - `to_import`: cio' che il commit scrive: `new_rows` meno `overlaps`, a meno di `include_overlaps`;
     - `excluded_overlaps`: i `overlaps` che il commit NON scrive (vuoto con `include_overlaps`)."""
-    canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
-    new_rows, skipped_duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
-    overlaps, importable = _split_my_finance_overlaps(session, new_rows)
+    return _classify_rows(session, rows, SOURCE, include_overlaps)
+
+
+def _classify_my_finance_rows(session: Session, rows: list[dict]) -> dict:
+    """Classificazione di My Finance, SOLO LETTURA (solo SELECT, mai add/writer/replica), condivisa da
+    dry-run e import reale (ADR-0043 p.15). Stesse chiavi di `_classify_historical_rows`; i possibili doppioni
+    sono quelli col master sheet (`other_source = "master_sheet"`) e sono esclusi di default."""
+    return _classify_rows(session, rows, HISTORICAL_SOURCE, include_overlaps=False)
+
+
+def _classify_rows(session: Session, rows: list[dict], other_source: str, include_overlaps: bool) -> dict:
+    with session.no_autoflush:  # la sola lettura non deve mai scrivere, nemmeno per autoflush
+        canonical_by_raw, family_hashes, existing_hashes = _prepare_dedup(session, rows)
+        new_rows, skipped_duplicates = _split_new_duplicates(rows, family_hashes, existing_hashes)
+        overlaps, importable = _split_cross_source_overlaps(session, new_rows, other_source)
     return {
         "canonical_by_raw": canonical_by_raw,
         "new_rows": new_rows,
@@ -503,6 +600,7 @@ def _per_sheet(parsed: dict, classified: dict) -> list[tuple[str, dict[str, list
         "new": classified["new_rows"],
         "overlaps": classified["overlaps"],
         "to_import": classified["to_import"],
+        "excluded": classified["excluded_overlaps"],
     }
     return [(name, {key: [r for r in rows if r["sheet"] == name] for key, rows in sources.items()}) for name in parsed["sheets"]]
 
@@ -522,6 +620,7 @@ def _historical_dry_run_ko(reason: str, ignored_sheets: list[dict] | None = None
         "skipped_rows": [],
         "pending_categories": [],
         "monthly_quadrature": [],
+        "selectable_rows": [],
         "sheets": [],
         "ignored_sheets": ignored_sheets or [],
     }
@@ -578,6 +677,7 @@ def import_historical_dry_run(file: UploadFile, session: Session = Depends(get_s
         # "Categorie presenti nel file" tra le righe da importare: nessuna `resolve_category`, quindi nessuna coda.
         "pending_categories": list(dict.fromkeys(row["category_raw"] for row in to_import)),
         "monthly_quadrature": _monthly_quadrature(to_import, parsed["monthly_reference"]),
+        "selectable_rows": _selectable_rows(classified) if dates else [],  # ADR-0043 p.16
         # Additivi (ADR-0043): riepilogo per foglio letto (le somme fanno `totals`/`new_totals`, al centesimo) e fogli-anno non letti.
         "sheets": [
             {
@@ -599,7 +699,10 @@ def import_historical_dry_run(file: UploadFile, session: Session = Depends(get_s
 
 @router.post("/historical/commit")
 def import_historical_commit(
-    file: UploadFile, include_my_finance_overlaps: bool = False, session: Session = Depends(get_session)
+    file: UploadFile,
+    include_my_finance_overlaps: bool = False,
+    selected_ids: str | None = Form(None),
+    session: Session = Depends(get_session),
 ):
     """Import definitivo storico master sheet su DB live — da eseguire solo dopo
     validazione manuale del report di `/import/historical/dry-run` (processo umano,
@@ -608,6 +711,7 @@ def import_historical_commit(
     ESCLUDE i possibili doppioni da My Finance (ADR-0043); `include_my_finance_overlaps=true` li importa."""
     if not file.filename or not file.filename.lower().endswith(".xlsx"):
         raise HTTPException(status_code=400, detail="Atteso un file .xlsx (master sheet storico).")
+    ids = _parse_selected_ids(selected_ids)  # prima del writer e di ogni ImportBatch
 
     content = file.file.read()
     min_year, _ = get_effective("import_min_year", session=session)
@@ -627,7 +731,12 @@ def import_historical_commit(
             session.flush()  # assegna batch.id
 
             # Il client non e' di fiducia: la classificazione si ricalcola qui, con la funzione del dry-run.
-            classified = _classify_historical_rows(session, parsed["rows"], include_my_finance_overlaps)
+            # Con selezione `include_my_finance_overlaps` e' ignorato (ADR-0043 p.16).
+            classified = _classify_historical_rows(
+                session, parsed["rows"], include_my_finance_overlaps and ids is None
+            )
+            if ids is not None:
+                classified = _apply_selection(classified, ids)
             stats = _ingest_master_sheet_rows(session, classified, batch)
             session.commit()
         except IntegrityError as exc:
@@ -644,6 +753,7 @@ def import_historical_commit(
         "skipped_duplicates": classified["skipped_duplicates"],
         # Additivo (ADR-0043): possibili doppioni da My Finance NON scritti (0 con `include_my_finance_overlaps`).
         "my_finance_overlaps_excluded": len(classified["excluded_overlaps"]),
+        "ignored_ids": classified.get("ignored_ids", 0),
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],
         "monthly_quadrature": _monthly_quadrature(stats["imported_rows"], parsed["monthly_reference"]),
@@ -653,7 +763,7 @@ def import_historical_commit(
                 "name": name,
                 "imported": len(part["to_import"]),
                 "skipped_duplicates": len(part["rows"]) - len(part["new"]),
-                "my_finance_overlaps_excluded": len(part["overlaps"]) if not include_my_finance_overlaps else 0,
+                "my_finance_overlaps_excluded": len(part["excluded"]),
             }
             for name, part in _per_sheet(parsed, classified)
         ],

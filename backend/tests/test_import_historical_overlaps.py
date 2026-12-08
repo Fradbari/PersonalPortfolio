@@ -196,6 +196,66 @@ def test_contratto_additivo_campi_esistenti_invariati(import_env, fake_master_wo
     assert commit["imported"] == 2 and commit["skipped_duplicates"] == 1
 
 
+def seed_at(env, date, type_, amount, source="my_finance", account="ContoAltro", category="CategoriaAltra"):
+    with env.Session() as session:
+        session.add(
+            Transaction(
+                date=date, amount=amount, currency="EUR", type=type_, category_raw=category, account=account,
+                source=source, hash_dedup=compute_hash_dedup(date, amount, category, account, type_),
+            )
+        )
+        session.commit()
+
+
+def test_entrata_a_fine_mese_vs_giorno_10_my_finance_e_un_doppione(import_env, fake_master_workbook, monkeypatch):
+    """ADR-0043 p.14: per le entrate conta (anno, mese, importo), non il giorno."""
+    seed_at(import_env, datetime(2026, 1, 10), "income", 100.0)
+    fake_parser(monkeypatch, [row(31, 100.0, "income")])
+    body = import_env.post(DRY, b"x").json()
+    assert (body["new_rows"], body["my_finance_overlaps"], body["would_import"]) == (1, 1, 0)
+    assert body["overlap_totals"] == {"expense": 0.0, "income": 100.0}
+
+
+def test_entrata_di_un_altro_mese_non_e_un_doppione(import_env, fake_master_workbook, monkeypatch):
+    seed_at(import_env, datetime(2026, 2, 10), "income", 100.0)
+    fake_parser(monkeypatch, [row(31, 100.0, "income")])  # gennaio
+    body = import_env.post(DRY, b"x").json()
+    assert (body["my_finance_overlaps"], body["would_import"]) == (0, 1)
+
+
+def test_spesa_di_un_altro_giorno_dello_stesso_mese_non_e_un_doppione(import_env, fake_master_workbook, monkeypatch):
+    seed_at(import_env, datetime(2026, 1, 10), "expense", 100.0)
+    fake_parser(monkeypatch, [row(31, 100.0)])
+    assert import_env.post(DRY, b"x").json()["my_finance_overlaps"] == 0
+
+
+def test_molteplicita_sulle_entrate(import_env, fake_master_workbook, monkeypatch):
+    seed_at(import_env, datetime(2026, 1, 10), "income", 100.0)
+    fake_parser(monkeypatch, [row(31, 100.0, "income"), row(31, 100.0, "income", category="CategoriaB")])
+    body = import_env.post(DRY, b"x").json()
+    assert (body["new_rows"], body["my_finance_overlaps"], body["would_import"]) == (2, 1, 1)
+
+
+def test_finestra_estesa_al_primo_del_mese(import_env, fake_master_workbook, monkeypatch):
+    """My Finance al giorno 1, file con sole righe di fine mese: la SELECT parte dal 1 del mese."""
+    seed_at(import_env, datetime(2026, 1, 1), "income", 100.0)
+    seed_at(import_env, datetime(2026, 12, 31), "income", 7.0)  # dicembre: finestra fino al 1 gennaio dopo
+    fake_parser(monkeypatch, [row(31, 100.0, "income"), row(31, 7.0, "income", month=12)])
+    assert import_env.post(DRY, b"x").json()["my_finance_overlaps"] == 2
+
+
+def test_hash_scritto_invariato_con_la_nuova_chiave(import_env, fake_master_workbook, monkeypatch):
+    seed_at(import_env, datetime(2026, 1, 10), "income", 100.0)
+    fake_parser(monkeypatch, [row(31, 100.0, "income"), row(5, 20.0)])
+    assert import_env.post(COMMIT_ALL, b"x").json()["imported"] == 2
+    with import_env.Session() as session:
+        hashes = set(session.scalars(select(Transaction.hash_dedup).where(Transaction.source == "master_sheet")))
+    assert hashes == {
+        compute_hash_dedup(datetime(2026, 1, 31), 100.0, "CategoriaA", "ContoTest", "income"),
+        compute_hash_dedup(datetime(2026, 1, 5), 20.0, "CategoriaA", "ContoTest", "expense"),
+    }
+
+
 def test_dry_run_ko_ha_anche_i_campi_nuovi(import_env, fake_master_workbook, monkeypatch):
     fake_parser(monkeypatch, [])
     body = import_env.post(DRY, b"x").json()

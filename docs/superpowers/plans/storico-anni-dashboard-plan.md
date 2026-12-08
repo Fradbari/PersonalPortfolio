@@ -239,3 +239,93 @@ ARCHITECTURE.md e nel suo piano, commit separato in questa sessione di PLAN.
 4. Numerazione → **opzione A**: questo blocco 14.5, `metabase-optional` 14.6.
 5. Debito 19 → **incluso** (T5), perimetro esteso: ADR-0015, ADR-0012 e ADR-0013 (contesto), docstring di
    `master_sheet_parser.py`. Solo versione corrente, storia pubblicata non riscritta.
+
+## Addendum EXEC 4 (2026-12-08) — doppioni tra fonti e selezione granulare (ADR-0043 p.14-16)
+Chiude i limiti (i) e (ii) di ADR-0043 p.11. **Fuori dall'hash**: `compute_hash_dedup`, `_split_new_duplicates`,
+`_find_existing_hashes` e il confronto sull'hash **base** (regola 4, ADR-0005, ADR-0028) non cambiano. Nessuna
+revision Alembic, nessuna dipendenza nuova (il campo form usa `python-multipart`, già richiesto da `UploadFile`).
+
+**A — Chiave del possibile doppione.** Helper `_overlap_key(date, type, amount)`: `income` →
+`(anno, mese, "income", round(amount, 2))`; `expense` → `(date.date(), "expense", round(amount, 2))`. Vale solo
+per l'avviso. `_split_my_finance_overlaps` diventa `_split_cross_source_overlaps(session, rows, other_source)`:
+una SELECT su `Transaction.source == other_source` dal **primo giorno del mese** della data minima al primo giorno
+del mese **successivo** alla massima (le entrate del master sheet stanno a fine mese, quelle My Finance no),
+`Counter` e molteplicità invariati (una transazione copre una sola riga).
+
+**B — Controllo simmetrico.** Nuova `_classify_my_finance_rows(session, rows)`, solo lettura, con le stesse chiavi
+di `_classify_historical_rows` (`canonical_by_raw`, `new_rows`, `skipped_duplicates`, `overlaps`, `to_import`,
+`excluded_overlaps`), con `other_source = "master_sheet"`; lo storico passa `"my_finance"`. Usata da
+`import_my_finance_dry_run` e da `_import_my_finance_rows` (non possono divergere). Il dry-run resta come ADR-0042
+p.1: solo SELECT/PRAGMA, mai `add`, `resolve_category`, `get_or_create_account`, writer, replica; la SELECT nuova
+parte prima di ogni oggetto in sessione, quindi l'autoflush non ha nulla da scrivere (il test lo verifica dagli
+statement). `POST /import/my-finance`: possibili doppioni **esclusi di default**.
+
+**C — Contratto (identico nei due import salvo dove indicato).**
+- Dry-run, campo additivo `selectable_rows: [{id, date, type, amount, category, overlap}]`: una voce per ogni riga
+  **nuova per hash** (possibili doppioni compresi), ordinate per `date` e poi ordine del file; `id` = hash di dedup
+  del nome raw già calcolato (`_raw_row_hash`), `date` = `"YYYY-MM-DD"`, `amount` a 2 decimali, `category` =
+  `category_raw`, `overlap: bool`. `[]` se `ok: false`.
+- Dry-run My Finance, in più: `rows.overlaps`, `rows.would_import` (= `rows.new - rows.overlaps`),
+  `overlap_totals {expense, income}`. `rows.new` invariato (nuove per hash); `new_totals` e
+  `unmapped_categories_count` sulle righe di `would_import` (ADR-0042 p.5: "righe che l'import aggiungerebbe").
+- Commit (`/import/my-finance` e `/import/historical/commit`): campo multipart facoltativo `selected_ids` = stringa
+  JSON, array di stringhe. Assente → classificazione di default (storico: come oggi, `include_my_finance_overlaps`
+  compreso; My Finance: nuove meno doppioni). Non un array di stringhe → 400 `"Selezione non valida."`; `[]` → 400
+  `"Nessuna transazione selezionata."`. Entrambi **prima** di `maintenance.writer` e di ogni `ImportBatch`; mai
+  testo d'eccezione. Altrimenti `S = set(ids)`: il server rilegge il file, riclassifica e scrive le righe nuove con
+  `id ∈ S` (doppioni selezionati compresi); `include_my_finance_overlaps` è ignorato.
+- Risposta commit, additivi: `ignored_ids` (id di `S` che non sono righe nuove valide: sconosciuti, già presenti nel
+  frattempo, con suffisso `#n`; 0 senza selezione). My Finance: `master_sheet_overlaps_excluded`. Storico:
+  `my_finance_overlaps_excluded` (totale e per foglio) = doppioni non scritti, anche con selezione; `sheets[].imported`
+  = righe scritte per foglio.
+- Helper: `_parse_selected_ids(raw) -> set[str] | None` (400 a frase fissa), `_apply_selection(classified, ids)`,
+  `_selectable_rows(classified)`.
+
+**Invarianti.** Senza selezione: storico `would_import == imported` (invariato), My Finance
+`rows.would_import == imported` (prima `rows.new`). Con selezione e DB invariato fra dry-run e commit:
+`imported == |S ∩ ids(selectable_rows)|` e `imported + ignored_ids == |S|`; `new_rows` / `rows.new` restano il
+**totale** delle righe nuove (`== len(selectable_rows)`); i conteggi dei doppioni == voci con `overlap: true`;
+`ImportBatch.row_count == imported`. Selezione valida ma intersezione vuota: 200, `imported: 0`, batch a
+`row_count=0` (come il minore già a registro).
+
+**Id ripetuti e `#n` (ADR-0028).** Gli importer non generano mai suffissi: l'id è sempre l'hash **base**. Due righe
+identiche nel file hanno lo stesso hash: la seconda è un duplicato interno (`_split_new_duplicates`), conta in
+`skipped_duplicates` e **non** compare in `selectable_rows`, che quindi ha id unici per costruzione. Una ripetizione
+voluta si registra dopo con l'inserimento manuale (`#n`). Un id con `#n` inviato dal client finisce in `ignored_ids`.
+
+**UI.** Un solo componente condiviso `components/import/SelectionTree.tsx` + logica pura `lib/selection-tree.ts`
+(raggruppamento, stato tri-stato, conteggi e totali), nessuna libreria. Albero Anno > Mese > Giorno > transazioni,
+livelli chiusi di default e figli montati solo se aperti (~600 righe). Checkbox `role="checkbox"` con
+`aria-checked` `true|false|"mixed"`, Spazio per spuntare, pulsante di apertura con `aria-expanded`, etichetta
+per ogni livello (es. "Seleziona marzo 2091, <conteggio> transazioni"). Default a ogni dry-run: righe nuove
+selezionate, doppioni no; etichetta "possibili doppioni da <fonte>: esclusi dalla selezione" (`<fonte>` = "My
+Finance" nello storico, "storico" in My Finance). Scorciatoie Tutto / Solo spese / Solo entrate: sostituiscono la
+selezione e **non** includono mai i doppioni; la casella di un gruppo agisce su tutti i discendenti, doppioni
+compresi (scelta esplicita; il contatore dei doppioni selezionati la rende visibile). Sempre visibili: selezionate
+`N` di `M`, totale uscite e entrate selezionate, doppioni selezionati. Import/Commit disabilitato con selezione
+vuota. La UI invia sempre `selected_ids`; la casella "Importa comunque anche questi" è rimossa.
+
+**File.** `backend/app/routers/imports.py`; `backend/tests/conftest.py` (`import_env.post(..., form=None)`);
+`frontend/src/lib/api.ts` (`uploadFile(path, file, fields?)`); `frontend/src/lib/selection-tree.ts` e
+`frontend/src/components/import/SelectionTree.tsx` (nuovi); `frontend/src/pages/Import.tsx`,
+`ImportParts.tsx` (tipo `SelectableRow`); `docs/DECISIONS.md`; `docs/USER_GUIDE.md` alla chiusura.
+
+**Test** (anni e importi inventati, es. `2091`; solo segnaposto nei commenti):
+- `test_import_historical_overlaps.py` (esteso): entrata a fine mese nel master e giorno 10 in My Finance, stesso
+  importo → doppione; entrata di un altro mese → no; spesa di un altro giorno → no (chiave invariata); molteplicità
+  sulle entrate; finestra estesa al mese (My Finance al giorno 1, file solo a fine mese); hash scritto ==
+  `compute_hash_dedup` dei campi (ADR-0005 invariato).
+- `test_import_my_finance_overlaps.py` (nuovo): dry-run segnala spesa stesso giorno e entrata stesso mese da
+  `master_sheet`; solo SELECT/PRAGMA dagli statement, writer, replica, `resolve_category`, `get_or_create_account`
+  mai chiamati, conteggi tabelle invariati; commit esclude i doppioni di default (`master_sheet_overlaps_excluded`,
+  `row_count`); `rows.would_import == imported`; riga già presente per hash non è anche doppione; doppioni trovati
+  in **entrambi gli ordini** di import (parametrizzato).
+- `test_import_selection.py` (nuovo, parametrizzato sui due import): `selectable_rows` una per riga nuova, id ==
+  `_raw_row_hash`, unici, stabili fra due dry-run, `overlap` coerente coi conteggi, `[]` su KO; due righe identiche
+  → un solo id; sottoinsieme → scritto solo quello; id di un doppione selezionato → scritto, anche senza
+  `include_my_finance_overlaps`; id sconosciuto, con `#2`, di riga già presente → `ignored_ids`; id ripetuti contati
+  una volta; selezione assente == comportamento di default; `[]` e JSON malformato → 400 a frase fissa, nessun
+  `ImportBatch`, nessuno statement di scrittura, nessun testo d'eccezione; secondo commit con la stessa selezione →
+  `imported: 0`, tutto in `ignored_ids`.
+- `test_import_my_finance_dry_run.py`: adeguare dove il contratto si estende (campi additivi, `rows.new` invariato).
+- Frontend: build + lint; albero, tastiera, tri-stato e default verificati dall'utente al CP.
