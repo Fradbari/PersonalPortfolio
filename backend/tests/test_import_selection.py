@@ -191,7 +191,33 @@ def test_id_sconosciuti_con_suffisso_e_ripetuti_vanno_in_ignored_ids(flavor):
     selected = [valid, valid, "id-inventato-sconosciuto", valid + "#2"]
     body = flavor.commit(data, json.dumps(selected)).json()
     assert body["imported"] == 1 and body["ignored_ids"] == 2
-    assert body["imported"] + body["ignored_ids"] == len(set(selected))  # |S|: i ripetuti contano una volta
+    assert [t.hash_dedup for t in flavor.rows_in_db()] == [valid]  # scritta una sola volta, nessun id estraneo
+
+
+def test_selected_overlaps_written_conta_i_doppioni_scritti(flavor):
+    flavor.seed_other(datetime(2091, 3, 10), "expense", 10.0)
+    data = flavor.payload(SPEC)
+    con = flavor.commit(data, select_json(rid(SPEC[0]), rid(SPEC[1]))).json()  # SPEC[0] e' un doppione
+    assert con["imported"] == 2 and con["selected_overlaps_written"] == 1
+
+
+def test_selected_overlaps_written_zero_senza_doppioni_o_senza_selezione(flavor):
+    flavor.seed_other(datetime(2091, 3, 10), "expense", 10.0)
+    data = flavor.payload(SPEC)
+    senza_doppioni = flavor.commit(data, select_json(rid(SPEC[1]))).json()
+    assert senza_doppioni["selected_overlaps_written"] == 0
+    senza_selezione = flavor.commit(data).json()  # default: doppione escluso, nessuna selezione
+    assert senza_selezione["selected_overlaps_written"] == 0
+
+
+def test_selezione_non_valida_non_invoca_il_writer(flavor, monkeypatch):
+    def boom(*_a, **_k):
+        raise AssertionError("maintenance.writer invocato con selezione non valida")
+
+    monkeypatch.setattr(imports_router.maintenance, "writer", boom)
+    data = flavor.payload(SPEC)
+    for raw in ("[]", "non e' json"):
+        assert flavor.commit(data, raw).status_code == 400
 
 
 def test_intersezione_vuota_e_200_con_zero_importate(flavor):

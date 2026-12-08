@@ -207,6 +207,15 @@ Totale stimato: ~170 righe di codice, ~200 di test, ~125 di documentazione.
   (`test_import_accounts.py`, `test_writer_section.py`, `test_import_historical_dry_run.py`,
   `test_import_error_messages.py`) + fixture `fake_master_workbook` in `conftest.py`; etichetta «14.6» al titolo
   del piano `metabase-optional` (solo etichetta).
+- **Review EXEC 4 M1**: docstring `backend/app/routers/imports.py` (riga 12, non 10-13/424) e commento `frontend/src/pages/Import.tsx` (riga 490, non 477-479) parlano ancora di «stessa data» / «transazione My Finance»: allineare alla chiave del p.14 e al controllo simmetrico del p.15.
+- **Review EXEC 4 M2**: limite di 1 MB dei campi form Starlette: con ~15.000 id selezionati il commit risponde 400 con testo Starlette (non fisso; ~600 righe vanno bene). Shortcut dichiarato, da chiudere con un limite di campo esplicito o un upload separato.
+- **Review EXEC 4 M3**: arrotondamento: la UI somma importi già arrotondati a 2 decimali, con importi convertiti può comparire uno scarto di 0,01 rispetto al totale del server.
+- **Review EXEC 4 M4**: l'albero non ha role `tree`/`treeitem`/`group`, non ha `tabindex` mobile (2 tab stop per gruppo) e non gestisce ArrowLeft/Home/End. La guida dichiara già che le frecce non sono supportate.
+- **Review EXEC 4 M5**: Invio su una foglia spunta la casella (serve `preventDefault`); target della checkbox 16 px sotto i 24 px di WCAG 2.5.8.
+- **Review EXEC 4 M6**: l'etichetta «Apri/Chiudi…» è ridondante con `aria-expanded`; il badge «possibile doppione» viene letto due volte (va `aria-hidden`).
+- **Review EXEC 4 M8**: manca il test della finestra dicembre→gennaio con seme al 1 gennaio e del rollback del dry-run se `_classify_rows` solleva.
+- **Review EXEC 4 M9**: la risposta del commit con selezione non conta le righe nuove non selezionate; da aggiungere come campo additivo `not_selected` (non ancora documentato nella guida).
+- **Review EXEC 4 M10**: il piano chiedeva l'etichetta «storico» per My Finance; codice e guida usano «master sheet». Piano allineato alla guida (addendum C).
 
 ## Saltato di proposito
 - Nessuna modifica a `master_sheet_parser.py` (salvo docstring se T5 esteso): è già per foglio.
@@ -299,7 +308,7 @@ livelli chiusi di default e figli montati solo se aperti (~600 righe). Checkbox 
 `aria-checked` `true|false|"mixed"`, Spazio per spuntare, pulsante di apertura con `aria-expanded`, etichetta
 per ogni livello (es. "Seleziona marzo 2091, <conteggio> transazioni"). Default a ogni dry-run: righe nuove
 selezionate, doppioni no; etichetta "possibili doppioni da <fonte>: esclusi dalla selezione" (`<fonte>` = "My
-Finance" nello storico, "storico" in My Finance). Scorciatoie Tutto / Solo spese / Solo entrate: sostituiscono la
+Finance" nello storico, "master sheet" in My Finance). Scorciatoie Tutto / Solo spese / Solo entrate: sostituiscono la
 selezione e **non** includono mai i doppioni; la casella di un gruppo agisce su tutti i discendenti, doppioni
 compresi (scelta esplicita; il contatore dei doppioni selezionati la rende visibile). Sempre visibili: selezionate
 `N` di `M`, totale uscite e entrate selezionate, doppioni selezionati. Import/Commit disabilitato con selezione

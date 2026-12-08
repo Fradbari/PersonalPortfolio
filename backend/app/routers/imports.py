@@ -166,6 +166,8 @@ def _apply_selection(classified: dict, selected_ids: set[str]) -> dict:
         "to_import": [row for row in classified["new_rows"] if _raw_row_hash(row) in selected_ids],
         "excluded_overlaps": [row for row in classified["overlaps"] if _raw_row_hash(row) not in selected_ids],
         "ignored_ids": len(selected_ids - new_ids),
+        # Doppioni (classificazione rifatta ORA dal server) che la selezione scrive: scelta dell'utente, ma da segnalare.
+        "selected_overlaps_written": sum(1 for row in classified["overlaps"] if _raw_row_hash(row) in selected_ids),
     }
 
 
@@ -379,6 +381,7 @@ def _import_my_finance_rows(
         "skipped_duplicates": classified["skipped_duplicates"],
         "master_sheet_overlaps_excluded": len(classified["excluded_overlaps"]),
         "ignored_ids": classified.get("ignored_ids", 0),
+        "selected_overlaps_written": classified.get("selected_overlaps_written", 0),
         "pending_categories": pending_categories,
     }
 
@@ -754,6 +757,7 @@ def import_historical_commit(
         # Additivo (ADR-0043): possibili doppioni da My Finance NON scritti (0 con `include_my_finance_overlaps`).
         "my_finance_overlaps_excluded": len(classified["excluded_overlaps"]),
         "ignored_ids": classified.get("ignored_ids", 0),
+        "selected_overlaps_written": classified.get("selected_overlaps_written", 0),
         "skipped_rows": parsed["skipped"],
         "pending_categories": stats["pending_categories"],
         "monthly_quadrature": _monthly_quadrature(stats["imported_rows"], parsed["monthly_reference"]),

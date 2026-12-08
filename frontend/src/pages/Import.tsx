@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Bullets,
   Card,
@@ -39,6 +39,7 @@ interface MyFinanceResult {
   skipped_invalid_rows: number
   master_sheet_overlaps_excluded: number
   ignored_ids: number
+  selected_overlaps_written: number
   pending_categories: string[]
 }
 
@@ -49,6 +50,16 @@ interface CommitArgs {
 
 /** Campo form `selected_ids`: array JSON degli id selezionati (ADR-0043 p.16). */
 const selectionFields = (ids: string[]) => ({ selected_ids: JSON.stringify(ids) })
+
+function SelectedOverlaps({ count }: { count: number }) {
+  if (!count || count <= 0) return null
+  return (
+    <p className="rounded border border-warning bg-warning/15 p-2 text-foreground">
+      {count} {count === 1 ? 'riga scritta risulta' : 'righe scritte risultano'} possibil{count === 1 ? 'e doppione' : 'i doppioni'}{' '}
+      dell'altra fonte, selezionat{count === 1 ? 'a' : 'e'} da te.
+    </p>
+  )
+}
 
 function IgnoredIds({ count }: { count: number }) {
   if (count <= 0) return null
@@ -102,6 +113,7 @@ interface HistoricalCommit {
   skipped_duplicates: number
   my_finance_overlaps_excluded: number
   ignored_ids: number
+  selected_overlaps_written: number
   skipped_rows: SkippedRow[]
   pending_categories: string[]
   monthly_quadrature: QuadratureRow[]
@@ -192,11 +204,24 @@ function MyFinanceTestCard({ r }: { r: MyFinanceTest }) {
   )
 }
 
-function MyFinanceSection({ writing, setWriting }: { writing: boolean; setWriting: (v: boolean) => void }) {
+interface SectionProps {
+  writing: boolean
+  setWriting: (v: boolean) => void
+  /** Cambia dopo ogni commit riuscito di QUALSIASI sezione: i dry-run fatti prima non valgono piu'. */
+  version: number
+  onCommitted: () => void
+}
+
+function MyFinanceSection({ writing, setWriting, version, onCommitted }: SectionProps) {
   const [file, setFile] = useState<File | null>(null)
   const [tested, setTested] = useState<Tested<MyFinanceTest> | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+
+  useEffect(() => {
+    setTested(null)
+    setSelected(new Set())
+  }, [version])
 
   const testMutation = useMutation<{ upload: File; result: MyFinanceTest }, Error, File>({
     mutationFn: (f) => testUpload<MyFinanceTest>('/import/my-finance/dry-run', f),
@@ -208,7 +233,7 @@ function MyFinanceSection({ writing, setWriting }: { writing: boolean; setWritin
   const importMutation = useMutation<MyFinanceResult, Error, CommitArgs>({
     mutationFn: ({ upload, ids }) => uploadFile<MyFinanceResult>('/import/my-finance', upload, selectionFields(ids)),
     onMutate: () => setWriting(true),
-    onSuccess: () => setTested(null), // un nuovo import richiede un nuovo Test
+    onSuccess: onCommitted, // un nuovo import richiede un nuovo Test (in entrambe le sezioni)
     onSettled: () => {
       setWriting(false)
       setDialogOpen(false)
@@ -303,6 +328,7 @@ function MyFinanceSection({ writing, setWriting }: { writing: boolean; setWritin
             ]}
           />
           <IgnoredIds count={importMutation.data.ignored_ids} />
+          <SelectedOverlaps count={importMutation.data.selected_overlaps_written} />
           <PendingCategories names={importMutation.data.pending_categories} />
         </Card>
       ) : null}
@@ -334,11 +360,16 @@ function MyFinanceSection({ writing, setWriting }: { writing: boolean; setWritin
   )
 }
 
-function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriting: (v: boolean) => void }) {
+function HistoricalSection({ writing, setWriting, version, onCommitted }: SectionProps) {
   const [file, setFile] = useState<File | null>(null)
   const [tested, setTested] = useState<Tested<HistoricalDryRun> | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
+
+  useEffect(() => {
+    setTested(null)
+    setSelected(new Set())
+  }, [version])
 
   const dryRunMutation = useMutation<{ upload: File; result: HistoricalDryRun }, Error, File>({
     mutationFn: (f) => testUpload<HistoricalDryRun>('/import/historical/dry-run', f),
@@ -351,7 +382,7 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
     mutationFn: ({ upload, ids }) =>
       uploadFile<HistoricalCommit>('/import/historical/commit', upload, selectionFields(ids)),
     onMutate: () => setWriting(true),
-    onSuccess: () => setTested(null), // un nuovo commit richiede un nuovo dry-run
+    onSuccess: onCommitted, // un nuovo commit richiede un nuovo dry-run (in entrambe le sezioni)
     onSettled: () => {
       setWriting(false)
       setDialogOpen(false)
@@ -498,6 +529,7 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
             ]}
           />
           <IgnoredIds count={commitMutation.data.ignored_ids} />
+          <SelectedOverlaps count={commitMutation.data.selected_overlaps_written} />
           <Facts
             items={commitMutation.data.sheets.map((s) => [
               `Foglio ${s.name}`,
@@ -547,10 +579,12 @@ function HistoricalSection({ writing, setWriting }: { writing: boolean; setWriti
 export function Import() {
   // Le due sezioni scrivono sugli stessi dati: mentre una scrive, l'altra non puo' partire.
   const [writing, setWriting] = useState(false)
+  const [version, setVersion] = useState(0)
+  const onCommitted = () => setVersion((v) => v + 1)
   return (
     <div className="space-y-8">
-      <MyFinanceSection writing={writing} setWriting={setWriting} />
-      <HistoricalSection writing={writing} setWriting={setWriting} />
+      <MyFinanceSection writing={writing} setWriting={setWriting} version={version} onCommitted={onCommitted} />
+      <HistoricalSection writing={writing} setWriting={setWriting} version={version} onCommitted={onCommitted} />
     </div>
   )
 }
