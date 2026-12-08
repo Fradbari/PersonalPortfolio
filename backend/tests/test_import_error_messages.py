@@ -37,21 +37,23 @@ def test_dry_run_my_finance_parse_ko_frase_fissa(import_env, make_my_finance_xls
     assert "segreto" not in json.dumps(body)
 
 
-def test_dry_run_storico_parse_ko_frase_fissa(import_env, monkeypatch):
+def test_dry_run_storico_parse_ko_frase_fissa(import_env, fake_master_workbook, monkeypatch):
     monkeypatch.setattr(imports_router, "parse_master_sheet_xlsx", _boom)
     resp = import_env.post("/import/historical/dry-run", b"x")
     assert resp.status_code == 200
     body = resp.json()
     assert body["ok"] is False
-    assert body["reasons"][0].startswith("Impossibile leggere il file: atteso il master sheet")
+    # ADR-0043: il foglio rotto e' ignorato con frase fissa; senza altri fogli validi l'esito e' KO.
+    assert body["reasons"][0].startswith("Nessun foglio con nome anno")
+    assert body["ignored_sheets"] == [{"name": "2026", "reason": "formato non riconosciuto"}]
     assert "segreto" not in json.dumps(body)
 
 
-def test_commit_storico_parse_ko_frase_fissa_e_nessuna_scrittura(import_env, monkeypatch):
+def test_commit_storico_parse_ko_frase_fissa_e_nessuna_scrittura(import_env, fake_master_workbook, monkeypatch):
     monkeypatch.setattr(imports_router, "parse_master_sheet_xlsx", _boom)
     resp = import_env.post("/import/historical/commit", b"x")
     assert resp.status_code == 400
-    assert resp.json()["detail"].startswith("Impossibile leggere il file: atteso il master sheet")
+    assert resp.json()["detail"].startswith("Nessun foglio con nome anno")
     assert "segreto" not in json.dumps(resp.json())
     with import_env.Session() as session:
         assert session.query(ImportBatch).count() == 0

@@ -21,6 +21,7 @@ export interface Totals {
 export interface SkippedRow {
   row_number: number
   reason: string
+  sheet?: string // import storico (ADR-0043): foglio di provenienza
 }
 
 export interface QuadratureRow {
@@ -157,10 +158,12 @@ export function ConfirmDialog(props: {
   confirmLabel: string
   busy: boolean
   destructive?: boolean
+  confirmDisabled?: boolean
   onConfirm: () => void
   children: ReactNode
 }) {
-  const { open, onClose, title, description, confirmLabel, busy, destructive, onConfirm, children } = props
+  const { open, onClose, title, description, confirmLabel, busy, destructive, confirmDisabled, onConfirm, children } =
+    props
   return (
     <AlertDialog open={open} onOpenChange={(o) => (!o && !busy ? onClose() : undefined)}>
       {open ? (
@@ -177,7 +180,7 @@ export function ConfirmDialog(props: {
             <AlertDialogAction asChild>
               <Button
                 variant={destructive ? 'destructive' : 'default'}
-                disabled={busy}
+                disabled={busy || confirmDisabled}
                 onClick={(e) => {
                   e.preventDefault() // Radix chiuderebbe il dialog: lo chiude `onSettled`, a richiesta finita
                   if (!busy) onConfirm()

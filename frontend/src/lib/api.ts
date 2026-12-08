@@ -68,9 +68,11 @@ export const api = {
     request<T>(path, { method: 'DELETE', body: body !== undefined ? JSON.stringify(body) : undefined }),
 }
 
-export async function uploadFile<T>(path: string, file: File): Promise<T> {
+/** Upload multipart; `fields` = campi form testuali extra (es. `selected_ids` come stringa JSON). */
+export async function uploadFile<T>(path: string, file: File, fields?: Record<string, string>): Promise<T> {
   const formData = new FormData()
   formData.append('file', file)
+  for (const [key, value] of Object.entries(fields ?? {})) formData.append(key, value)
   const res = await safeFetch(path, { method: 'POST', body: formData })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))

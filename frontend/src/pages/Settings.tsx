@@ -344,6 +344,9 @@ export function Settings() {
               className="mt-1 block w-32 rounded border px-2 py-1 text-xs"
             />
           </label>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Si importano i fogli con nome uguale o successivo a quest'anno.
+          </p>
           <SettingMeta item={findSetting(data, 'import_min_year')} />
         </section>
 

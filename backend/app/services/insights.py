@@ -18,7 +18,7 @@ layer, mai un secondo (ADR-0030 p.2) — `GET /insights` e `ai/tools.py::get_ins
 non le richiamano, e il loro contratto non cambia con l'aggiunta di `category`."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
@@ -196,6 +196,15 @@ def resolve_window_start(*, months: int, now: datetime) -> datetime:
     return datetime(year, zero_based_month + 1, 1)
 
 
+def end_of_month(now: datetime) -> datetime:
+    """Ultimo istante del mese calendario di `now` (`23:59:59.999999` dell'ultimo
+    giorno), da usare come `date_to` inclusivo (`<=`) sulle colonne `DateTime`:
+    il primo istante del mese dopo (anche a dicembre -> gennaio) resta fuori. Pura
+    funzione di calendario come `resolve_window_start`: `now` arriva dal chiamante."""
+    first_of_next_month = datetime(now.year + (now.month == 12), now.month % 12 + 1, 1)
+    return first_of_next_month - timedelta(microseconds=1)
+
+
 def previous_year_month(year_month: str) -> str:
     """Mese calendario immediatamente precedente a `year_month` (`"YYYY-MM"`),
     gestendo lo scavalco d'anno: il precedente di gennaio è dicembre dell'anno
@@ -307,7 +316,8 @@ def month_over_month(
     frequentemente vuoto per chi non ha ancora registrato spese nel mese in
     corso, vanificando il confronto; ancorare invece all'ultimo mese con dati
     rende "DB vuoto → entrambi i mesi `null`" un caso solo, non un'eccezione
-    innestata sopra una regola diversa.
+    innestata sopra una regola diversa. "Ultimo mese con dati" non include però
+    il futuro: `panels_summary` passa `date_to` limitato a fine mese corrente.
 
     Le chiavi di `current`/`previous`/`delta_pct` sono l'**unione** delle
     categorie presenti in almeno uno dei due mesi: una categoria assente da un
@@ -382,8 +392,10 @@ def panels_summary(
     `resolve_window_start`). Se `date_from` è dato,
     `months` non ha alcun effetto — stessa relazione "default-solo-se-assente"
     già in uso fra `date_from`/`date_to` in `GET /insights`. `date_to` non
-    riceve mai un default da `months`: resta illimitato come in `GET /insights`.
-    Questa finestra risolta alimenta **uniformemente** `kpi`, `cumulative_balance`,
+    riceve un default da `months`, ma **senza `date_to` esplicito** è limitato alla
+    fine del mese corrente nel fuso dell'utente (`end_of_month`): le righe con data
+    futura restano fuori da tutti i pannelli, anche con `months=600` ("Tutto").
+    Un `date_to` esplicito prevale sempre sul tetto. Questa finestra risolta alimenta **uniformemente** `kpi`, `cumulative_balance`,
     `cash_flow`, `category_donut`, `savings_trend` (un'unica chiamata a
     `monthly_trend` qui sotto, riusata da tre pannelli).
 
@@ -391,24 +403,27 @@ def panels_summary(
     così come passati dal chiamante, **senza** il default da `months` (vedi
     `month_over_month`) — resta ancorato all'ultimo mese con dati reali anche
     quando quel mese cade fuori dalla finestra scorrevole mostrata dagli altri
-    cinque pannelli."""
+    cinque pannelli, ma sempre entro il tetto del mese corrente."""
+    now = clock.local_now(clock.user_tz(session))
     resolved_date_from = (
-        date_from
-        if date_from is not None
-        else resolve_window_start(months=months, now=clock.local_now(clock.user_tz(session)))
+        date_from if date_from is not None else resolve_window_start(months=months, now=now)
     )
+    # Tetto in alto (storico-anni, ADR-0043): senza `date_to` esplicito la finestra
+    # finisce con il mese corrente nel fuso dell'utente, mai nel futuro. Calcolato
+    # qui una volta e passato a tutti i pannelli, `month_over_month` compreso.
+    resolved_date_to = date_to if date_to is not None else end_of_month(now)
 
-    trend = monthly_trend(session, date_from=resolved_date_from, date_to=date_to, account=account)
+    trend = monthly_trend(session, date_from=resolved_date_from, date_to=resolved_date_to, account=account)
 
     return {
         "kpi": kpi_summary(trend),
         "cumulative_balance": cumulative_balance(trend),
         "cash_flow": cash_flow(trend),
         "category_donut": category_donut(
-            session, date_from=resolved_date_from, date_to=date_to, account=account
+            session, date_from=resolved_date_from, date_to=resolved_date_to, account=account
         ),
         "savings_trend": savings_trend(trend),
         "month_over_month": month_over_month(
-            session, date_from=date_from, date_to=date_to, account=account
+            session, date_from=date_from, date_to=resolved_date_to, account=account
         ),
     }

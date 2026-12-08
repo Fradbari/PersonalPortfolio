@@ -100,9 +100,9 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 
 | Pagina | Percorso | Cosa ci fai |
 |---|---|---|
-| Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese) |
+| Dashboard | `/` | KPI e grafici riepilogativi sui dati live (saldo cumulato, cash flow, spesa per categoria, trend del risparmio, confronto mese su mese), con selettore «12 mesi» / «Tutto» |
 | Transazioni | `/transazioni` | Elenco paginato con filtri nell'indirizzo, ricerca testuale, inserimento manuale, modifica ed eliminazione |
-| Import | `/import` | Caricamento del file mensile My Finance (con «Test import» e conferma); import storico con dry-run e commit con conferma |
+| Import | `/import` | Caricamento del file mensile My Finance (con «Test import» e conferma); import storico su tutti gli anni dal minimo impostato, con dry-run e commit con conferma; per entrambi, scelta delle transazioni da importare con un albero Anno > Mese > Giorno |
 | Categorie pending | `/categorie-pending` | Assegni una categoria canonica alle voci non riconosciute durante l'import |
 | Conti | `/conti` | Rinomini un conto, ne unisci due, elimini un conto senza transazioni |
 | Backup | `/backup-restore` | Backup manuale, test di Google Drive, elenco e restore, «Zona pericolosa» (elimina un mese, azzera i dati) |
@@ -198,6 +198,7 @@ i piani storici in `docs/superpowers/`.
 | Debito tecnico | Rientro del debito, logging | 0036, 0037 |
 | Blocco 1 `data-ops` | Azzeramento dati, cancellazione di un mese, unione ed eliminazione conti | 0038, 0039 |
 | Blocco 2 `ai-chat-ux` | Chat AI: data e fuso, attesa visibile, modello selezionabile | 0040 |
+| Blocco `storico-anni-dashboard` (14.5, in attesa di merge) | Import storico su tutti gli anni, selezione delle transazioni da importare, doppioni tra le due fonti, dashboard su 12 mesi o tutto lo storico | 0043 (proposto) |
 | Blocco 3 `metabase-optional` | Metabase spenta di default (pianificato) | 0041 (proposto) |
 
 Il registro completo degli ADR, con motivazioni e alternative scartate, è in
@@ -205,7 +206,8 @@ Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 
 ## Stato e versione
 
-Versione **0.1.0-phase14.4**. Il backend, l'interfaccia (8 pagine), il backup, la
+Versione **0.1.0-phase14.5**, sul blocco `storico-anni-dashboard` in attesa di merge (la produzione
+è ancora alla 14.4). Il backend, l'interfaccia (8 pagine), il backup, la
 chat AI con storico e le operazioni sui dati (unione e eliminazione conti, cancellazione di un
 mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i prossimi passi
 (tra cui rendere Metabase opzionale) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

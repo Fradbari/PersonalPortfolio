@@ -46,15 +46,23 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Blocco `ux-import-dashboard` (14.4) CHIUSO e MERGIATO su `master` (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato; il
-branch resta. Produzione ricostruita a `0008` / `0.1.0-phase14.4`** (backup in `data/archive/<file-backup>`, immagine
-`:pre-phase14.4` conservata, conteggi invariati <conteggio> per ogni tabella): T1-T9, CP1 e CP2
-superati, review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0008`, `app.version`
-`0.1.0-phase14.4`, `phase` `"14"`, nessuna revision. Debito 14 chiuso; **D2 aperta** (il dry-run storico vede solo i
-duplicati interni al file); **debito 19 aperto** (ADR-0015 con dati reali, regola 9: da correggere in sessione
-dedicata); ADR-0042 `Proposed`. Piano
+**Blocco `storico-anni-dashboard` (14.5) CHIUSO sul branch `storico-anni-dashboard`, IN ATTESA DI MERGE** (non
+mergiato, non pushato; produzione ancora a `0008` / `0.1.0-phase14.4`, da ricostruire solo nella sessione di merge su
+istruzione dell'utente). `app.version` `0.1.0-phase14.5`, `phase` `"14"`; **1217 test + 2 skip**, `alembic heads` = `0008`,
+nessuna revision. Contenuto: import storico su tutti i fogli-anno `>= import_min_year` (campi additivi `sheets`,
+`ignored_sheets`, `skipped_rows[].sheet`); selezione delle transazioni con albero Anno > Mese > Giorno e `selected_ids` nel
+commit di entrambi gli import (tastiera ARIA, «Nessuna», `not_selected`); doppioni tra le due fonti rilevati in entrambi
+gli ordini (solo avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto» nell'URL e cash flow annuale con
+«Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB); **debito 19 chiuso**; ADR-0043 resta `Proposed` (passaggio
+ad `Accepted` da valutare nella sessione di merge). Piano:
+[docs/superpowers/plans/storico-anni-dashboard-plan.md](docs/superpowers/plans/storico-anni-dashboard-plan.md).
+Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
+
+**Fase precedente: Blocco `ux-import-dashboard` (14.4) MERGIATO su `master` (`c5be4be`, `--no-ff`, 2026-12-07), NON
+pushato; produzione ricostruita a `0008` / `0.1.0-phase14.4`** (backup in `data/archive/<file-backup>`, immagine
+`:pre-phase14.4` conservata, conteggi invariati <conteggio>): 1115 test + 2 skip, `alembic heads` = `0008`, nessuna
+revision. Debito 14 chiuso; ADR-0042 `Proposed`. Piano:
 [docs/superpowers/plans/ux-import-dashboard-plan.md](docs/superpowers/plans/ux-import-dashboard-plan.md).
-Prossimo: Blocco 3 `metabase-optional` (14.5), solo su istruzione dell'utente.
 
 **Fase precedente: Blocco 2 `ai-chat-ux` MERGIATO su `master` (`f5bacfb`, `--no-ff`, 2026-12-06, pushato
 dopo la riscrittura dei commit non pubblicati, vedi "Prompt di ripresa"); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in
@@ -80,7 +88,7 @@ Blocchi in ordine:
 2. **`ai-chat-ux`** (chiuso, mergiato e pushato) — chat AI a livello minimo, nessuno
    schema: data e fuso, attesa visibile, modello selezionabile (ADR-0040):
    [docs/superpowers/plans/ai-chat-ux-plan.md](docs/superpowers/plans/ai-chat-ux-plan.md);
-3. **`metabase-optional`** — Metabase spenta di default con `profiles` (ADR-0041):
+3. **`metabase-optional`** (14.6) — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
 Prossimo: Blocco 3, solo su istruzione dell'utente. F7 resta parcheggiata. Documentazione per il

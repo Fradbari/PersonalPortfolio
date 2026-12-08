@@ -184,6 +184,38 @@ def test_insights_panels_months_default_wiring_end_to_end():
     assert body["kpi"]["expense"] == 100.0
 
 
+def test_insights_panels_months_600_includes_old_history_default_does_not():
+    # "Tutto" della dashboard = months=600 (ADR-0043): una transazione di 3 anni fa
+    # entra con 600, non con il default (12) né con months=12 esplicito.
+    client, Session = _build_test_app()
+    now = clock.local_now(clock.default_tz())
+
+    with Session() as session:
+        session.add_all(
+            [
+                Transaction(
+                    date=datetime(now.year - 3, now.month, 10), amount=40.0, type="expense",
+                    category_raw="Alimentari", account="principale", source="my_finance",
+                    hash_dedup="h1",
+                ),
+                Transaction(
+                    date=datetime(now.year, now.month, 10), amount=60.0, type="expense",
+                    category_raw="Alimentari", account="principale", source="my_finance",
+                    hash_dedup="h2",
+                ),
+            ]
+        )
+        session.commit()
+
+    everything = client.get("/insights/panels", params={"months": 600}).json()
+    default = client.get("/insights/panels").json()
+
+    assert everything["kpi"]["expense"] == 100.0
+    assert len(everything["cash_flow"]) == 2
+    assert default["kpi"]["expense"] == 60.0
+    assert len(default["cash_flow"]) == 1
+
+
 def test_insights_get_endpoint_still_returns_its_own_shape_unaffected():
     # Non un sostituto dei 5 test di test_insights.py (invariati altrove): solo
     # una verifica veloce che le due route coesistano senza interferenze.

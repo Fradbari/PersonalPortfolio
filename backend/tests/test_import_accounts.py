@@ -64,7 +64,7 @@ MERGE_DIRECTIONS = [
 
 
 @pytest.fixture
-def env(monkeypatch, fake_backup):
+def env(monkeypatch, fake_backup, fake_master_workbook):
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True
     )
@@ -728,11 +728,11 @@ def test_family_hash_lookup_is_chunked_over_900_hashes(env, importer):
 
 
 # --------------------------------------------------------------------------------------
-# Dry-run storico: invariato, resta sul DB effimero
+# Dry-run storico: legge il DB vivo in sola lettura (ADR-0043)
 # --------------------------------------------------------------------------------------
 
 
-def test_historical_dry_run_stays_on_ephemeral_db_and_ignores_live_aliases(env):
+def test_historical_dry_run_reads_live_db_and_sees_the_alias_family(env):
     seed_accounts(env, "principale", "Principale")
     merge(env, "Principale", "principale")
     rows = make_rows("principale", 4)
@@ -740,15 +740,15 @@ def test_historical_dry_run_stays_on_ephemeral_db_and_ignores_live_aliases(env):
     live_hashes = all_hashes(env)
     live_aliases = count(env, AccountAlias)
 
-    # Stesse righe, col nome che sul DB vivo e' un alias: il dry-run non lo sa, gira su un
-    # DB effimero vuoto (ADR-0015 p.6) e deve riportare tutto come importabile.
+    # Stesse righe, col nome che sul DB vivo e' un alias: da ADR-0043 (D2 chiusa) il dry-run legge il DB vivo
+    # e la famiglia di hash (ADR-0039 p.5) le riconosce tutte come gia' presenti. Sola lettura.
     env.state.rows = make_rows("Principale", 4)
     resp = env.client.post("/import/historical/dry-run", files={"file": XLSX_UPLOAD})
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["would_import"] == 4
-    assert body["skipped_duplicates"] == 0
+    assert body["would_import"] == 0
+    assert body["skipped_duplicates"] == 4
     assert all_hashes(env) == live_hashes
     assert count(env, AccountAlias) == live_aliases
     assert count(env, Transaction) == 4

@@ -21,14 +21,14 @@ interface ChartPoint {
   savings_rate_pct: number
 }
 
-export function SavingsTrendPanel({ data }: { data: SavingsTrendPoint[] }) {
+export function SavingsTrendPanel({ data, windowLabel }: { data: SavingsTrendPoint[]; windowLabel: string }) {
   const chartData: ChartPoint[] = data.map((point) => ({
     year_month: point.year_month,
     savings_rate_pct: Math.round(point.savings_rate * 1000) / 10,
   }))
 
   return (
-    <DashboardPanel title="Trend risparmio" subtitle="(entrate - uscite) / entrate · ultimi 12 mesi">
+    <DashboardPanel title="Trend risparmio" subtitle={`(entrate - uscite) / entrate · ${windowLabel}`}>
       {chartData.length === 0 ? (
         <EmptyState />
       ) : (

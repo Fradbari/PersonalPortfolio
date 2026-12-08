@@ -283,6 +283,19 @@ def make_my_finance_xlsx():
 
 
 @pytest.fixture
+def fake_master_workbook(monkeypatch):
+    """Per i test che sostituiscono `parse_master_sheet_xlsx`: i byte caricati non sono un `.xlsx`, quindi
+    il workbook finto ha il solo foglio `2026` (ADR-0043: l'import legge i fogli-anno `>=` minimo)."""
+    from types import SimpleNamespace
+
+    from app.routers import imports as imports_router
+
+    monkeypatch.setattr(
+        imports_router, "_open_workbook", lambda _content: SimpleNamespace(sheet_names=["2026"], close=lambda: None)
+    )
+
+
+@pytest.fixture
 def import_env(monkeypatch):
     """App con solo il router `imports` su un DB in-memory (`create_all`), parser VERI (nessun finto).
 
@@ -309,13 +322,19 @@ def import_env(monkeypatch):
             session.close()
 
     app = FastAPI()
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    from app.main import _http_exception_handler
+
+    app.add_exception_handler(StarletteHTTPException, _http_exception_handler)  # frase fissa sul limite multipart
     app.include_router(imports_router.router)
     app.dependency_overrides[get_session] = override_get_session
     monkeypatch.setattr(imports_router, "get_effective", lambda key, session=None: (2026, "env"))
     client = TestClient(app)
 
-    def post(path: str, data: bytes, name: str = "export.xlsx"):
-        return client.post(path, files={"file": (name, data, "application/octet-stream")})
+    def post(path: str, data: bytes, name: str = "export.xlsx", form: dict | None = None):
+        """`form`: campi multipart aggiuntivi (es. `{"selected_ids": json.dumps([...])}`)."""
+        return client.post(path, files={"file": (name, data, "application/octet-stream")}, data=form or {})
 
     try:
         yield SimpleNamespace(client=client, Session=Session, engine=engine, post=post)

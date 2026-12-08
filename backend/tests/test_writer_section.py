@@ -498,7 +498,9 @@ class ContendedLock:
 
 
 @pytest.mark.parametrize("importer", ["my_finance", "master_sheet"])
-def test_merge_cannot_slip_between_the_import_reads_and_its_writes(wal, fake_backup, monkeypatch, importer):
+def test_merge_cannot_slip_between_the_import_reads_and_its_writes(
+    wal, fake_backup, fake_master_workbook, monkeypatch, importer
+):
     """L'import legge nome e famiglia di hash, il merge si completa, l'import scrive: senza
     sezione nascono un conto e un alias con lo stesso nome. Con la sezione il merge aspetta
     l'import (o viceversa) e lo stato finale e' coerente. Deterministico, senza `sleep`."""
@@ -519,6 +521,8 @@ def test_merge_cannot_slip_between_the_import_reads_and_its_writes(wal, fake_bac
     ]
     monkeypatch.setattr(imports_router, "parse_my_finance_xlsx", lambda _f: (list(rows), 0))
     monkeypatch.setattr(imports_router, "validate_my_finance_xlsx", lambda _f: [])  # parser finto: i byte non sono un xlsx
+    # EXEC 1 (ADR-0043): la fixture `fake_master_workbook` serve perche' il commit storico ora legge i fogli-anno
+    # (multi-foglio) e i byte caricati non sono un .xlsx: il workbook finto espone il solo foglio `2026`.
     monkeypatch.setattr(
         imports_router,
         "parse_master_sheet_xlsx",

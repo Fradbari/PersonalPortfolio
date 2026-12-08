@@ -49,7 +49,8 @@ POST /import/my-finance
 ```
 
 come upload multipart (campo `file`). Non serve nessun altro parametro: l'endpoint legge il
-file così com'è.
+file così com'è. Per scegliere solo alcune righe (campo facoltativo `selected_ids`) vedi «Selezione
+via API».
 
 **Cosa viene letto dal file**
 
@@ -113,6 +114,9 @@ portare nel sistema lo storico pregresso, a partire dall'anno impostato in «Ann
 storico» (Impostazioni, default 2026). Non è pensata per uso
 ricorrente come l'import mensile.
 
+Il file può avere un foglio per anno: vengono importati tutti i fogli il cui nome di 4 cifre è uguale
+o successivo al minimo, in un solo passaggio. Lo storico precedente al minimo non viene considerato.
+
 Trattandosi di dato finanziario storico e di un'operazione che, una volta confermata, **non
 si può annullare**, il flusso è sempre in due passi obbligatori: prima un'anteprima
 (dry-run) che non scrive nulla nel database reale, poi — solo dopo aver controllato il
@@ -126,20 +130,32 @@ POST /import/historical/dry-run
 
 Carica il file `.xlsx` del master sheet. Il file viene interpretato (righe categoria in
 colonna trasformate in singole transazioni, una per cella valorizzata) e fatto passare
-attraverso tutta la pipeline di importazione — incluso il controllo duplicati e la
-risoluzione categorie — ma su un **database temporaneo**, creato al volo e scartato subito
-dopo la richiesta. Il tuo database reale non viene toccato in nessun modo, anche se lanci
-questa chiamata più volte.
+attraverso la pipeline di importazione — incluso il controllo duplicati e la risoluzione
+categorie — leggendo il tuo database **in sola lettura**: il dry-run confronta le righe con
+quelle già presenti, ma non scrive nulla, anche se lanci questa chiamata più volte.
 
 Il report restituito contiene:
 
-- `would_import` — quante transazioni verrebbero effettivamente importate se confermassi.
+- `would_import` — quante transazioni verrebbero effettivamente importate se confermassi
+  (escluse quelle già presenti e i possibili doppioni da My Finance).
 - `skipped_duplicates` — quante risultano già presenti nel database reale (quindi verrebbero
   saltate anche al commit).
-- `skipped_rows` — l'elenco dettagliato delle righe del foglio scartate durante
+- `new_rows` — le righe nuove, cioè non ancora presenti.
+- `my_finance_overlaps` — i **possibili doppioni da My Finance**: righe nuove che coincidono con una
+  transazione già importata da My Finance. Per le spese la chiave è data (giorno), tipo e importo; per
+  le entrate anno, mese, tipo e importo (vedi «Possibili doppioni» più sotto). Sono riportati per foglio
+  e in totale (con `overlap_totals`). `selectable_rows` elenca tutte le righe nuove, con l'id da usare
+  per la selezione (vedi «Scegliere cosa importare» e «Selezione via API»).
+- `sheets` e `ignored_sheets` — il riepilogo per foglio-anno letto (righe, totali, nuove) e l'elenco
+  dei fogli-anno non importati, con il motivo: «anno precedente al minimo», «anno duplicato» (lo
+  stesso anno compare due volte nel file) o «formato non riconosciuto» (il foglio non si legge).
+  I fogli che non hanno un nome di 4 cifre (per esempio gli strumenti di compilazione) sono saltati
+  senza essere elencati.
+- `skipped_rows` — l'elenco dettagliato delle righe dei fogli scartate durante
   l'interpretazione, con il motivo per ciascuna (riga vuota, marcatore di mese, riga di
   totale/aggregato che non è una transazione, riga "Entrate" senza un mese deducibile, ecc.):
-  utile per verificare che nulla di importante sia stato escluso per errore.
+  utile per verificare che nulla di importante sia stato escluso per errore. Ogni riga indica il
+  foglio di provenienza (`sheet`).
 - `pending_categories` — le categorie del foglio storico non ancora mappate, che finirebbero
   in coda da risolvere.
 - `monthly_quadrature` — per ogni mese, il confronto tra la somma delle spese che verrebbero
@@ -173,6 +189,58 @@ stato del database (ad esempio un altro import intermedio).
 Anche qui vale la stessa protezione anti-duplicati dell'import mensile: se per qualsiasi
 motivo lanci il commit più di una volta (o hai già importato in parte quello stesso storico),
 le transazioni già presenti vengono riconosciute e saltate, senza creare doppioni.
+
+**Possibili doppioni (tra le due fonti)**
+
+I **possibili doppioni** sono righe nuove che coincidono con una transazione già importata
+dall'altra fonte. Il controllo funziona **in entrambe le direzioni**: sia il commit dello storico sia
+il commit di My Finance li riconoscono, quindi non c'è un ordine da rispettare.
+
+- Chiave per le **spese**: stessa data (giorno), tipo e importo.
+- Chiave per le **entrate**: stesso anno e mese, tipo e importo. Le entrate del master sheet sono
+  datate all'ultimo giorno del mese, mentre My Finance usa la data reale (esempio inventato: stipendio
+  del 27/03 in My Finance e «Entrate» del 31/03 nello storico): per questo il giorno non si confronta.
+
+Il commit dello storico **esclude** i possibili doppioni di default e li conta in
+`my_finance_overlaps_excluded`; il commit di My Finance fa lo stesso con quelli dal master sheet
+(`master_sheet_overlaps_excluded`). Se sai che non sono doppioni (per esempio due acquisti diversi
+dello stesso giorno e importo) puoi sceglierli nell'albero di selezione, oppure, via API, usare
+`selected_ids` (vedi sotto). Senza selezione, nello storico vale ancora `include_my_finance_overlaps=true`.
+
+La regola è un'approssimazione: può segnalare come doppioni acquisti diversi che coincidono per
+data (o per mese, nelle entrate) e importo, e può non riconoscerne alcuni veri. Verifica a mano i
+mesi in comune tra le due fonti.
+
+**Selezione via API**
+
+Il commit di entrambi gli import accetta il campo multipart facoltativo `selected_ids`: una stringa
+JSON con un array di id (quelli di `selectable_rows` del dry-run, o del Test My Finance). Esempio
+con segnaposto:
+
+```
+curl -F file=@<file>.xlsx -F 'selected_ids=["<id-1>","<id-2>"]' localhost:8000/import/historical/commit
+```
+
+- **Assente**: comportamento di default (My Finance: righe nuove meno i possibili doppioni; storico:
+  come sopra).
+- **`[]`**: 400 con «Nessuna transazione selezionata.»
+- **Stringa non JSON o non array di stringhe**: 400 con «Selezione non valida.»
+- **Presente e valida**: vengono scritte solo le righe nuove con un id selezionato, doppioni compresi;
+  `include_my_finance_overlaps` è ignorato.
+- **Limite di dimensione**: il campo `selected_ids` non può superare 1 MB (circa 15.000 id). Oltre
+  il limite la risposta è 400 con «Selezione troppo grande: importa un mese alla volta.». Un mese
+  alla volta (anche qualche centinaio di righe) sta sempre sotto il limite.
+
+Nella risposta del commit:
+
+- `ignored_ids` — gli id selezionati che non corrispondono a una riga nuova importabile (sconosciuti,
+  già presenti nel frattempo, o con suffisso `#n`); 0 senza selezione.
+- `not_selected` — quante righe nuove valide non sono state selezionate, quindi non sono state
+  scritte; 0 senza selezione.
+- `selected_overlaps_written` — quante delle righe scritte sono possibili doppioni, importati perché
+  selezionati.
+- `my_finance_overlaps_excluded` (storico) e `master_sheet_overlaps_excluded` (My Finance) — quanti
+  possibili doppioni sono stati esclusi e non scritti.
 
 ---
 
@@ -424,11 +492,18 @@ Il menu laterale ha otto voci. Ogni pagina ha qui sotto la sua sezione.
 Mostra i dati **live**, ricalcolati sul database a ogni apertura della pagina (non sulla replica di
 Metabase). Dall'alto verso il basso:
 
+- il selettore **«Ultimi 12 mesi» / «Tutto»** (scelta nell'indirizzo della pagina, `?period=all`):
+  con **«Tutto»** i pannelli coprono tutto lo storico fino al mese corrente e il **Cash flow** è
+  mostrato **per anno** (barre entrate e uscite affiancate, netto a linea); con 12 mesi resta mensile;
 - quattro schede riassuntive: **Entrate**, **Uscite**, **Netto**, **Tasso di risparmio**;
-- **Saldo cumulato**: entrate meno uscite, cumulate mese su mese, ultimi 12 mesi;
-- **Cash flow mensile**: entrate, uscite e netto di ogni mese, ultimi 12 mesi;
-- **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», ultimi 12 mesi;
-- **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, ultimi 12 mesi;
+- **Saldo cumulato**: entrate meno uscite, cumulate mese su mese; con «12 mesi» gli ultimi 12 mesi,
+  con «Tutto» dall'inizio dello storico;
+- **Cash flow**: entrate, uscite e netto. Con «12 mesi» è mensile (ultimi 12 mesi); con «Tutto» è
+  **per anno** (barre entrate e uscite affiancate, netto a linea). Un anno in corso è parziale;
+- **Spesa per categoria**: grafico a ciambella con le prime 6 categorie più «Altro», nella finestra
+  scelta nel selettore;
+- **Trend risparmio**: (entrate − uscite) / entrate per ogni mese, nella finestra scelta nel
+  selettore; resta mensile anche con «Tutto»;
 - **Confronto mese su mese**: spese per categoria dell'ultimo mese che ha transazioni contro il
   precedente (non il mese del calendario, quindi un mese ancora vuoto non svuota il pannello). È una
   **tabella**: Categoria · importo del mese corrente · importo del mese precedente (ognuno con una
@@ -478,28 +553,60 @@ chiaro sotto i pulsanti, mai come testo tecnico.
   un avviso, non un errore.
   1. Scegli il file e premi **«Test import»**: legge il file e mostra, senza scrivere nulla, mese,
      righe nuove, righe già presenti, righe scartate, spese ed entrate «nel file» e «che verrebbero
-     aggiunte» (due numeri distinti) e le categorie da associare. Se il file non va, «Test non
-     superato» elenca i motivi.
+     aggiunte» (due numeri distinti), i **possibili doppioni dal master sheet** (righe nuove che
+     coincidono con una transazione dello storico già importata: esclusi dalla selezione di default) e
+     le categorie da associare. Se il file non va, «Test non superato» elenca i motivi.
   2. **«Importa»** si abilita solo dopo un Test superato sullo stesso file (stessi byte; se scegli
-     un altro file il Test va rifatto) e se c'è almeno una riga nuova. Apre una conferma con mese,
-     righe, spese ed entrate nuove: «Annulla» o «Importa».
+     un altro file il Test va rifatto) e con almeno una riga selezionata (vedi «Scegliere cosa
+     importare»). Apre una conferma con mese, righe, spese ed entrate selezionate: «Annulla» o «Importa».
   3. Il Test è una **fotografia**: l'**import reale resta l'autorità**. Se nel frattempo cambiano i
      dati (per esempio unisci due conti), l'esito dell'import può differire dal Test.
-- **Import storico (master sheet)**. Requisiti: file `.xlsx` del master sheet, con il foglio
-  dell'anno di partenza dell'import (si cambia in «Impostazioni»), intestazioni in riga 1, marcatori
-  dei mesi, righe delle spese e righe «Totale %» per la quadratura.
+- **Import storico (master sheet)**. Requisiti: file `.xlsx` del master sheet, con un foglio
+  per anno (nome di 4 cifre, es. «2091»). Si importano tutti i fogli-anno uguali o successivi
+  all'«Anno minimo import storico» (Impostazioni), in un solo passaggio; quelli precedenti sono
+  elencati come ignorati nel report.
+  Intestazioni in riga 1, marcatori dei mesi, righe delle spese e righe «Totale %» per la quadratura.
   1. **«Dry-run»** mostra l'anteprima (periodo, righe, spese ed entrate, righe saltate, quadratura
      mensile in sezioni apribili) e non scrive nulla.
   2. **«Commit»** si abilita solo dopo un Dry-run superato sullo stesso file, e chiede una **conferma**
      con periodo, righe, spese ed entrate prima di scrivere. Per tornare indietro serve un restore da
      backup.
-  3. I **duplicati del Dry-run sono solo quelli interni al file**: il Dry-run lavora su un database
-     temporaneo e non vede le righe già presenti nei tuoi dati, che invece il Commit salta. Quindi
-     «righe valide nel file, senza duplicati interni» è un massimo: il Commit può scriverne meno. Per
-     lo stesso motivo le «categorie presenti nel file» includono anche categorie che hai già
-     associato.
+  3. Il Dry-run **legge i tuoi dati in sola lettura** (non scrive nulla) e mostra, per foglio e in
+     totale, le righe **nuove**, quelle **già presenti** e i **possibili doppioni da My Finance**
+     (chiave: data e importo per le spese; mese e importo per le entrate, vedi «Migrazione storico»).
+     I possibili doppioni sono **esclusi dalla selezione di default**; si possono scegliere uno per uno
+     (vedi «Scegliere cosa importare» qui sotto). Non serve un ordine fra le due fonti: il controllo
+     funziona in entrambe le direzioni. Le «categorie presenti nel file» includono anche categorie che
+     hai già associato.
 - Le due sezioni scrivono negli stessi dati: mentre una sta importando, i pulsanti dell'altra restano
   disabilitati.
+
+#### Scegliere cosa importare (selezione)
+
+Dopo il Test (My Finance) o il Dry-run (storico) compare sotto l'esito un **albero** Anno > Mese >
+Giorno > transazioni, con tutti i livelli chiusi (si aprono con il pulsante di apertura). Ogni livello
+ha una casella: spuntandola si selezionano tutte le transazioni che contiene; se ne è spuntata solo
+una parte la casella mostra «–» (stato misto).
+
+- **Default**: sono selezionate le righe nuove; i **possibili doppioni** (badge «possibile doppione»)
+  no. L'etichetta dice da dove vengono: «My Finance» nello storico, «master sheet» in My Finance.
+- **Scorciatoie**: «Tutto», «Solo spese», «Solo entrate» sostituiscono la selezione e **non includono
+  mai i possibili doppioni**; «Nessuna» la svuota. Spuntare invece un anno, un mese o un giorno
+  seleziona anche i doppioni che contiene: il contatore «doppioni selezionati» lo rende visibile.
+- **Contatori sempre visibili**: «Selezionate 12 di 15 transazioni», spese ed entrate con importo,
+  doppioni selezionati. Esempio inventato: marzo 2091 con 3 spese e 1 entrata; scegli «Solo spese» e
+  il riepilogo passa a «Selezionate 3 di 4».
+- **Import/Commit** resta disabilitato con selezione vuota; la conferma riporta righe, spese ed
+  entrate selezionate. Se alcune righe selezionate non risultano più importabili (per esempio già
+  presenti nel frattempo), l'esito lo segnala.
+- **Tastiera** (l'albero è un unico punto di Tab: Tab entra e esce):
+  - Freccia giù / Freccia su: nodo visibile successivo / precedente;
+  - Freccia destra: apre un gruppo (se è già aperto, va al primo figlio);
+  - Freccia sinistra: chiude un gruppo aperto (altrimenti va al genitore);
+  - Home / Fine: primo / ultimo nodo visibile;
+  - Spazio o Invio: spuntano il nodo, gruppo o transazione.
+
+  Il triangolo ▸ / ▾ di apertura si usa con il mouse. Le aree cliccabili sono alte almeno 24 px.
 
 ### Categorie pending (`/categorie-pending`)
 

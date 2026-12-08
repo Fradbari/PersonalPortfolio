@@ -71,7 +71,8 @@ def test_nuove_e_gia_presenti_su_db_seminato(import_env, make_my_finance_xlsx):
     assert import_env.post(REAL, make_my_finance_xlsx(spese=[spesa(1, 10.0), spesa(2, 20.0)])).status_code == 200
     data = make_my_finance_xlsx(spese=[spesa(1, 10.0), spesa(2, 20.0), spesa(3, 30.0)])
     body = import_env.post(DRY, data).json()
-    assert body["rows"] == {"valid": 3, "new": 1, "duplicates": 2, "invalid": 0}
+    assert body["rows"] == {"valid": 3, "new": 1, "duplicates": 2, "invalid": 0, "overlaps": 0, "would_import": 1}
+    assert [r["amount"] for r in body["selectable_rows"]] == [30.0]
     assert body["totals"] == {"expense": 60.0, "income": 0.0}
     assert body["new_totals"] == {"expense": 30.0, "income": 0.0}
 

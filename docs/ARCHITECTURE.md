@@ -464,6 +464,7 @@ mergiato e pushato su `origin/master`** (`37f93ac`). |
 | `debt-sweep` — rientro del debito tecnico (nessuna fase di roadmap) | ☑ fatto, mergiato (`c3e9283`), pushato e in produzione a `0007` (2026-10-24; §9 eseguita, verifica visiva ok) | Piano `docs/superpowers/plans/debt-sweep-plan.md`, ADR-0036 (logging) e ADR-0037 (`chat_sessions` AUTOINCREMENT). Subagent-driven-development, review dopo ogni task, review finale whole-branch con Opus 5.5. **T1** retention Drive: `trashed = false` + `_quote` condiviso (debito 9). **T2** logging: `LOG_LEVEL` (default INFO, fuori da `/settings`), pavimento WARNING su 8 nomi di terze parti verificati nell'immagine, fallback con warning, `logger.info` col conteggio del rebuild FTS (prima nell'app non esisteva alcun `logger.info`) (debito 4). **T3** hook pre-commit: process substitution al posto della pipe, SIGPIPE riprodotto su Git Bash (debito 10). **T4** script OAuth: pre-check directory, guardia `--out`=`--client-secrets`, timeout 300 s misurato con `time.monotonic()`, `google-auth-httplib2==0.2.0` verificata in venv di scratch (debito 11). **T5** revision `0007` (`chat_sessions` con `sqlite_autoincrement`, id mai riusati; deroga a `batch_alter_table` solo su quella tabella) + FK governate in `alembic/env.py` (OFF fuori transazione con rilettura ed errore esplicito, `foreign_key_check`, stato del chiamante ripristinato) + guardia sulla tabella temporanea residua (debito 8). **T6-T9** frontend: dialog accessibile (focus iniziale, Escape, trap con sentinelle, focus restore), errore di rete in italiano, `/insights` che degrada solo "Saldo per conto", proxy Vite sul pathname + `PP_PROXY_TARGET` (debiti 1, 2, 3, 6). **Fix da CP2** (verifica visiva dell'utente): dialog entro la viewport, riepilogo leggibile in Backup al posto del JSON con `main` a `min-w-0`, scrollbar a tema + `color-scheme`. Suite **447 verdi + 2 skip**, `alembic heads` = `0007`, `app.version` `0.1.0-phase14.1` (`phase` `"14"`). Prova generale di `0007` su copia del DB vivo nello stack `pp-debt`: integrity ok, `foreign_key_check` vuoto, conteggi invariati. Terza eccezione al gate "test preesistenti invariati" con ok dell'utente: `migrations_applied` 4→5 in `test_backup_router.py`. |
 | `data-ops` — Blocco 1 della roadmap F8-F14 bis (nessuna fase di roadmap) | ☑ fatto, mergiato in `master` (`fb913e5`, 2026-11-29, pushato) e in produzione a `0008` / `0.1.0-phase14.2` (§9 eseguita senza KO) | Piano `docs/superpowers/plans/data-ops-plan.md` (§12 "Esito"), ADR-0038 e ADR-0039 `Accepted`. Subagent-driven-development, review dopo ogni task, review finale whole-branch con Opus (`Agent`, `model: "opus"`). **T1** `app/maintenance.py` (backup preventivo locale senza Drive né retention, refresh replica best-effort). **T2/T4b** revision `0008` (`account_aliases` + 4 trigger di esclusione nome-alias su `accounts`/`account_aliases`, ADR-0039 p.2; numero da fissare al merge, R-11/R-12). **T3** dedup per famiglia di hash (l'importer e `POST /transactions` confrontano l'hash base; `hash_dedup` mai riscritto, ADR-0005/0028). **T4** `GET /accounts/overview`, `POST /accounts/{id}/merge`, `DELETE /accounts/{id}`. **T4b** sezione di scrittura serializzata `maintenance.writer`/`exclusive` (un solo `threading.Lock` di processo, ADR-0038 p.6; guardia sul `Dockerfile` contro `--workers`). **T4c** istante dei turni di chat indipendente dalla risoluzione dell'orologio. **T5** `GET/DELETE /data/months/{ym}` (anteprima + `expected_count`, 409 con conteggi aggiornati). **T6** `POST /data/reset` con `confirm_text == "AZZERA"` (conserva conti, `display_name`, alias, settings e chat; mai `alembic_version` né `sqlite_sequence`). **T7** refresh della replica dopo la cancellazione di chat (**debito 7 chiuso**). **T8** regola 7 estesa ai path interni in `/backup` e `/health` (**debito 15 chiuso**, ADR-0038 p.9). **T9** restore di un backup a `0007` (applica la `0008`). **T10** proxy Vite `/data` + test contro le collisioni con `SPA_ROUTES`. **T10b** nove minor dei rinvii delle review. **T11-T13** frontend: `/conti` con unisci/elimina, "Zona pericolosa" in `/backup-restore` (mese con anteprima, azzeramento con `AZZERA`), riquadro 409 ed errore in vista nel form "Nuova transazione" a 375 px (**debito 12 chiuso**). **CP1 e CP2** superati sullo stack separato `pp-dataops` (8001, copia scratch del DB vivo). Ritocchi di CP2 (D1-D3, R-56..R-58): riepilogo del restore leggibile, pulsanti dei dialog con `Button`, etichette dell'anteprima in italiano. Suite **692 verdi + 2 skip**, `alembic heads` = `0008`, `phase` `"14"` / `app.version` `0.1.0-phase14.2`. Nessun tool AI nuovo. Guida utente: `docs/USER_GUIDE.md` ("Operazioni sui dati", R-30). |
 | `ai-chat-ux` — Blocco 2 della roadmap F8-F14 bis (nessuna fase di roadmap) | ☑ chiuso sul branch `ai-chat-ux`, in attesa di merge | Piano `docs/superpowers/plans/ai-chat-ux-plan.md` (Registro R-01..R-62 senza voci aperte), ADR-0040 `Accepted` (rettifiche p.8-13). Nessuna revision, nessun tool AI nuovo. **T1-T5** backend: fuso `timezone` in `/settings` (`services/clock.py`), data e giorno nel prompt, cap delle chiamate con risposta finale mai vuota, filtro `category` condiviso in `services/insights.py`, "oggi" dei pannelli nel fuso dell'utente. **T6-T8b** pagina `/assistente-ai`: attesa visibile con frasi per soglia, indicatore in sidebar, ogni domanda finisce con un esito visibile, traccia dei tool in `<details>`. **T8c** un solo tentativo per chiamata, scadenza globale 150 s, messaggi 503/504 fissi. **T8d-T8f-ter** modello selezionabile (`ai_model`, ottava chiave di `/settings`), "Automatico" con catena di ripiego, elenco da `models.list` e "Verifica modelli" (esiti in un file, scrittura atomica, una verifica alla volta). Suite **1080 verdi + 2 skip**, `alembic heads` = `0008`, `phase` `"14"` / `app.version` `0.1.0-phase14.3`. Guida utente: `docs/USER_GUIDE.md` (sezione assistente AI). |
+| `storico-anni-dashboard` — Blocco 14.5 (nessuna fase di roadmap) | ☑ chiuso sul branch `storico-anni-dashboard`, in attesa di merge (non mergiato, non pushato) | Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md` (registro dei rinvii con esiti EXEC 5), ADR-0043 `Proposed` (passaggio ad `Accepted` da valutare al merge). Import storico su tutti i fogli-anno `>= import_min_year` (campi additivi `sheets`/`ignored_sheets`, un `ImportBatch` per file); selezione delle transazioni da importare (albero Anno > Mese > Giorno, `selected_ids`) nei due import; doppioni tra le due fonti rilevati in entrambi gli ordini (solo avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto» nell'URL e cash flow annuale con «Tutto». **D2 chiusa**, **debito 19 chiuso** (T5). Nessuna revision: `alembic heads` = `0008`. `app.version` `0.1.0-phase14.5`, `phase` `"14"`; **1217 test + 2 skip**. Produzione ancora a `0008` / `0.1.0-phase14.4`: da ricostruire solo nella sessione di merge, su istruzione dell'utente. |
 
 Legenda: ☐ da fare · ◐ in corso · ☑ fatto/verificato.
 
@@ -590,11 +591,14 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     ambiente locale (non nominato per policy). Mitigazione: `docker compose down` prima di ogni
     operazione sul DB (restore, ricostruzione, copia, archiviazione) per fermare le scritture sui
     file `-wal`/`-shm` mentre il client di sincronizzazione li legge. Nessun'altra azione prevista.
-19. **ADR-0015 contiene dati reali (regola 9)** — segnalato dalla review finale di `ux-import-dashboard`:
-    nel testo dell'ADR compaiono categorie e un nome di file reali, in un repository pubblico. **Aperto,
-    da correggere in una sessione dedicata** (sostituire con segnaposto `<categoria>` / `<file-backup>`;
-    valutare se serve riscrivere la storia già pubblicata, come per il filter-repo del 2026-12-06).
-    Di proposito qui non si citano i valori.
+19. **ADR-0015 conteneva dati reali (regola 9) — CHIUSO nel blocco `storico-anni-dashboard` (T5)**,
+    segnalato dalla review finale di `ux-import-dashboard`: nome di file, nomi di fogli, anni, conteggi e
+    categorie reali nel testo dell'ADR. Sostituiti con segnaposto (`<file-backup>`, `<anno>`, `<min>`,
+    `<conteggio>`, `<categoria>`, `<foglio>`, `<file-export>`) nella **versione corrente** di ADR-0015, nel
+    contesto di ADR-0012 e ADR-0013 e nella docstring di `master_sheet_parser.py`; scansione con la denylist
+    locale (solo file e numeri di riga) senza corrispondenze. **La storia già pubblicata non è stata
+    riscritta** (decisione dell'utente): i valori restano nei commit precedenti. Di proposito qui non si
+    citano i valori.
 
 Non è debito: `/impostazioni` con `-1` su `ai_history_max_turns` è bloccato dal fumetto di validazione
 nativa del browser (`min=0`); il backend rifiuta comunque il valore. Accettato dall'utente.
@@ -650,20 +654,21 @@ STATO
   `/settings`; "Automatico" con catena di ripiego) con elenco da Google e "Verifica modelli" a un clic,
   traccia dei tool chiusa, risposta mai vuota al cap. Piano
   `docs/superpowers/plans/ai-chat-ux-plan.md`.
-- Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato; il
-  branch `ux-import-dashboard` resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4** (a stack fermo:
-  conteggi invariati prima/dopo, integrity_check ok, FK check vuoto, RestartCount 0; backup in
-  data/archive/<file-backup>, da non cancellare; immagine `personalportfolio-backend:pre-phase14.4`
-  conservata, insieme a `:pre-phase14.3` e `:pre-0008`).
-  T1-T9, CP1 e CP2 superati (CP2 anche con un export My Finance reale e il master sheet reale),
-  review finale Opus fatta; **1115 test + 2 skip**, `alembic heads` = `0008`, `app.version`
-  `0.1.0-phase14.4`, `phase` `"14"`, nessuna revision, nessuna dipendenza nuova. Nuovo:
-  `POST /import/my-finance/dry-run` (sola lettura sul DB vivo, ADR-0042), `validate_my_finance_xlsx`
-  (400 chiaro anche nell'import reale), campi additivi nel dry-run storico, Import con Test/Dry-run,
-  conferma e errori in chiaro, confronto mese su mese a tabella, `--destructive` light a norma.
-  **Debito 14 chiuso.** **D2 aperta**: il dry-run storico vede solo i duplicati interni al file, non
-  le righe già presenti nel DB (ADR-0042 p.11, da decidere). ADR-0042 resta `Proposed`. Piano
-  `docs/superpowers/plans/ux-import-dashboard-plan.md`. Prossimo: Blocco 3 `metabase-optional` (14.5).
+- Blocco `storico-anni-dashboard` (14.5): **CHIUSO sul branch `storico-anni-dashboard`, IN ATTESA DI MERGE**
+  (non mergiato, non pushato). Produzione ancora a 0008 / 0.1.0-phase14.4: da ricostruire solo nella sessione
+  di merge, su istruzione dell'utente (procedura di backup e immagine di sicurezza da definire in quella sessione). `app.version` `0.1.0-phase14.5`, `phase` `"14"`, nessuna revision,
+  `alembic heads` = `0008`; **1217 test + 2 skip**. Contenuto: import storico su tutti i fogli-anno
+  `>= import_min_year` (campi additivi `sheets`, `ignored_sheets`, `skipped_rows[].sheet`); selezione per
+  transazione nei due import (`selected_ids`, `ignored_ids`, `not_selected`, albero con tastiera ARIA); doppioni
+  tra fonti in entrambi gli ordini (solo avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto»
+  nell'URL e cash flow annuale con «Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB vivo);
+  **debito 19 chiuso** (T5). ADR-0043 resta `Proposed`: passaggio ad `Accepted` da valutare nella sessione di
+  merge, dopo la prova da tastiera dell'utente. Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md`.
+  Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
+- Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato**; il
+  branch resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4 (conteggi invariati, backup in
+  data/archive/<file-backup>, immagine `:pre-phase14.4` conservata). 1115 test + 2 skip; debito 14 chiuso;
+  ADR-0042 `Proposed`. Piano `docs/superpowers/plans/ux-import-dashboard-plan.md`.
 - `backup_retention` in produzione = 3: i backup preventivi delle operazioni distruttive (unione,
   eliminazione, cancellazione mese, azzeramento) contano in quel numero e ruotano. Per tenere un
   backup oltre la retention va copiato in data/archive/.
@@ -684,7 +689,7 @@ STATO
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);
-  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (mergiato); 19 (ADR-0015 con dati reali, regola 9) aperto; 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
+  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (mergiato); 19 (ADR-0015 con dati reali, regola 9) chiuso dal blocco storico-anni-dashboard (T5); 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)

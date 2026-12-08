@@ -1,4 +1,4 @@
-# Piano `metabase-optional` — Blocco 3: Metabase opzionale, spenta di default
+# Piano `metabase-optional` — Blocco 3 (14.6): Metabase opzionale, spenta di default
 
 - Branch: `metabase-optional`, da `master` (consigliato dopo il merge del Blocco 1; indipendente dal
   Blocco 2)

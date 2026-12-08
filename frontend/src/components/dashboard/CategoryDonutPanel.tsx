@@ -16,9 +16,9 @@ interface CategoryDonutSlice {
   total: number
 }
 
-export function CategoryDonutPanel({ data }: { data: CategoryDonutSlice[] }) {
+export function CategoryDonutPanel({ data, windowLabel }: { data: CategoryDonutSlice[]; windowLabel: string }) {
   return (
-    <DashboardPanel title="Spesa per categoria" subtitle="Top 6 categorie + Altro · ultimi 12 mesi">
+    <DashboardPanel title="Spesa per categoria" subtitle={`Top 6 categorie + Altro · ${windowLabel}`}>
       {data.length === 0 ? (
         <EmptyState />
       ) : (
