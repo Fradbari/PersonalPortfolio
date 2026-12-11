@@ -12,7 +12,7 @@ automatico e predisposizione AI. **One-click** Docker (Windows ora, Raspberry ar
 ## Stack
 - Backend: Python 3.12 + FastAPI (ETL: pandas/openpyxl). Unico writer sul DB.
 - Storage: SQLite in **WAL mode** (`data/portfolio.db`). Migrazioni: **Alembic**.
-- Dashboard: Metabase (Fase 3) su **replica read-only** atomica; affiancata da UI React (Fase 5, container singolo servito da FastAPI).
+- Dashboard: Metabase (Fase 3, **opzionale, spenta di default**; si accende con `docker compose --profile metabase up -d`) su **replica read-only** atomica; affiancata da UI React (Fase 5, container singolo servito da FastAPI).
 - Backup: OAuth utente Google Drive (scope `drive.file`, ADR-0035) + locale (Fase 4).
 - Infra: `docker-compose.yml`, volumi persistenti, secrets a runtime.
 
@@ -211,8 +211,10 @@ Attivarli quando parte la fase relativa. Collegati alla skill superpower general
 
 ## Comandi
 ```bash
-# Avvio one-click
+# Avvio one-click (solo backend)
 docker compose up -d
+# Metabase: opzionale, spenta di default; si accende con il profilo
+docker compose --profile metabase up -d
 # Health backend
 curl http://localhost:8000/health
 # Migrazioni (dentro backend/)
