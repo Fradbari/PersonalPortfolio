@@ -667,6 +667,12 @@ STATO
   nell'URL e cash flow annuale con «Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB vivo);
   **debito 19 chiuso** (T5). ADR-0043 `Accepted` (2026-12-08). Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md`.
   Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
+- Blocco `metabase-optional` (14.6): **chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
+  produzione ancora a 0.1.0-phase14.5 con pp-metabase attivo). `profiles: ["metabase"]` sul servizio, documentazione
+  attiva allineata, nessuna modifica a backend/schema/version; **1217 test + 2 skip**, `alembic heads` = `0008`;
+  ADR-0041 `Accepted`. Dopo il merge: `stop` + `rm -f` di pp-metabase con `--profile metabase` subito, prima di
+  qualunque rebuild (senza profilo `stop`/`down` non la ferma). Prossimo: `finanza-obiettivi` (14.7), branch già su
+  origin con il solo piano.
 - Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato**; il
   branch resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4 (storica, superata dalla 14.5; conteggi invariati, backup in
   data/archive/<file-backup>, immagine `:pre-phase14.4` conservata). 1115 test + 2 skip; debito 14 chiuso;

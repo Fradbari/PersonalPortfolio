@@ -46,6 +46,11 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
+**Blocco `metabase-optional` (14.6) chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
+produzione ancora a `0.1.0-phase14.5`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
+schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Prossimo: `finanza-obiettivi`
+(14.7), branch già su origin con il solo piano.
+
 **Blocco `storico-anni-dashboard` (14.5) MERGIATO su `master` (`dc3c838`, merge `--no-ff`, 2026-12-08) e pushato su
 `origin/master`** (il branch `storico-anni-dashboard` resta solo locale); **produzione ricostruita a `0008` / `0.1.0-phase14.5`**
 (`phase` `"14"`, conteggi invariati <conteggio>, integrity_check ok, FK check vuoto; backup in `data/archive/<file-backup>`;
