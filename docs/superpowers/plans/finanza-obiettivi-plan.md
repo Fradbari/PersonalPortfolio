@@ -684,6 +684,10 @@ produzione a `0009` solo su istruzione dell'utente.
 Più l'aggiornamento di versione in `test_health_version.py` (T14), atteso a ogni blocco.
 
 ## Registro rinvii
+Minor della review S1 (nessun Critical/Important): (1) `test_backup_router.py` commento della catena migration ferma a 0008,
+manca 0009; (2) `test_clock.py` commento «le altre sei chiavi non hanno `validate`» da aggiornare con le due chiavi Finanza;
+(3) `test_settings_service.py` test `..._the_eight_expected_keys` da rinominare in `..._ten_...`; (4) `services/settings.py`
+`_coerce` di una lista letta dal DB non verifica che gli elementi siano `str` (valore alterato a mano).
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
