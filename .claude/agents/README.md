@@ -36,6 +36,20 @@ Layer AI: adapter provider-agnostico (unico adapter Gemini), tool registry read-
 **Fasi**: F6, F14. **Vincoli**: **mai** scrittura sul DB da parte del modello — nessun tool di scrittura, mai
 (ADR-0023); la persistenza è scritta dal router, mai da un tool (ADR-0032).
 
+## finance-agent.md
+Pagina `/finanza`, perimetro Finance, contributo al risparmio, PAC, proiezioni deterministiche, payload AI (regole R1-R9 e formula D2 del piano `finanza-obiettivi`).
+**Modello**: sonnet. **Vincoli**: solo fixture inventate (regola 9); nessun consiglio su prodotti; AI solo commento, mai scritture sul DB.
+
+## docs-agent.md
+Documenti, ADR, registro, fixture e testi meccanici.
+**Modello**: haiku. **Vincoli**: solo segnaposto (regola 9); per il totale dei risparmi solo «saldo cumulato»; nessun codice applicativo.
+
+## review-agent.md
+Review in sola lettura di un diff salvato in scratch: Critical/Important/Minor con file:riga.
+**Modello**: opus. **Vincoli**: non modifica nulla; verifica i numeri di riga con Grep; controlla regole 1-9 di CLAUDE.md e i contratti del piano.
+
+Nota: nessun agente ha Bash: i comandi li esegue il thread principale.
+
 ## Blocchi roadmap F8-F14
 
 | Blocco | Branch | Fasi | Agenti |

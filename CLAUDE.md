@@ -208,6 +208,11 @@ Attivarli quando parte la fase relativa. Collegati alla skill superpower general
   ADR-0023). Esteso a F14: persistenza conversazioni, finestra di contesto troncata **nell'adapter**,
   endpoint sessioni. **Il modello non deve mai poter scrivere sul DB**: la persistenza è scritta dal
   router, mai da un tool.
+- **finance-agent** — pagina `/finanza`, perimetro Finance, contributo al risparmio, PAC, proiezioni
+  deterministiche, payload AI (regole R1-R9 e formula D2 nel piano `finanza-obiettivi`).
+- **docs-agent** — documenti, ADR, registro, fixture e testi meccanici (modello Haiku).
+- **review-agent** — review in sola lettura di un diff salvato in scratch, Critical/Important/Minor con file:riga.
+- Nota: nessun agente ha Bash: i comandi li esegue il thread principale.
 
 ## Comandi
 ```bash
