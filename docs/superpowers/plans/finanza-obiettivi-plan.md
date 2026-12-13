@@ -43,7 +43,8 @@ obiettivi (revision `0009`), calcoli deterministici nel backend e un percorso AI
   KPI e grafico mostrano separati **versamenti Finance −**, **entrate Finance +** e **contributo**.
 - **D3** Un solo avanzamento condiviso da tutti gli obiettivi, nessuna allocazione.
 - **D5** Debito 13 dentro il blocco: sidebar a scomparsa sotto `md`.
-- **D6** Prima 14.6 `metabase-optional`, poi questo blocco (14.7). Revision `0009` invariata.
+- **D6** Prima 14.6 `metabase-optional`, poi questo blocco (14.7). Revision `0009` invariata. Il branch è
+  pubblicato: niente rebase; finché il 14.6 non è su `master` si lavora da `33723c3`, poi `git merge master`.
 - **D7** Nessuno storno: le correzioni si fanno modificando o eliminando la transazione (regole attuali).
 - **D8** Il rendimento del simulatore PAC lo inserisce **sempre** l'utente (default 0): mai stimato da
   backend o AI.
@@ -230,8 +231,10 @@ risparmi usa l'espressione 'saldo cumulato'.
 ---
 
 ## Avvio di ogni sessione (thread principale)
-**Solo in S1, obbligatorio**: se `master` contiene il merge della 14.6 **e** `finanza-obiettivi` ha solo
-il commit del piano, mai pushato → `git rebase master`. Altrimenti **STOP** e chiedere all'utente.
+Il branch `finanza-obiettivi` è pubblicato su origin: **niente rebase e niente force push**, mai.
+Il 14.6 non è ancora su `master`: finché non lo è, si lavora dalla base `33723c3`. Quando il 14.6 sarà
+mergiato, a inizio sessione si fa `git merge master` dentro `finanza-obiettivi` (mai rebase). Prima del
+merge finale del 14.7, `master` deve contenere il 14.6.
 Precondizioni a ogni avvio (se una fallisce: STOP):
 - `alembic heads` = `0008` in S1 (da S2 in poi `0009`, una sola riga);
 - `pytest backend/tests -q` = numero di `master` in S1 (riportarlo nel report), poi numero della
