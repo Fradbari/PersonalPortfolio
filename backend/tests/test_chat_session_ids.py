@@ -393,7 +393,7 @@ def test_restore_path_upgrade_schema_to_head_on_scratch_db(tmp_path, monkeypatch
     # env.py esegue `from sqlalchemy import engine_from_config` a ogni esecuzione
     monkeypatch.setattr(sqlalchemy, "engine_from_config", _spy)
 
-    assert upgrade_schema_to_head() == 2
+    assert upgrade_schema_to_head() == 3
 
     assert urls == [_url(db_path)]
     conn = sqlite3.connect(db_path)

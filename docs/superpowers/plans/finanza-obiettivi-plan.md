@@ -678,6 +678,9 @@ produzione a `0009` solo su istruzione dell'utente.
 1. Test che contano le chiavi di `WHITELIST`: 8 → 10 (T3).
 2. `test_data_reset.py`: elenco delle tabelle conservate + `savings_goals` (T4).
 3. `test_clock.py`: assert sulle chiavi con `validate` + le due chiavi Finanza (T3).
+4. **Emersa in T2, non prevista dalla scheda** (effetto di ogni nuova head, +1 migration): `test_backup_router.py`
+   (`migrations_applied` 6→7 e 1→2), `test_chat_session_ids.py` (`upgrade_schema_to_head()` 2→3),
+   `test_account_aliases_schema.py` (`_base_revision()` ora parte da 0008, non più dalla head).
 Più l'aggiornamento di versione in `test_health_version.py` (T14), atteso a ogni blocco.
 
 ## Registro rinvii

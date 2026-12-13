@@ -86,10 +86,10 @@ def test_alembic_chain_has_a_single_head():
 
 
 def _base_revision() -> str:
-    """Target del downgrade: `down_revision` della head, letto dallo script (mai scritto a mano:
-    il numero si fissa al merge)."""
+    """Target del downgrade: `down_revision` della revision 0008 (account_aliases), letto dallo
+    script. Non più la head: dalla 0009 in poi la head è successiva ad account_aliases."""
     script = _script()
-    base = script.get_revision(script.get_current_head()).down_revision
+    base = script.get_revision("0008").down_revision
     assert isinstance(base, str)  # catena lineare: un solo genitore
     return base
 
