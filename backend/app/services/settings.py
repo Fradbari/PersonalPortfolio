@@ -19,6 +19,7 @@ consumatore — verra' letto dall'adapter AI solo con la persistenza chat di F14
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -61,6 +62,29 @@ def validate_ai_model(name: object) -> str:
     if name != AUTO_MODEL and name not in model_checks.allowed_models(MODEL_ALLOWLIST):
         raise ValueError(_UNLISTED_AI_MODEL_MESSAGE)
     return name
+
+
+FINANCE_OVERLAP_MESSAGE = "Una categoria non può stare in entrambe le liste Finanza."
+_INVALID_CATEGORY_LIST_MESSAGE = "Elenco categorie non valido."
+_MAX_CATEGORIES = 50
+FINANCE_INCOME_KEY = "finance_income_categories"
+FINANCE_EXPENSE_KEY = "finance_expense_categories"
+
+
+def validate_category_list(value: object) -> list[str]:
+    """Normalizza un elenco di categorie Finanza: solo lista di stringhe; `strip()`, scarta le
+    vuote, dedup mantenendo l'ordine, max 50 voci. Nessun controllo di esistenza della categoria.
+    `ValueError` con messaggio fisso (mai il valore ricevuto) altrimenti."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError(_INVALID_CATEGORY_LIST_MESSAGE)
+    cleaned: list[str] = []
+    for item in value:
+        item = item.strip()
+        if item and item not in cleaned:
+            cleaned.append(item)
+    if len(cleaned) > _MAX_CATEGORIES:
+        raise ValueError(_INVALID_CATEGORY_LIST_MESSAGE)
+    return cleaned
 
 
 WHITELIST: dict[str, dict[str, Any]] = {
@@ -114,6 +138,20 @@ WHITELIST: dict[str, dict[str, Any]] = {
         "applies_when": "immediato, dalla domanda successiva",
         "validate": validate_ai_model,
     },
+    FINANCE_INCOME_KEY: {
+        "type": list,
+        "default": [],
+        "env_attr": None,
+        "applies_when": "immediato",
+        "validate": validate_category_list,
+    },
+    FINANCE_EXPENSE_KEY: {
+        "type": list,
+        "default": [],
+        "env_attr": None,
+        "applies_when": "immediato",
+        "validate": validate_category_list,
+    },
 }
 
 BLACKLIST: frozenset[str] = frozenset(
@@ -127,6 +165,15 @@ def _coerce(value: Any, type_: type) -> Any:
     il caso bool va gestito esplicitamente invece di chiamare `type_(value)`."""
     if value is None:
         return None
+    if type_ is list:
+        # Lista di stringhe persistita come JSON; un valore illeggibile vale lista vuota.
+        if isinstance(value, list):
+            return list(value)
+        try:
+            loaded = json.loads(value)
+        except (TypeError, ValueError):
+            return []
+        return loaded if isinstance(loaded, list) else []
     if type_ is bool:
         if isinstance(value, bool):
             return value
@@ -142,6 +189,8 @@ def _to_storage_string(value: Any) -> str | None:
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, list):
+        return json.dumps(value, ensure_ascii=False)
     return str(value)
 
 
@@ -187,14 +236,30 @@ def set_values(session: Session, mapping: dict[str, Any]) -> None:
     # Validazione di TUTTE le chiavi prima di toccare la sessione: un valore non valido
     # (ValueError, messaggio fisso senza il valore) non lascia nulla di scritto, qualunque
     # sia la posizione della chiave nel mapping.
+    # Le chiavi di tipo lista vengono scritte nella forma normalizzata restituita da `validate`;
+    # per le altre il valore grezzo resta quello del chiamante (comportamento invariato).
+    normalized: dict[str, Any] = dict(mapping)
     for key, value in mapping.items():
         validate = WHITELIST[key].get("validate")
         if validate is not None:
-            validate(value)
+            result = validate(value)
+            if WHITELIST[key]["type"] is list:
+                normalized[key] = result
+
+    # Validazione incrociata Finanza: merge con i valori effettivi (anche quelli salvati).
+    if FINANCE_INCOME_KEY in normalized or FINANCE_EXPENSE_KEY in normalized:
+        income = normalized.get(FINANCE_INCOME_KEY)
+        if income is None:
+            income = get_effective(FINANCE_INCOME_KEY, session=session)[0]
+        expense = normalized.get(FINANCE_EXPENSE_KEY)
+        if expense is None:
+            expense = get_effective(FINANCE_EXPENSE_KEY, session=session)[0]
+        if set(income) & set(expense):
+            raise ValueError(FINANCE_OVERLAP_MESSAGE)
 
     try:
         now = datetime.utcnow()
-        for key, value in mapping.items():
+        for key, value in normalized.items():
             type_ = WHITELIST[key]["type"]
             str_value = _to_storage_string(_coerce(value, type_))
             row = session.get(Settings, key)

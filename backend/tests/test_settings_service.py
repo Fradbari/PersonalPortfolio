@@ -32,6 +32,8 @@ def test_whitelist_has_exactly_the_eight_expected_keys():
         "backup_on_startup",
         "timezone",
         "ai_model",
+        "finance_income_categories",
+        "finance_expense_categories",
     }
 
 
