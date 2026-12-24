@@ -569,6 +569,7 @@ export function Backup() {
                   <li>alias</li>
                   <li>impostazioni</li>
                   <li>chat</li>
+                  <li>obiettivi di risparmio</li>
                 </ul>
               </div>
               <div className="flex flex-col gap-1">

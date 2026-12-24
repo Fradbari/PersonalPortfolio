@@ -236,7 +236,7 @@ def test_restore_runs_migrations_and_reports_applied(tmp_path, monkeypatch):
     body = resp.json()
     # 0002 -> head = 0003, 0004, 0005, 0006, 0007, 0008 (catena lineare corrente). Se una migration futura
     # venisse aggiunta, questo valore cambia: e' un segnale voluto, non un test fragile.
-    assert body["migrations_applied"] == 6
+    assert body["migrations_applied"] == 7
     assert "schema_note" in body
 
     live_db_path = tmp_path / "live.db"
@@ -278,6 +278,31 @@ def test_restore_from_0005_backup_creates_empty_chat_tables(tmp_path, monkeypatc
         assert conn.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM transactions WHERE hash_dedup='hbackup'").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_restore_from_0008_creates_empty_goals(tmp_path, monkeypatch):
+    """Backup a 0008 (pre-finanza-obiettivi) restaurato -> head 0009: `savings_goals` esiste, vuota."""
+    client, _engine = _build_test_app(tmp_path, monkeypatch)
+    backup_dir = tmp_path / "backups"
+    filename = _make_backup_at_revision(backup_dir, "0008", "20200104_000000")
+    bconn = sqlite3.connect(backup_dir / filename)
+    try:
+        assert bconn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'savings_goals'"
+        ).fetchone()[0] == 0
+    finally:
+        bconn.close()
+
+    resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
+
+    assert resp.status_code == 200
+    assert resp.json()["migrations_applied"] == 1
+    conn = sqlite3.connect(tmp_path / "live.db")
+    try:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0009"
+        assert conn.execute("SELECT COUNT(*) FROM savings_goals").fetchone()[0] == 0
     finally:
         conn.close()
 
@@ -554,7 +579,7 @@ def test_restore_from_0007_backup_applies_account_aliases_migration(tmp_path, mo
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body["migrations_applied"] == 1
+    assert body["migrations_applied"] == 2  # 0008 account_aliases + 0009 savings_goals
     assert "schema_note" in body
 
     conn = sqlite3.connect(tmp_path / "live.db")

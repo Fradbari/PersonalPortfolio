@@ -41,7 +41,7 @@ RESET_CONFIRM_TEXT = "AZZERA"
 
 # Tabelle dell'azzeramento, FIGLI PRIMA DEI PADRI (ADR-0038 p.2): `transactions` punta a
 # `import_batches` e a `categories`, `category_map` punta a `categories`. `accounts`,
-# `account_aliases`, `settings`, `chat_sessions` e `chat_messages` NON ci sono: restano. Nessun DDL,
+# `account_aliases`, `settings`, `chat_sessions`, `chat_messages` e `savings_goals` NON ci sono: restano. Nessun DDL,
 # nessuna scrittura su `sqlite_sequence` ne' su `alembic_version`: solo `DELETE` sulle righe.
 RESET_TABLES = (
     ("transactions", Transaction),

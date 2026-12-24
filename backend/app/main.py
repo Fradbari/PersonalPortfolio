@@ -16,7 +16,7 @@ from app.config import settings
 from app.db import engine
 from app.drive import redact
 from app.logging_config import configure_logging
-from app.routers import accounts, ai, backup, categories, data, imports, insights, settings as settings_router, transactions
+from app.routers import accounts, ai, backup, categories, data, finance, imports, insights, settings as settings_router, transactions
 from app.services.search import fts_available, rebuild_fts_index, sqlite_has_fts5
 from app.services.settings import get_effective
 
@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.5", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.7", lifespan=lifespan)
 
 FORM_PART_TOO_LARGE_DETAIL = "Selezione troppo grande: importa un mese alla volta."
 
@@ -114,6 +114,7 @@ app.include_router(data.router)
 app.include_router(insights.router)
 app.include_router(ai.router)
 app.include_router(settings_router.router)
+app.include_router(finance.router)
 
 
 @app.get("/health")
@@ -136,6 +137,7 @@ SPA_ROUTES = frozenset(
         "/import",
         "/categorie-pending",
         "/conti",
+        "/finanza",
         "/backup-restore",
         "/assistente-ai",
         "/impostazioni",

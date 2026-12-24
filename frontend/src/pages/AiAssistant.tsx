@@ -194,7 +194,7 @@ function ToolTrace({ tools }: { tools: ToolCall[] }) {
           <li key={i} className="rounded border px-3 py-2 text-xs">
             <div className="font-mono font-semibold">{tc.name}</div>
             <div className="mt-1 text-muted-foreground">
-              args: <code>{JSON.stringify(tc.args)}</code>
+              args: <code className="break-all">{JSON.stringify(tc.args)}</code>
             </div>
             <div className="mt-1">{tc.result_summary}</div>
           </li>
@@ -538,7 +538,7 @@ export function AiAssistant() {
         rinviate al provider a ogni domanda. Dettagli in SECURITY.md.
       </p>
 
-      <div className="grid gap-6 md:grid-cols-[16rem_1fr]">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-[16rem_1fr]">
         <aside className="space-y-3">
           <Button className="w-full" onClick={newConversation}>
             Nuova conversazione

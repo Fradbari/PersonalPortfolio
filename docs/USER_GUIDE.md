@@ -19,7 +19,7 @@ Tutti i nomi di conti, categorie, importi, date e file negli esempi di questa gu
   [Dashboard](#dashboard-) · [Transazioni](#transazioni-transazioni) · [Import](#import-import) ·
   [Categorie pending](#categorie-pending-categorie-pending) · [Conti](#conti-conti) ·
   [Backup](#backup-backup-restore) · [Assistente AI](#assistente-ai-assistente-ai) ·
-  [Impostazioni](#impostazioni-impostazioni)
+  [Finanza](#finanza-finanza) · [Impostazioni](#impostazioni-impostazioni)
   - [Conferme a 2 step](#conferme-a-2-step-per-azioni-distruttive)
   - [Operazioni sui dati](#operazioni-sui-dati-conti-mesi-azzeramento-e-come-si-annullano)
     (unione e eliminazione conti, cancellazione di un mese, azzeramento)
@@ -478,7 +478,7 @@ sempre aggiornati all'ultima modifica.
 
 ### Pagine disponibili
 
-Il menu laterale ha otto voci. Ogni pagina ha qui sotto la sua sezione.
+Il menu laterale ha nove voci. Ogni pagina ha qui sotto la sua sezione.
 
 | Pagina | URL | Scopo |
 |---|---|---|
@@ -489,6 +489,7 @@ Il menu laterale ha otto voci. Ogni pagina ha qui sotto la sua sezione.
 | Conti | `/conti` | Elenco conti con rinomina del nome visualizzato, unione di due conti ed eliminazione di un conto senza transazioni. |
 | Backup | `/backup-restore` | Esito dell'ultimo backup, backup manuale, test di Google Drive, elenco backup e restore, «Zona pericolosa». |
 | Assistente AI | `/assistente-ai` | Domande in linguaggio naturale sui propri dati (solo lettura), con conversazioni salvate in locale e riprendibili. |
+| Finanza | `/finanza` | PAC, contributo al risparmio, obiettivi di risparmio, simulatore PAC, scenario e consigli AI (con avviso). |
 | Impostazioni | `/impostazioni` | L'unico punto di configurazione dell'app: tutte le preferenze (vedi la sezione dedicata). |
 
 ### Dashboard (`/`)
@@ -651,6 +652,42 @@ quali dati è stata costruita. È opzionale e disattivata finché non configuri 
 funzionamento al modello «Automatico», alla privacy, è nella sezione «Query AI in linguaggio
 naturale» più sotto.
 
+### Finanza (`/finanza`)
+
+Pagina per il PAC e gli obiettivi di risparmio. Usa solo i dati dell'app. Le categorie che la
+alimentano le scegli tu in **Impostazioni** → «Finanza»; senza categorie configurate la pagina lo segnala
+e rimanda lì.
+
+- **Perimetro.** Due liste di categorie: **Finance +** (entrate finanziarie) e **Finance −** (versamenti,
+  per esempio il PAC). Una categoria sta in una sola lista. Le transazioni senza categoria assegnata non
+  entrano nei calcoli e sono contate a parte. Un movimento di tipo incoerente (per esempio una Finance −
+  di entrata) non entra nei calcoli: il conteggio compare come avviso, con il link alle transazioni.
+- **Contributo al risparmio.** Per ogni mese: versamenti Finance − (in valore assoluto) più entrate
+  Finance +. Versamenti, entrate e contributo sono mostrati separati. Le card indicano il mese corrente, la
+  media del contributo sugli ultimi 3 e 12 mesi chiusi e il tasso di risparmio sui 12 mesi chiusi; il
+  grafico mostra gli ultimi 12 mesi chiusi.
+- **PAC.** Statistiche su quota investita, costanza dei versamenti, versamento medio e mediano, capacità di
+  risparmio e PAC sostenibile. Con pochi mesi di dati alcuni valori restano vuoti.
+- **Simulatore PAC (ipotesi tua).** Inserisci importo mensile, anni (da 1 a 50) e rendimento annuo. Il
+  rendimento lo scegli tu (predefinito 0): l'app non stima rendimenti. Il risultato mostra quanto versi in
+  totale e il valore proiettato, anno per anno. Il campo importo parte precompilato con il PAC sostenibile
+  arrotondato all'euro per difetto; sotto 1 € resta vuoto. È una simulazione, non una previsione.
+- **Obiettivi (strumento del PAC).** Crei un obiettivo con titolo, importo da raggiungere, data di inizio
+  (facoltativa: senza, si parte da oggi) e scadenza (facoltativa). Lo stato indica: **Raggiunto**;
+  **Stima** con il mese previsto, al ritmo attuale; **Non raggiungibile al ritmo attuale**; **Dati
+  insufficienti** (servono almeno 3 mesi con movimenti Finance). Tutti gli obiettivi usano lo stesso
+  contributo: l'app non lo ripartisce tra obiettivi.
+- **Scenario: riduci una spesa.** Scegli una categoria di spesa (non una di Finanza) e una percentuale di
+  riduzione. L'app mostra la media mensile della spesa, il risparmio mensile che otterresti, il tasso di
+  risparmio prima e dopo e, per ogni obiettivo, il mese previsto prima e dopo. Le categorie di sola entrata
+  non sono proposte.
+- **Consigli AI.** «Genera consigli» chiede all'assistente un commento sui numeri già calcolati: non parte
+  mai da solo. Se hai una simulazione PAC, la usa come contesto. All'assistente arrivano solo totali, nomi
+  di categorie e titoli degli obiettivi, mai le singole transazioni, i commenti o i conti. Richiede un
+  provider AI configurato (altrimenti compare «Consigli AI non disponibili: l'AI non è configurata.»). I
+  consigli non indicano prodotti, titoli o fondi. In fondo a ogni risposta compare sempre l'avviso
+  **«Indicazioni generali basate sui tuoi dati, non è consulenza finanziaria.»**
+
 ### Impostazioni (`/impostazioni`)
 
 L'unico punto di configurazione esposto all'utente: nessun'altra pagina ha un proprio pannello di
@@ -661,7 +698,9 @@ impostazioni. Sezioni e campi:
 - **Parametri ETL**: anno minimo dell'import storico;
 - **Backup**: numero di backup da conservare e backup automatico all'avvio;
 - **AI**: turni massimi di cronologia, **Modello** (con «Automatico») e «Verifica modelli»;
-- **Data e ora**: fuso orario (nome IANA, per esempio `Europe/Rome`).
+- **Data e ora**: fuso orario (nome IANA, per esempio `Europe/Rome`);
+- **Finanza**: due liste di categorie, **Finance +** (entrate finanziarie) e **Finance −** (versamenti, per
+  esempio il PAC). Una categoria non può stare in entrambe; vedi «Finanza» sopra.
 
 «Salva impostazioni» salva tutto insieme; se un valore non è valido non viene salvato nulla e il
 messaggio compare accanto al campo. Sotto ogni campo è indicato quando la modifica ha effetto
@@ -723,7 +762,7 @@ richiesta viene rifiutata (errore con il conteggio) e non cambia nulla.
 
 **Azzerare tutti i dati** (`/backup-restore` → Zona pericolosa → "Azzera i dati…"): si conferma scrivendo
 `AZZERA` (maiuscolo, esatto: con `azzera` il pulsante resta spento). Vengono cancellati transazioni, batch
-di import, mappa categorie, categorie pending e categorie. **Restano** conti, alias, impostazioni e chat.
+di import, mappa categorie, categorie pending e categorie. **Restano** conti, alias, impostazioni, chat e obiettivi di risparmio.
 
 **Come si annulla.** Il backup preventivo è la via d'uscita, e il suo timestamp compare nel messaggio di
 esito:

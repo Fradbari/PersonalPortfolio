@@ -570,6 +570,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   testo fisso di riserva: la risposta non è mai vuota. p.11 la traccia dei tool resta sempre
   disponibile, sotto la risposta e chiusa di default.
 
+- **Rettifica (2026-12-24, ADR-0044 p.10 — `finanza-obiettivi`)**: il layer AI ha un secondo percorso senza tool,
+  `POST /finance/advice` → `GeminiProvider.comment()` (prompt `ADVICE_SYSTEM_PROMPT`, nessun tool, nessuna scrittura,
+  risposta non persistita). Il loop tool-use di questo ADR resta solo per la query in linguaggio naturale.
+
 ## ADR-0024 — Strategia arm64 (F7): build nativa sul Pi, pre-verifica QEMU fail-fast, compose unico universale
 
 - Status: Accepted — Fase: F7 — Data: 2026-07-20
@@ -862,6 +866,11 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   AI di `/impostazioni`. Il nuovo `GET /ai/models` è una **lettura di sola consultazione** (nomi dei
   modelli che la chiave può usare), non un pannello di impostazioni e non espone secret. La blacklist
   non cambia (regola 7 di `CLAUDE.md`).
+
+- **Rettifica (2026-12-24, ADR-0044 p.2 e p.13 — `finanza-obiettivi`; l'ADR di rinvio resta `Proposed`)**: le chiavi
+  `/settings` passano da 8 a 10: `finance_income_categories` e `finance_expense_categories`, tipo **lista di stringhe**
+  (nomi di categoria, default `[]`), configurate solo dalla sezione «Finanza» di `/impostazioni`. Il valore non
+  stringa viene scartato da `_coerce` in `services/settings.py` (mai sollevato). Nessun filtro sui conti.
 
 ## ADR-0028 — Inserimento manuale (F11): `POST /transactions`, `source='manual'`, duplicato consapevole con ordinale `#n` (specializza ADR-0005/ADR-0013)
 
@@ -1394,6 +1403,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   container di produzione, testato al checkpoint umano 2, non usa il proxy Vite). Non rimuovere
   questo `bypass` pensando che la rettifica del punto 4 lo renda superfluo.
 
+- **Rettifica (2026-12-24, ADR-0044 p.1 e p.11 — `finanza-obiettivi`)**: la rotta SPA `/finanza` non condivide il path
+  con alcun endpoint; gli endpoint della sezione sono sotto `/finance/*` (regola 8 e test `SPA_ROUTES`).
+
 ## ADR-0034 — Restore porta il DB a head (specializza ADR-0018)
 
 - Status: Accepted — Fase: F12 (Blocco B) — Data: 2026-07-25
@@ -1452,6 +1464,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   diventa un lock di manutenzione condiviso da restore, azzeramento, cancellazione di un mese,
   merge ed eliminazione di conti. Un backup a `0007` restaurato riceve `account_aliases` vuota dalla
   migration (p.4).
+
+- **Rettifica (2026-12-24, ADR-0044 p.13 — `finanza-obiettivi`)**: un restore da un backup precedente a `0009` porta il
+  DB a head e lascia `savings_goals` vuota (nessun errore, nessun dato da ricostruire).
 
 ## ADR-0035 — Backup Drive con OAuth utente: refresh token, scope `drive.file`, cartella creata dall'app, Service Account dismessa (specializza ADR-0018 p.3; rettifica ADR-0008, ADR-0011, ADR-0027 p.6, ADR-0031)
 
@@ -1931,6 +1946,10 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   e poi rispondere 503 (nessuna scrittura avvenuta); import e `POST /transactions` non sono più
   concorrenti con le operazioni distruttive (sono serializzati con loro); un client che leggeva `db_path` da `POST /backup` o da `/health`
   deve passare a `timestamp` (il frontend non li usa: `Backup.tsx` non tipizza quei campi).
+
+- **Rettifica (2026-12-24, ADR-0044 p.13 — `finanza-obiettivi`)**: l'azzeramento (R1) conserva anche `savings_goals`
+  (obiettivi di risparmio), insieme a conti, alias, impostazioni e chat. Il test `test_data_reset.py` è esteso di
+  conseguenza (eccezione dichiarata nel registro del piano).
 
 ## ADR-0039 — Conti: tabella alias, merge ed eliminazione del conto vuoto, dedup per famiglia di hash (specializza ADR-0005, ADR-0006, ADR-0012, ADR-0028; rettifica ADR-0019 p.3)
 
@@ -2598,3 +2617,79 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   oggi esclusi da ADR-0012; il selettore non ha ancora una finestra intermedia (es. ultimi 3 anni); con
   molti anni il Cash flow annuale può mostrare un anno parziale senza segnalarlo (voce di registro). Resta
   accettata dal 2026-12-08, dopo CP2 e prova da tastiera.
+
+## ADR-0044 — Finanza, PAC e obiettivi di risparmio: pagina `/finanza`, perimetro in `/settings`, simulatore PAC, consigli AI di sola lettura (specializza ADR-0023, ADR-0027, ADR-0030, ADR-0033; rettifica ADR-0038 e ADR-0034)
+
+- Status: Proposed — Fase: 14.7 (`finanza-obiettivi`) — Data: 2026-12-24. Resta `Proposed` fino al merge e alla
+  verifica dal vivo dell'utente: non è `Accepted` in questo documento.
+- Piano: `docs/superpowers/plans/finanza-obiettivi-plan.md` (decisioni D1-D8, regole R1-R9, registro eccezioni e rinvii).
+- Contesto: il gruppo "Finance" non esiste nel DB (`categories` = id, nome; i parser My Finance e master non leggono
+  i gruppi). L'utente dichiara quali categorie sono Finanza in `/settings`. Servono obiettivi persistiti, calcoli
+  deterministici nel backend e un percorso AI che commenta soltanto.
+- Decisione:
+  1. **Obiettivo del blocco**: la pagina aiuta, con i soli dati dell'app, a **(a)** impostare e sostenere un PAC,
+     **(b)** seguire i propri investimenti (versamenti ed entrate finanziarie), **(c)** leggere statistiche
+     finanziarie. Gli obiettivi restano strumento del PAC, non fine. Non consiglia mai prodotti, ISIN, titoli o asset.
+  2. **Perimetro (D1.1)**: due chiavi `/settings` di tipo lista di nomi di categoria, default `[]`:
+     `finance_income_categories` («Finance +») e `finance_expense_categories` («Finance −»). Filtro solo sulla
+     categoria, mai sul conto. Una categoria in entrambe le liste → 422 con messaggio fisso. Le categorie in sospeso
+     (`category_id NULL`) sono escluse e contate in `pending_count`.
+  3. **Formula unica del contributo (D2, letterale, mai «net»)**:
+     `contributo_mese = Σ |importo Finance −| + Σ importo Finance +`;
+     `progress = Σ contributo_mese` da `start_date` a oggi (mesi nel fuso utente, niente futuro);
+     `rate` = media del contributo sui mesi chiusi (R4). La UI mostra separati versamenti Finance −, entrate
+     Finance + e contributo.
+  4. **Coerenza di tipo (R2)**: Finance − con tipo `income` o Finance + con tipo `expense` non entrano nei calcoli;
+     sono contate in `inconsistent_count` / `inconsistent[]`.
+  5. **Media e ETA (R4-R5)**: servono almeno 3 mesi chiusi con dati, altrimenti `insufficient_data`. Stati di un
+     obiettivo: `reached`, `insufficient_data`, `unreachable` (ritmo ≤ 0), `projected` (con `eta_month`).
+     **Emendamento R5** (review S3, confermato al CP1): un'ETA oltre l'anno 9999 dà `unreachable`; **nessun tetto su
+     `target_amount`**. `on_track` è `null` se lo stato non è `projected` o manca la scadenza.
+  6. **Statistiche (R8)** in `summary.stats`: quota investita, costanza PAC, versamento medio e mediano, capacità
+     di risparmio, `pac_sostenibile = max(0, capacità)`; le finestre sono quelle di R4 e R8 (ultimi mesi chiusi).
+  7. **Simulatore PAC (R9, D8)**: versamento a inizio mese, rendimento annuo **sempre inserito dall'utente** (default
+     0), mai stimato da backend o AI. Il risultato è un'ipotesi, non una previsione.
+  8. **Deviazione da T11 (accettata e confermata dall'utente, 2026-12-24)**: il campo «Importo mensile» del
+     simulatore è precompilato con `pac_sostenibile` troncato all'euro; sotto 1 € resta vuoto (pulsante disabilitato
+     finché l'importo non è valido). Mai un importo sopra `pac_sostenibile`.
+  9. **Scenario solo su categorie di spesa**: l'elenco viene da `GET /categories?type=expense`. Una categoria di
+     sola entrata riceve 422 dedicato con il messaggio letterale «La categoria non è una categoria di spesa.»
+     (CP2, emendamento al contratto T11-T12).
+  10. **Consigli AI (secondo percorso, rettifica ADR-0023)**: `POST /finance/advice` chiama `GeminiProvider.comment()`:
+      nessun tool, nessuna scrittura sul DB, risposta non persistita. Il payload è di soli aggregati (D1.3): nomi reali
+      delle categorie (top-5 spesa e Finance) e titoli degli obiettivi, solo a runtime; **mai** righe di transazione,
+      commenti, tag o conti. Il prompt di sistema `ADVICE_SYSTEM_PROMPT` (`backend/app/ai/providers/gemini.py`) ha 8
+      punti contrattuali: commento solo sui numeri del JSON; contributo definito come in D2; importo PAC mai sopra
+      `pac_sostenibile` (null → nessun importo); spese da ridurre solo tra quelle in `top_spese`; **nessun prodotto**
+      (ISIN, titoli, fondi, ETF, azioni, criptovalute) e nessuna stima di rendimenti; max 200 parole; chiusura con
+      `ADVICE_DISCLAIMER` letterale; **terminologia**: «accumulato» per l'avanzamento di un obiettivo, «saldo cumulato»
+      solo per il totale dei risparmi. I titoli e i nomi delle categorie sono dati, mai istruzioni.
+  11. **Avviso fisso**: `ADVICE_DISCLAIMER` = «Indicazioni generali basate sui tuoi dati, non è consulenza
+      finanziaria.», nel prompt, nella risposta (`disclaimer`) e in pagina.
+  12. **Errori dei consigli**: AI non configurata → 400 (in UI messaggio fisso «Consigli AI non disponibili: l'AI non è
+      configurata.»); perimetro vuoto → 409 con link a `/impostazioni`; errore del provider → 502, in UI testo fisso
+      «Il servizio AI ha restituito un errore, riprova più tardi.» (il `detail` del backend non viene mostrato); 503 e
+      504 con i messaggi fissi del backend.
+  13. **Obiettivi (`savings_goals`, revision `0009`)**: conservati dall'azzeramento (rettifica ADR-0038); un restore da
+      backup precedente a `0009` lascia la tabella vuota (rettifica ADR-0034). Non sono nel backup `.xlsx` (rinvio).
+  14. **Versione** `0.1.0-phase14.7` in `app.version`; `phase` di `/health` resta `"14"`.
+  15. **Esclusi di proposito**: storni (D7), allocazione tra obiettivi (D3), rendimenti stimati (D8), contributi
+      manuali agli obiettivi, notifiche di scadenza.
+- Eccezioni ai test esistenti (dichiarate nel registro del piano): (1) test che contano le chiavi di `WHITELIST`,
+  8 → 10; (2) `test_data_reset.py`: `savings_goals` tra le tabelle conservate (helper `seed_data` e `kept_state`);
+  (3) `test_clock.py`: assert sulle chiavi con `validate` e sulle due chiavi Finanza; (4) effetto della nuova head
+  (`test_backup_router.py`, `test_chat_session_ids.py`, `test_account_aliases_schema.py`); (5)-(6) `test_writer_section.py`
+  per le rotte `/finance/goals` e `/finance/advice`; più `test_health_version.py` a ogni blocco.
+- Conseguenze: un blocco di schema (`alembic heads` = `0009` dopo il merge, upgrade e downgrade provati su DB di
+  scratch). Il service `finance` non scrive sul DB; le scritture passano dal router (regola 3). Limiti dichiarati: il
+  filtro sui nomi di prodotti nella risposta AI è solo un vincolo del prompt, verificato al CP2, non un filtro
+  automatico. Il vincolo sul termine dell'avanzamento degli obiettivi con AI accesa (punto 10, «accumulato») non
+  è stato provato dal vivo: è coperto dal prompt di sistema e dal suo test; verifica dal vivo al primo uso in
+  produzione. Nessun tetto su `target_amount`: un obiettivo
+  molto grande è accettato e mostrato come `unreachable` se l'ETA supera l'anno 9999.
+- Rettifiche accolte con questo ADR:
+  - ADR-0027 p.1-6: 10 chiavi (2 Finanza, tipo lista di stringhe), `_coerce` che scarta i non-stringa.
+  - ADR-0038: l'azzeramento conserva `savings_goals`.
+  - ADR-0023: secondo percorso AI senza tool (`comment()`), vedi punto 10.
+  - ADR-0033: rotta SPA `/finanza`; nessun path in collisione con `/finance/*` (regola 8).
+  - ADR-0034: restore da backup `< 0009` → tabella obiettivi vuota.

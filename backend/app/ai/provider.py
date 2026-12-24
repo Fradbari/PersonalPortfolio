@@ -91,6 +91,12 @@ class AIProvider(ABC):
         precedente (ADR-0032); None/vuota = domanda senza memoria."""
         ...
 
+    def comment(self, payload: dict, session) -> AIAnswer:
+        """Commenta i numeri di `payload`, gia' calcolati dal backend (finanza-obiettivi T8): SENZA
+        tool e senza memoria, nessuna scrittura. Stesse eccezioni di `answer`. NON astratto, per la
+        stessa ragione di `list_models`: un adapter o un fake che non lo implementa resta valido."""
+        raise NotImplementedError
+
     def list_models(self) -> list[str]:
         """Nomi dei modelli selezionabili dall'utente (ADR-0040 p.11). NON astratto: un
         metodo astratto in piu' romperebbe ogni adapter e fake esistente. Il default e' la

@@ -3,11 +3,12 @@
 NOTA: `category_pending` e `transactions.category_raw` sono state aggiunte in
 F1 (revision 0002, ADR-0013).
 """
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -82,6 +83,29 @@ class AccountAlias(Base):
         ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class SavingsGoal(Base):
+    """Obiettivo di risparmio (finanza-obiettivi, revision 0009). Nessuna FK."""
+    __tablename__ = "savings_goals"
+    __table_args__ = (
+        CheckConstraint("length(trim(title)) > 0", name="ck_savings_goals_title_not_blank"),
+        CheckConstraint("target_amount > 0", name="ck_savings_goals_target_positive"),
+        CheckConstraint(
+            "due_date IS NULL OR due_date >= start_date", name="ck_savings_goals_due_after_start"
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_amount: Mapped[float] = mapped_column(Float, nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
 
 
 class ImportBatch(Base):

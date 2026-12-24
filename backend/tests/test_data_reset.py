@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 import threading
-from datetime import datetime
+from datetime import date as date_type, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -38,6 +38,7 @@ from app.models import (
     ChatMessage,
     ChatSession,
     ImportBatch,
+    SavingsGoal,
     Settings,
     Transaction,
 )
@@ -117,6 +118,9 @@ def seed_data(env, *, with_comments: bool = False) -> None:
                 Settings(key="locale", value="it"),
             ]
         )
+        session.add(
+            SavingsGoal(title="Obiettivo di prova", target_amount=1000.0, start_date=date_type(2026, 1, 1))
+        )
         chat = ChatSession(title="Spese di marzo")
         session.add(chat)
         session.flush()
@@ -191,6 +195,10 @@ def kept_state(env) -> dict[str, list[tuple]]:
             "chat_messages": [
                 (m.id, m.session_id, m.role, m.content)
                 for m in session.scalars(select(ChatMessage).order_by(ChatMessage.id))
+            ],
+            "savings_goals": [
+                (g.id, g.title, g.target_amount, g.start_date, g.due_date)
+                for g in session.scalars(select(SavingsGoal).order_by(SavingsGoal.id))
             ],
         }
 
@@ -289,6 +297,18 @@ def test_reset_keeps_accounts_aliases_settings_and_chat(env):
     assert kept_state(env) == kept_before  # id, nomi, `display_name`, `created_at`: tutto com'era
     assert [name for _id, name, _display in kept_state(env)["accounts"]] == ["principale", "Risparmio"]
     assert [display for _id, _name, display in kept_state(env)["accounts"]] == ["Corrente", None]
+
+
+def test_reset_keeps_savings_goals(env):
+    seed_data(env)
+    with env.Session() as session:
+        assert session.scalar(select(func.count()).select_from(SavingsGoal)) == 1
+
+    assert confirmed_reset(env).status_code == 200
+
+    with env.Session() as session:
+        assert session.scalar(select(func.count()).select_from(SavingsGoal)) == 1
+        assert session.scalars(select(SavingsGoal.title)).one() == "Obiettivo di prova"
 
 
 def test_reset_response_never_carries_paths_or_exception_text(env):

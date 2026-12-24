@@ -553,7 +553,7 @@ Emersi dalle review e dal CP2 di `debt-sweep`, accettati dall'utente come debito
     l'errore di mutazione non scrollano in vista, né hanno `role="alert"`; con il corpo scrollato in
     fondo compaiono fuori schermo mentre Annulla/Salva restano fissi. Rimedio minimo: `ref` +
     `scrollIntoView({ block: 'nearest' })` + `role="alert"`.
-13. **Sidebar a larghezza fissa (224 px)**: sotto ~768 px `main` ha overflow orizzontale interno su
+13. ☑ **CHIUSO in finanza-obiettivi (D5, sidebar a scomparsa sotto `md`)** — **Sidebar a larghezza fissa (224 px)**: sotto ~768 px `main` ha overflow orizzontale interno su
     tutte le pagine (nessun layout mobile); la lista backup con "Restore" sfora per lo stesso motivo.
 14. ☑ **CHIUSO in ux-import-dashboard (T6-T8)** — **`Import.tsx`**: tre `<pre>` con `JSON.stringify` grezzo
     senza `whitespace-pre-wrap break-words`. Ora riepiloghi in card, righe saltate e quadratura in `<details>`
@@ -667,7 +667,14 @@ STATO
   nell'URL e cash flow annuale con «Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB vivo);
   **debito 19 chiuso** (T5). ADR-0043 `Accepted` (2026-12-08). Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md`.
   Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
-- Blocco `metabase-optional` (14.6): **chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
+- Blocco `finanza-obiettivi` (14.7): **chiuso sul branch `finanza-obiettivi`, in attesa di merge** (nessun push; produzione
+  ancora alla versione precedente, non a `0009`). Pagina `/finanza` (perimetro Finance da `/settings`, contributo D2,
+  obiettivi, PAC e simulatore come ipotesi dell'utente, scenario, consigli AI con avviso); migrazione `0009`
+  (`savings_goals`); ADR-0044 `Proposed` con rettifiche ADR-0023, 0027, 0033, 0034, 0038. `app.version`
+  `0.1.0-phase14.7`, `phase` `"14"`. Debito 13 chiuso. Minor e rinvii aperti: piano
+  `docs/superpowers/plans/finanza-obiettivi-plan.md`, sezione "Registro rinvii" (da aggiornare con la review finale).
+  Prossimo: merge in `master` e passaggio della produzione a `0009` solo su istruzione dell'utente.
+- Blocco `metabase-optional` (14.6): **MERGIATO su `master` (`b7d932e`), non pushato** (
   produzione ancora a 0.1.0-phase14.5 con pp-metabase attivo). `profiles: ["metabase"]` sul servizio, documentazione
   attiva allineata, nessuna modifica a backend/schema/version; **1217 test + 2 skip**, `alembic heads` = `0008`;
   ADR-0041 `Accepted`. Dopo il merge: `stop` + `rm -f` di pp-metabase con `--profile metabase` subito, prima di
@@ -697,7 +704,7 @@ STATO
   in backups/ e data/archive/ sono di schema vecchio (0006 o prima): un restore li riporta a head via
   ADR-0034 e sovrascrive il DB vivo, mai senza ok.
 - Debito ("Debito tecnico aperto"): 7, 12 e 15 chiusi da data-ops (mergiato);
-  13 e 17 restano; il 14 è chiuso da ux-import-dashboard (mergiato); 19 (ADR-0015 con dati reali, regola 9) chiuso dal blocco storico-anni-dashboard (T5); 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
+  13 chiuso da finanza-obiettivi (14.7, D5); 17 resta; il 14 è chiuso da ux-import-dashboard (mergiato); 19 (ADR-0015 con dati reali, regola 9) chiuso dal blocco storico-anni-dashboard (T5); 18 (cartella OneDrive aziendale) rischio accettato dall'utente il 2026-12-06; il 16 è chiuso.
 - F7 Raspberry: parcheggiata (docs/RASPBERRY-PI.md, P1-P4).
 
 RUOLO DI CLAUDE (solo su richiesta)

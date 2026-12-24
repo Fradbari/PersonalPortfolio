@@ -46,8 +46,13 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Blocco `metabase-optional` (14.6) chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
-produzione ancora a `0.1.0-phase14.5`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
+**Blocco `finanza-obiettivi` (14.7) chiuso sul branch `finanza-obiettivi`, in attesa di merge** (nessun push; produzione
+ancora alla versione precedente, non a `0009`): pagina `/finanza`, perimetro Finance in `/settings`, obiettivi e PAC con
+migrazione `0009`, consigli AI di sola lettura; ADR-0044 `Proposed`; `app.version` `0.1.0-phase14.7`. Debito 13 chiuso.
+Minor e rinvii: piano `docs/superpowers/plans/finanza-obiettivi-plan.md`, "Registro rinvii".
+
+**Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), non pushato** (produzione ancora a
+`0.1.0-phase14.5`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
 schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Prossimo: `finanza-obiettivi`
 (14.7), branch già su origin con il solo piano.
 
@@ -213,6 +218,11 @@ Attivarli quando parte la fase relativa. Collegati alla skill superpower general
   ADR-0023). Esteso a F14: persistenza conversazioni, finestra di contesto troncata **nell'adapter**,
   endpoint sessioni. **Il modello non deve mai poter scrivere sul DB**: la persistenza è scritta dal
   router, mai da un tool.
+- **finance-agent** — pagina `/finanza`, perimetro Finance, contributo al risparmio, PAC, proiezioni
+  deterministiche, payload AI (regole R1-R9 e formula D2 nel piano `finanza-obiettivi`).
+- **docs-agent** — documenti, ADR, registro, fixture e testi meccanici (modello Haiku).
+- **review-agent** — review in sola lettura di un diff salvato in scratch, Critical/Important/Minor con file:riga.
+- Nota: nessun agente ha Bash: i comandi li esegue il thread principale.
 
 ## Comandi
 ```bash

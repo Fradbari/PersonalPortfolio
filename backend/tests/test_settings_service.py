@@ -32,6 +32,8 @@ def test_whitelist_has_exactly_the_eight_expected_keys():
         "backup_on_startup",
         "timezone",
         "ai_model",
+        "finance_income_categories",
+        "finance_expense_categories",
     }
 
 
@@ -291,3 +293,38 @@ def test_get_effective_session_none_closes_session_even_on_exception(monkeypatch
         pass
 
     assert closed_flags == [True]
+
+
+# --- _coerce delle liste: non solleva mai, scarta gli elementi non stringa ---------
+
+
+def test_coerce_list_discards_non_string_items_and_never_raises():
+    coerce = settings_service._coerce
+
+    assert coerce('["CategoriaFinA", 1, null, ["CategoriaFinB"], {"a": 1}, "CategoriaFinB"]', list) == [
+        "CategoriaFinA",
+        "CategoriaFinB",
+    ]
+    assert coerce(["CategoriaFinA", 2, None, 3.5], list) == ["CategoriaFinA"]
+    assert coerce("[]", list) == []
+    # JSON non valido, non-lista, tipi inattesi: lista vuota, mai un'eccezione.
+    for altered in ("non-json", "{", "", '"CategoriaFinA"', '{"a": 1}', "42", "null", 7, 3.5, b"\xff", object()):
+        assert coerce(altered, list) == [], altered
+    # Annidamento profondo (RecursionError nel parser JSON): sempre lista vuota.
+    assert coerce("[" * 100000, list) == []
+    # None resta None (comportamento invariato per il default assente).
+    assert coerce(None, list) is None
+
+
+def test_get_effective_list_from_altered_db_value_is_clean_list():
+    Session = _build_test_session_maker()
+    with Session() as session:
+        session.add(Settings(key="finance_expense_categories", value='["CategoriaFinA", 5, null]'))
+        session.add(Settings(key="finance_income_categories", value="non-json"))
+        session.commit()
+
+        expense, source = get_effective("finance_expense_categories", session=session)
+        income, income_source = get_effective("finance_income_categories", session=session)
+
+    assert (expense, source) == (["CategoriaFinA"], "db")
+    assert (income, income_source) == ([], "db")
