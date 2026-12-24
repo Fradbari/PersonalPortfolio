@@ -723,6 +723,9 @@ anche se la nuova fallisce (da valutare in T12); (m3) link dei movimenti incoere
 (m5) linea «Contributo» con `chartColors[3]`, contrasto basso in light (verificare al CP2); (m6) `role="img"` attorno a
 grafici Recharts con svg focusabile (verificare al CP2); (m7) `ADVICE_DISCLAIMER` duplicato in `Finance.tsx` senza test
 di allineamento. Dalla T9: i due messaggi 422 sono duplicati in `Settings.tsx`.
+Deviazione accettata dalla lettera di T11 (2026-12-24, confermata dall'utente): con `pac_sostenibile` < 0,5 il
+campo «Importo mensile» è vuoto, coerente con il campo obbligatorio (pulsante disabilitato finché l'importo non è
+valido).
 
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
