@@ -315,9 +315,13 @@ def _goal_dict(goal: SavingsGoal, *, progress: float, now: datetime, rate: float
     elif rate <= 0:
         status = "unreachable"
     else:
-        status = "projected"
-        months_needed = math.ceil(round(remaining / rate, 6))
-        eta_month = _ym(_idx(now) + months_needed)
+        months = round(remaining / rate, 6)  # puo' essere `inf` con target enormi
+        # Oltre l'anno 9999 non esiste un mese rappresentabile (il confronto `on_track` e' tra stringhe).
+        if months >= 10000 * 12 - _idx(now) - 1:
+            status = "unreachable"
+        else:
+            status = "projected"
+            eta_month = _ym(_idx(now) + math.ceil(months))
 
     on_track: bool | None = None
     if eta_month is not None and goal.due_date is not None:

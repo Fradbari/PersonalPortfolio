@@ -8,11 +8,12 @@ categoria, titoli degli obiettivi, il testo del commento e messaggi fissi: mai p
 di eccezione (regola 7)."""
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,14 +36,25 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
 
-class GoalCreate(BaseModel):
+class _GoalBody(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _non_finite_to_invalid(cls, data: Any) -> Any:
+        # `inf`/`nan` nel body finirebbero nell'`input` del 422, non serializzabile (500). Una lista vuota
+        # non e' valida per nessun campo: resta un 422, anche nel PATCH (dove `None` = invariato).
+        if not isinstance(data, dict):
+            return data
+        return {k: [] if isinstance(v, float) and not math.isfinite(v) else v for k, v in data.items()}
+
+
+class GoalCreate(_GoalBody):
     title: Title
     target_amount: Amount
     start_date: date | None = None
     due_date: date | None = None
 
 
-class GoalUpdate(BaseModel):
+class GoalUpdate(_GoalBody):
     """Campi assenti (o `null`) restano invariati; solo `due_date: null` esplicito toglie la scadenza."""
 
     title: Title | None = None

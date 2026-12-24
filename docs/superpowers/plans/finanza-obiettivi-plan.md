@@ -707,6 +707,12 @@ rifiuta «10.5»; (8) `_expense_sum_by_category` chiamata prima del guard `if no
 fuso (transazione alle 09:30 locali dopo l'ora UTC congelata ma prima di `now` locale).
 S3/T7: Minor S2 (1) **chiuso** (il router restituisce `remaining` = `max(0, remaining)`, service R5 invariato); (3)
 invariato (`on_track` null passa così com'è, la UI mostra lo stato); (7) **chiuso** (`years` "10.5" → 422).
+Review S3 (review-agent Opus: 0 Critical, 4 Important **corretti**: target enorme → 500, `on_track` errato oltre l'anno
+9999, `Infinity`/`NaN` nel body → 500, test mancanti). Emendamento a R5 introdotto dalla correzione: ETA oltre l'anno
+9999 → `unreachable` (da confermare; nessun tetto su `target_amount`). Minor aperti: (M1) `comment()` duplica il ripiego
+`auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`); (M2) `target_amount` < 0.005 accettato e
+mostrato 0.0/`reached`; (M3) il test regola 7 di `test_finance_router.py` non controlla gli status; (M4) float non finito
+annidato (es. in una lista) nel body di goals o advice può ancora dare 500 sul 422.
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.

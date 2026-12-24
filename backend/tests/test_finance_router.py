@@ -180,6 +180,27 @@ def test_patch_goal(env):
     assert cleared.json()["due_date"] is None
 
 
+@pytest.mark.parametrize("target", [1e308, 10_000_000.0])
+def test_goal_beyond_year_9999_is_unreachable(env, target):
+    """`rate` 100: 1e7 da' un'ETA oltre il 9999; 1e308 con scadenza non deve dare 500 ne' `on_track`."""
+    client, maker = env
+    _seed(maker)
+    goal = _create(client, target_amount=target, due_date="2027-06-30")
+    assert (goal["status"], goal["eta_month"], goal["on_track"]) == ("unreachable", None, None)
+    assert client.get("/finance/goals").status_code == 200
+
+
+@pytest.mark.parametrize("raw", ["1e999", "Infinity", "NaN"])
+def test_goal_non_finite_amount_is_422(env, raw):
+    client, _maker = env
+    goal = _create(client)
+    headers = {"content-type": "application/json"}
+    body = '{"title": "Obiettivo di prova", "target_amount": %s}' % raw
+    assert client.post("/finance/goals", content=body, headers=headers).status_code == 422
+    url = f"/finance/goals/{goal['id']}"
+    assert client.patch(url, content='{"target_amount": %s}' % raw, headers=headers).status_code == 422
+
+
 def test_patch_missing_404(env):
     client, _maker = env
 
