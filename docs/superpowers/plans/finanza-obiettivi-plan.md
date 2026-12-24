@@ -752,6 +752,15 @@ focus da tastiera si perde durante l'attesa); «saldo cumulato» usato per l'ava
 di `ADVICE_SYSTEM_PROMPT`). **Da riprovare:** consigli con AI accesa. Minor nuovo: `test_patch_goal` instabile su
 Windows (una corsa su due: `updated_at` identico al microsecondo per la granularità dell'orologio).
 
+**CP2 SUPERATO** (2026-12-24, esito dell'utente su dati sintetici): pagina, simulatore, scenario, dialog obiettivi,
+impostazioni Finanza, menu a 375 px e oltre 768 px, 9 pagine senza overflow, tema scuro; consigli con AI spenta
+(messaggio fisso, nessuna chiamata automatica); attesa visibile subito con `aria-busy` e bottone disabilitato (anche
+con risposta rallentata); consigli con AI accesa (numeri corretti, nessun prodotto, disclaimer); domanda sugli ETF
+rifiutata. **Non riportato:** il termine usato per l'avanzamento degli obiettivi dopo la modifica al punto 8.
+
+Da valutare in S6: (s1) focus da tastiera perso durante l'attesa dei consigli (bottone `disabled`); (s2)
+`test_patch_goal` instabile (timestamp `updated_at` identici).
+
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
