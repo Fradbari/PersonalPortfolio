@@ -690,6 +690,19 @@ Minor della review S1 (nessun Critical/Important): (1) `test_backup_router.py` c
 manca 0009; (2) `test_clock.py` commento «le altre sei chiavi non hanno `validate`» da aggiornare con le due chiavi Finanza;
 (3) `test_settings_service.py` test `..._the_eight_expected_keys` da rinominare in `..._ten_...`; (4) ~~`services/settings.py`
 `_coerce` di una lista letta dal DB non verifica che gli elementi siano `str`~~ **CHIUSO in T5** (scarta i non-stringa, non solleva mai; test dedicato).
+Minor della review S2 (nessun Critical/Important; T4-T6): (1) `finance.py` `goal_view`: `remaining` negativo con stato
+`reached` (R5 letterale): in T7/T10 mostrare `max(0, remaining)` o nasconderlo; (2) ETA e scenario usano il `rate`
+già arrotondato a 2 decimali (decisione dichiarata nel docstring, scarto max 1 mese in casi limite); (3) `on_track` è
+null per `reached`/`insufficient_data`/`unreachable` anche con scadenza: la UI mostra lo stato, non «fuori tempo»;
+(4) R7/R8 letterali: riga Finance+ con tipo `expense` entra in capacità e top spese; riga Finance− con tipo `income`
+entra in `quota_investita` e `savings_rate`; escluderle richiede un emendamento a R7/R8; (5) spesa in sospeso con
+`category_raw` in Finance− conta come non-Finance nella capacità (valutare `category_raw.not_in(expense)`);
+(6) `simulate_pac`: `contributed` usa `monthly` non arrotondato, mentre la risposta riporta `monthly` arrotondato
+(33.333 → `monthly` 33.33, `total_contributed` 400.0): arrotondare `monthly` all'ingresso e aggiornare
+`test_finance_stats.py` (~riga 403); (7) `years` accetta solo `int`: in T7 il router converte da `str` con `int()` e
+rifiuta «10.5»; (8) `_expense_sum_by_category` chiamata prima del guard `if not months` (innocuo, riordinare);
+(9) test mancanti in `test_finance_service.py`: limite inferiore e futuro per `pending_count`/`inconsistent`, e R1 con
+fuso (transazione alle 09:30 locali dopo l'ora UTC congelata ma prima di `now` locale).
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
