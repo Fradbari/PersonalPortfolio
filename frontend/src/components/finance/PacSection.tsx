@@ -149,6 +149,8 @@ function Simulator({
   const valid = monthlyValid && yearsValid && returnValid
 
   const mutation = useMutation({
+    // Offline la richiesta andrebbe in pausa su "Calcolo in corso".
+    networkMode: 'always',
     mutationFn: (input: PacInput) => {
       const params = new URLSearchParams({
         monthly: String(input.monthly),

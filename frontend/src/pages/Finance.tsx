@@ -488,6 +488,8 @@ function ScenarioSection({ summary }: { summary: FinanceSummary }) {
       return api.get<ScenarioResult>(`/finance/scenario?${params.toString()}`)
     },
     enabled: submitted !== null,
+    // Offline la query andrebbe in pausa senza alcun messaggio.
+    networkMode: 'always',
   })
 
   const perimeter = new Set([...summary.income_categories, ...summary.expense_categories])

@@ -727,6 +727,15 @@ Deviazione accettata dalla lettera di T11 (2026-12-24, confermata dall'utente): 
 campo «Importo mensile» è vuoto, coerente con il campo obbligatorio (pulsante disabilitato finché l'importo non è
 valido).
 
+Review S5 (review-agent Opus: 0 Critical, 3 Important). **Corretti**: scenario e simulatore muti offline
+(`networkMode: 'always'`), overflow a 375 px in `/assistente-ai`. **Da decidere al CP2**: (I2) il 502 mostra il
+`detail` del backend come da scheda T12 (testo generico, senza secret, ma da addetto ai lavori). Minor aperti:
+(n1) didascalia dei consigli che cambia dopo una nuova simulazione; (n2) testo del 504 parla di «domanda»;
+(n3) disclaimer ripetuto se il modello lo scrive; (n4) `<nav>` della sidebar senza `aria-label`; (n5) «n/d» e
+«n.d.» nella stessa pagina; (n6) `<table>` non reindentate nei wrapper. Il Minor (m2) di S4 resta aperto. Al CP2
+guardare anche `KpiCards` a 375 px. T13: wrapper `overflow-x-auto` aggiunto a `Transactions.tsx` e
+`CategoriesPending.tsx`, oltre i file della scheda.
+
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
