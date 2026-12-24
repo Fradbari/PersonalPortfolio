@@ -400,8 +400,17 @@ def test_simulate_rounding_is_two_decimals():
     result = finance.simulate_pac(33.333, 1, 7.5)
 
     assert result["monthly"] == 33.33
-    assert result["total_contributed"] == round(33.333 * 12, 2)
+    assert result["total_contributed"] == 399.96
     assert result["projected_value"] == round(result["projected_value"], 2)
+
+
+def test_simulate_monthly_rounded_before_any_calculation():
+    result = finance.simulate_pac(33.333, 1, 0)
+
+    assert result["monthly"] == 33.33
+    assert result["total_contributed"] == 399.96
+    assert result["projected_value"] == 399.96
+    assert result["yearly"] == [{"year": 1, "contributed": 399.96, "value": 399.96}]
 
 
 def test_simulate_boundaries_accepted():

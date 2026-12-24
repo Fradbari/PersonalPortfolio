@@ -536,6 +536,9 @@ def _is_number(value: object) -> bool:
 def simulate_pac(monthly: float, years: int, annual_return_pct: float = 0.0) -> dict:
     """R9: valore di un PAC con versamento a inizio mese. Il rendimento e' sempre un'ipotesi
     inserita dall'utente (D8), mai stimata qui. Solleva `InvalidSimulation` sui parametri non validi."""
+    # Arrotondato prima di controlli e calcoli: `contributed` e `value` coerenti col `monthly` restituito.
+    if _is_number(monthly):
+        monthly = round(float(monthly), 2)
     if not _is_number(monthly) or not 0 < monthly <= _PAC_MAX_MONTHLY:
         raise InvalidSimulation(PAC_MONTHLY_MESSAGE)
     if isinstance(years, bool) or not isinstance(years, int) or not 1 <= years <= _PAC_MAX_YEARS:
@@ -553,7 +556,7 @@ def simulate_pac(monthly: float, years: int, annual_return_pct: float = 0.0) -> 
             {"year": year, "contributed": round(monthly * 12 * year, 2), "value": round(value, 2)}
         )
     return {
-        "monthly": round(float(monthly), 2),
+        "monthly": monthly,
         "years": years,
         "annual_return_pct": float(annual_return_pct),
         "total_contributed": yearly[-1]["contributed"],

@@ -697,9 +697,9 @@ null per `reached`/`insufficient_data`/`unreachable` anche con scadenza: la UI m
 (4) R7/R8 letterali: riga Finance+ con tipo `expense` entra in capacità e top spese; riga Finance− con tipo `income`
 entra in `quota_investita` e `savings_rate`; escluderle richiede un emendamento a R7/R8; (5) spesa in sospeso con
 `category_raw` in Finance− conta come non-Finance nella capacità (valutare `category_raw.not_in(expense)`);
-(6) `simulate_pac`: `contributed` usa `monthly` non arrotondato, mentre la risposta riporta `monthly` arrotondato
+(6) ~~`simulate_pac`: `contributed` usa `monthly` non arrotondato, mentre la risposta riporta `monthly` arrotondato
 (33.333 → `monthly` 33.33, `total_contributed` 400.0): arrotondare `monthly` all'ingresso e aggiornare
-`test_finance_stats.py` (~riga 403); (7) `years` accetta solo `int`: in T7 il router converte da `str` con `int()` e
+`test_finance_stats.py` (~riga 403)~~ **CHIUSO in S3** (`monthly` arrotondato a 2 decimali prima di ogni calcolo; `total_contributed` 399.96, test aggiornato); (7) `years` accetta solo `int`: in T7 il router converte da `str` con `int()` e
 rifiuta «10.5»; (8) `_expense_sum_by_category` chiamata prima del guard `if not months` (innocuo, riordinare);
 (9) test mancanti in `test_finance_service.py`: limite inferiore e futuro per `pending_count`/`inconsistent`, e R1 con
 fuso (transazione alle 09:30 locali dopo l'ora UTC congelata ma prima di `now` locale).
