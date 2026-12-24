@@ -30,6 +30,7 @@ export function CategoriesPending() {
   return (
     <div>
       <h2 className="mb-4 text-lg font-semibold">Categorie pending</h2>
+      <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
@@ -65,6 +66,7 @@ export function CategoriesPending() {
           ))}
         </tbody>
       </table>
+      </div>
       {data?.length === 0 ? <p className="text-muted-foreground">Nessuna categoria in coda.</p> : null}
       {resolveMutation.error ? (
         <p className="mt-3 text-destructive">{(resolveMutation.error as Error).message}</p>

@@ -329,6 +329,7 @@ export function Transactions() {
         <p className="mb-3 text-destructive">{(transactionsError as Error).message}</p>
       ) : null}
 
+      <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
@@ -440,6 +441,7 @@ export function Transactions() {
           ))}
         </tbody>
       </table>
+      </div>
       {deleteMutation.error ? (
         <p className="mt-3 text-destructive">{(deleteMutation.error as Error).message}</p>
       ) : null}
