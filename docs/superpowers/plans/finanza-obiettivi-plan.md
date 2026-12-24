@@ -232,9 +232,9 @@ risparmi usa l'espressione 'saldo cumulato'.
 
 ## Avvio di ogni sessione (thread principale)
 Il branch `finanza-obiettivi` è pubblicato su origin: **niente rebase e niente force push**, mai.
-Il 14.6 non è ancora su `master`: finché non lo è, si lavora dalla base `33723c3`. Quando il 14.6 sarà
-mergiato, a inizio sessione si fa `git merge master` dentro `finanza-obiettivi` (mai rebase). Prima del
-merge finale del 14.7, `master` deve contenere il 14.6.
+Il 14.6 è su `master` (merge `--no-ff`) e il branch lo contiene (`git merge master`, merge `41e2640`).
+Se `master` avanza ancora, a inizio sessione si ripete `git merge master` dentro `finanza-obiettivi`
+(mai rebase).
 Precondizioni a ogni avvio (se una fallisce: STOP):
 - `alembic heads` = `0008` in S1 (da S2 in poi `0009`, una sola riga);
 - `pytest backend/tests -q` = numero di `master` in S1 (riportarlo nel report), poi numero della
