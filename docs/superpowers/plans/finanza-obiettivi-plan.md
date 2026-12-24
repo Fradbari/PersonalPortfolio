@@ -764,9 +764,8 @@ risposta arrivata); (s2) **chiuso** (`test_patch_goal` deterministico, 20/20 ese
 
 Review finale whole-branch S6 (review-agent Opus: 0 Critical, 2 Important **corretti**: il focus sull'esito dei consigli
 veniva preso anche se l'utente si era spostato altrove, ora solo se è ancora sul bottone o sul `body`; la conferma di
-azzeramento in `Backup.tsx` e la guida non elencavano gli obiettivi tra ciò che resta). Minor aperti: (f1)
-`docs/SECURITY.md` descrive l'uscita dati verso l'AI solo per «Assistente AI», manca `POST /finance/advice` (aggregati,
-nomi di categorie, titoli degli obiettivi): **da chiudere per primo**; (f2) USER_GUIDE, Scenario: la pagina mostra
+azzeramento in `Backup.tsx` e la guida non elencavano gli obiettivi tra ciò che resta). Minor: (f1) **CHIUSO** (`docs/SECURITY.md`, sottoparagrafo «Consigli della pagina /finanza» con `POST /finance/advice`);
+Minor aperti: (f2) USER_GUIDE, Scenario: la pagina mostra
 risparmio e «Ritmo mensile», non media della spesa e tasso di risparmio; (f3) guida e ADR-0044: le transazioni in
 sospeso sono fuori solo dal contributo (entrano in tasso di risparmio e statistiche R8); (f4) con `pac_sostenibile`
 null il campo «Importo mensile» parte da 100, non documentato; (f5) l'eccezione su `test_spa_routing.py` manca

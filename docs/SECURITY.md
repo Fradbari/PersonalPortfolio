@@ -175,6 +175,13 @@ progetto non ha né usa una chiave propria. Vale la pena leggere le condizioni d
 scelto per capire se e per quanto conserva i contenuti inviati: è una decisione che resta tua, non
 del progetto.
 
+### Consigli della pagina /finanza (`POST /finance/advice`, ADR-0044)
+
+Solo su **clic esplicito** del bottone «Consigli». Inviano al provider: aggregati, nomi reali delle
+categorie (top-5 di spesa e categorie Finance), titoli degli obiettivi, statistiche e la simulazione PAC
+ricalcolata dal backend. **Non inviano** righe di transazione, commenti, tag, conti né id. Il piano
+gratuito del provider può usare i contenuti secondo i propri termini. Dettagli in ADR-0044.
+
 **La chiave.** In `.env`, mai nel repository, coperta dall'hook pre-commit content-based (ADR-0011).
 Se `AI_PROVIDER` è vuoto o la chiave manca, l'endpoint risponde con un errore esplicito e il resto
 dell'app continua a funzionare (degradazione graceful, ADR-0023 punto 8).
