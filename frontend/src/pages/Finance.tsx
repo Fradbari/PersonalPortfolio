@@ -1,8 +1,8 @@
 // frontend/src/pages/Finance.tsx
 //
-// Pagina `/finanza`: avvisi, contributo al risparmio (formula D2) e obiettivi. Tutti i calcoli
-// arrivano dal backend (`/finance/summary`, `/finance/goals`): qui solo presentazione. Le categorie
-// del perimetro si scelgono in `/impostazioni`, mai in questa pagina.
+// Pagina `/finanza`: avvisi, contributo al risparmio (formula D2), PAC e obiettivi. Tutti i calcoli
+// arrivano dal backend (`/finance/*`): qui solo presentazione. Le categorie del perimetro si
+// scelgono in `/impostazioni`, mai in questa pagina.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -19,6 +19,7 @@ import {
 } from 'recharts'
 import { DashboardPanel } from '@/components/dashboard/DashboardPanel'
 import { EmptyState } from '@/components/dashboard/EmptyState'
+import { PacSection, type PacSimulation, type PacStats } from '@/components/finance/PacSection'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -54,6 +55,7 @@ interface FinanceSummary {
   avg_contributo_3: number
   avg_contributo_12: number
   savings_rate: number
+  stats: PacStats
 }
 
 interface Goal {
@@ -90,6 +92,8 @@ export function Finance() {
     queryKey: ['finance', 'summary'],
     queryFn: () => api.get<FinanceSummary>('/finance/summary'),
   })
+  // Ultima simulazione PAC eseguita: sta qui perché servirà anche ai consigli.
+  const [simulation, setSimulation] = useState<PacSimulation | null>(null)
 
   return (
     <div className="min-w-0 space-y-6">
@@ -109,6 +113,7 @@ export function Finance() {
         </>
       ) : null}
 
+      <PacSection stats={summary.data?.stats} simulation={simulation} onSimulation={setSimulation} />
       <GoalsSection />
     </div>
   )
