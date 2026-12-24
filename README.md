@@ -109,7 +109,7 @@ rigenerano: [docs/USER_GUIDE.md](docs/USER_GUIDE.md#importante-i-dati-sono-su-un
 
 ## Le pagine dell'interfaccia
 
-L'interfaccia (React, servita dal backend su **http://localhost:8000**) ha otto pagine. Il
+L'interfaccia (React, servita dal backend su **http://localhost:8000**) ha nove pagine. Il
 dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 
 | Pagina | Percorso | Cosa ci fai |
@@ -121,6 +121,7 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 | Conti | `/conti` | Rinomini un conto, ne unisci due, elimini un conto senza transazioni |
 | Backup | `/backup-restore` | Backup manuale, test di Google Drive, elenco e restore, «Zona pericolosa» (elimina un mese, azzera i dati) |
 | Assistente AI | `/assistente-ai` | Domande in linguaggio naturale, conversazioni salvate in locale e riprendibili |
+| Finanza | `/finanza` | PAC, contributo al risparmio, obiettivi di risparmio, simulatore PAC, scenario e consigli AI con avviso |
 | Impostazioni | `/impostazioni` | L'unico punto di configurazione: tema, URL Metabase, anno minimo dell'import, backup, assistente AI, fuso orario |
 
 ## Stack
@@ -214,17 +215,17 @@ i piani storici in `docs/superpowers/`.
 | Blocco 1 `data-ops` | Azzeramento dati, cancellazione di un mese, unione ed eliminazione conti | 0038, 0039 |
 | Blocco 2 `ai-chat-ux` | Chat AI: data e fuso, attesa visibile, modello selezionabile | 0040 |
 | Blocco `storico-anni-dashboard` (14.5, mergiato) | Import storico su tutti gli anni, selezione delle transazioni da importare, doppioni tra le due fonti, dashboard su 12 mesi o tutto lo storico | 0043 (proposto) |
-| Blocco 3 `metabase-optional` (14.6, in attesa di merge) | Metabase spenta di default, profilo `metabase` | 0041 |
+| Blocco 3 `metabase-optional` (14.6, mergiato) | Metabase spenta di default, profilo `metabase` | 0041 |
 
 Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Stato e versione
 
-Versione **0.1.0-phase14.5**: il blocco `storico-anni-dashboard` è mergiato e in produzione. Il backend, l'interfaccia (8 pagine), il backup, la
+Versione **0.1.0-phase14.7** (branch `finanza-obiettivi`, in attesa di merge; la produzione è ancora alla versione precedente): aggiunge la pagina Finanza (PAC, obiettivi di risparmio, simulatore, scenario e consigli AI). Il backend, l'interfaccia (9 pagine), il backup, la
 chat AI con storico e le operazioni sui dati (unione e eliminazione conti, cancellazione di un
 mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i prossimi passi
-(Metabase opzionale, blocco 14.6 chiuso sul branch e in attesa di merge) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+(Metabase opzionale, blocco 14.6 già in `master`) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Limiti noti
 

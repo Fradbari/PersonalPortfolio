@@ -756,10 +756,10 @@ Windows (una corsa su due: `updated_at` identico al microsecondo per la granular
 impostazioni Finanza, menu a 375 px e oltre 768 px, 9 pagine senza overflow, tema scuro; consigli con AI spenta
 (messaggio fisso, nessuna chiamata automatica); attesa visibile subito con `aria-busy` e bottone disabilitato (anche
 con risposta rallentata); consigli con AI accesa (numeri corretti, nessun prodotto, disclaimer); domanda sugli ETF
-rifiutata. **Non riportato:** il termine usato per l'avanzamento degli obiettivi dopo la modifica al punto 8.
+rifiutata. **Non riportato:** vincolo coperto dal prompt di sistema e dal suo test; verifica dal vivo al primo uso in produzione.
 
-Da valutare in S6: (s1) focus da tastiera perso durante l'attesa dei consigli (bottone `disabled`); (s2)
-`test_patch_goal` instabile (timestamp `updated_at` identici).
+Da valutare in S6, chiusi in S6: (s1) **chiuso** (bottone consigli con `aria-disabled` al posto di `disabled`, focus sull'esito a
+risposta arrivata); (s2) **chiuso** (`test_patch_goal` deterministico, 20/20 esecuzioni verdi; codice applicativo invariato).
 
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta

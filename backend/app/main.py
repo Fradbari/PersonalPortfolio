@@ -91,7 +91,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.5", lifespan=lifespan)
+app = FastAPI(title="Personal Portfolio", version="0.1.0-phase14.7", lifespan=lifespan)
 
 FORM_PART_TOO_LARGE_DETAIL = "Selezione troppo grande: importa un mese alla volta."
 
