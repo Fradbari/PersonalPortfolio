@@ -6,6 +6,7 @@ import { AiAssistant } from './pages/AiAssistant'
 import { Backup } from './pages/Backup'
 import { CategoriesPending } from './pages/CategoriesPending'
 import { Dashboard } from './pages/Dashboard'
+import { Finance } from './pages/Finance'
 import { Import } from './pages/Import'
 import { Settings } from './pages/Settings'
 import { Transactions } from './pages/Transactions'
@@ -21,6 +22,7 @@ export default function App() {
           <Route path="/import" element={<Import />} />
           <Route path="/categorie-pending" element={<CategoriesPending />} />
           <Route path="/conti" element={<Accounts />} />
+          <Route path="/finanza" element={<Finance />} />
           <Route path="/backup-restore" element={<Backup />} />
           <Route path="/assistente-ai" element={<AiAssistant />} />
           <Route path="/impostazioni" element={<Settings />} />

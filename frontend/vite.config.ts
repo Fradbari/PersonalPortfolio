@@ -53,6 +53,9 @@ export default defineConfig({
       // italiano, ADR-0033) -> nessuna collisione di path esatto ne' di prefisso, non
       // serve il pattern bypass. Un test backend (test_vite_proxy_spa.py) lo verifica.
       '/data': PROXY_TARGET,
+      // '/finance': API della pagina "/finanza". Non e' un prefisso di "/finanza"
+      // ('financ' vs 'finanz') -> nessuna collisione, niente bypass.
+      '/finance': PROXY_TARGET,
     },
   },
   build: { outDir: 'dist' },

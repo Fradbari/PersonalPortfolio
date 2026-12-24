@@ -137,6 +137,7 @@ SPA_ROUTES = frozenset(
         "/import",
         "/categorie-pending",
         "/conti",
+        "/finanza",
         "/backup-restore",
         "/assistente-ai",
         "/impostazioni",

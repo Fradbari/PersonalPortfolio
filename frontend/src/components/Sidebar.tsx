@@ -8,6 +8,7 @@ const links = [
   { to: '/import', label: 'Import' },
   { to: '/categorie-pending', label: 'Categorie pending' },
   { to: '/conti', label: 'Conti' },
+  { to: '/finanza', label: 'Finanza' },
   { to: '/backup-restore', label: 'Backup' },
   { to: '/assistente-ai', label: 'Assistente AI' },
   { to: '/impostazioni', label: 'Impostazioni' },

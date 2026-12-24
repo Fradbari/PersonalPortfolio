@@ -67,6 +67,7 @@ _EXPECTED_SPA_ROUTES = frozenset(
         "/import",
         "/categorie-pending",
         "/conti",
+        "/finanza",
         "/backup-restore",
         "/assistente-ai",
         "/impostazioni",
@@ -132,7 +133,7 @@ def _registered_api_paths() -> frozenset[str]:
 # --- Test 1: invariante ADR-0033 -------------------------------------------------
 
 
-def test_spa_routes_are_exactly_the_eight_expected_paths():
+def test_spa_routes_are_exactly_the_nine_expected_paths():
     assert SPA_ROUTES == _EXPECTED_SPA_ROUTES
     assert "/backup" not in SPA_ROUTES
 
