@@ -286,6 +286,49 @@ def test_scenario_ok(env):
     }
 
 
+def _seed_income_only(maker):
+    with maker() as session:
+        category = Category(name="CategoriaEntrataY")
+        session.add(category)
+        session.flush()
+        session.add(
+            Transaction(
+                date=datetime(2026, 10, 10, 12),
+                amount=50.0,
+                type="income",
+                category_id=category.id,
+                category_raw=category.name,
+                account="ContoFinA",
+                source="my_finance",
+                hash_dedup=f"fin-router-{next(_counter)}",
+            )
+        )
+        session.commit()
+
+
+def test_scenario_income_only_422(env):
+    client, maker = env
+    _seed(maker)
+    _seed_income_only(maker)
+
+    resp = client.get("/finance/scenario", params={"category": "CategoriaEntrataY", "reduce_pct": 10})
+
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": "La categoria non è una categoria di spesa."}
+
+
+def test_categories_type_expense(env):
+    client, maker = env
+    _seed(maker)
+    _seed_income_only(maker)
+
+    expense = [c["name"] for c in client.get("/categories", params={"type": "expense"}).json()]
+    everything = [c["name"] for c in client.get("/categories").json()]
+
+    assert expense == ["CategoriaFinA", "CategoriaSpesaX"]
+    assert everything == ["CategoriaFinA", "CategoriaSpesaX", "CategoriaFinB", "CategoriaEntrataY"]
+
+
 # --- simulatore PAC ---------------------------------------------------------------
 
 

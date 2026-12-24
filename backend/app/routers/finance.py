@@ -30,6 +30,7 @@ GOAL_NOT_FOUND_MESSAGE = "Obiettivo non trovato."
 DUE_BEFORE_START_MESSAGE = "La scadenza non può precedere la data di inizio."
 CATEGORY_NOT_FOUND_MESSAGE = "Categoria non trovata."
 CATEGORY_IN_PERIMETER_MESSAGE = "La categoria fa parte del perimetro Finanza."
+CATEGORY_NOT_EXPENSE_MESSAGE = "La categoria non è una categoria di spesa."
 PERIMETER_NOT_CONFIGURED_MESSAGE = "Configura le categorie Finanza in Impostazioni."
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -184,6 +185,8 @@ def get_scenario(
         raise HTTPException(status_code=404, detail=CATEGORY_NOT_FOUND_MESSAGE) from exc
     except finance.CategoryInPerimeter as exc:
         raise HTTPException(status_code=422, detail=CATEGORY_IN_PERIMETER_MESSAGE) from exc
+    except finance.CategoryNotExpense as exc:
+        raise HTTPException(status_code=422, detail=CATEGORY_NOT_EXPENSE_MESSAGE) from exc
 
 
 def _parse(value: str | None, cast: type[int] | type[float]) -> int | float | None:

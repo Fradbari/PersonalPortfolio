@@ -736,6 +736,14 @@ Review S5 (review-agent Opus: 0 Critical, 3 Important). **Corretti**: scenario e
 guardare anche `KpiCards` a 375 px. T13: wrapper `overflow-x-auto` aggiunto a `Transactions.tsx` e
 `CategoriesPending.tsx`, oltre i file della scheda.
 
+CP2 (2026-12-24): superati pagina `/finanza`, simulatore, scenario, consigli con AI spenta, nessuna chiamata AI
+automatica, 375 px su 9 pagine, menu (Esc e focus), tema scuro. Esiti **non ancora riportati**: consigli con AI
+accesa, domanda sugli ETF, dialog obiettivi, impostazioni, chiusura del menu con sfondo e link, oltre 768 px.
+Correzioni dal CP2, con emendamenti al contratto (da riportare in ADR-0044 a T14): scenario solo su categorie di
+spesa (`GET /categories?type=expense`; categoria di sola entrata → 422 «La categoria non è una categoria di
+spesa.»); importo PAC precompilato = `pac_sostenibile` troncato all'euro (sotto 1 € campo vuoto); avviso di
+incoerenza al singolare con 1; 502 nei consigli con testo fisso (chiude I2 della review S5, emenda T12).
+
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.

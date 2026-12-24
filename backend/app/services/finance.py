@@ -49,6 +49,10 @@ class CategoryInPerimeter(Exception):
     """La categoria fa parte di una delle due liste Finanza."""
 
 
+class CategoryNotExpense(Exception):
+    """La categoria ha transazioni di entrata e nessuna di spesa."""
+
+
 class InvalidSimulation(ValueError):
     """Parametri del simulatore PAC non validi; `message` e' una delle costanti `PAC_*_MESSAGE`."""
 
@@ -368,13 +372,19 @@ def top_expenses(session: Session, *, now: datetime, limit: int = 5) -> list[dic
 def scenario(session: Session, *, category: str, reduce_pct: int) -> dict:
     """Effetto sul `rate` e sulle ETA degli obiettivi se la spesa di `category` scendesse di
     `reduce_pct` per cento (forma API di `GET /finance/scenario`). Solleva `CategoryNotFound` se la
-    categoria non esiste, `CategoryInPerimeter` se e' in una delle due liste Finanza."""
+    categoria non esiste, `CategoryInPerimeter` se e' in una delle due liste Finanza,
+    `CategoryNotExpense` se ha solo entrate."""
     exists = session.execute(select(Category.id).where(Category.name == category)).first()
     if exists is None:
         raise CategoryNotFound(category)
     income, expense = perimeter(session)
     if category in income or category in expense:
         raise CategoryInPerimeter(category)
+    types = set(
+        session.execute(select(Transaction.type).where(Transaction.category_id == exists[0]).distinct()).scalars()
+    )
+    if "income" in types and "expense" not in types:
+        raise CategoryNotExpense(category)
 
     now = now_local(session)
     months = _w12_months(session, now=now)

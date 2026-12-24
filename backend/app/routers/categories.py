@@ -1,6 +1,8 @@
 """`/categories*` — categorie canoniche + coda di riconciliazione (ADR-0006/ADR-0013)."""
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select, update
@@ -32,8 +34,16 @@ def list_pending(session: Session = Depends(get_session)):
 
 
 @router.get("/categories")
-def list_categories(session: Session = Depends(get_session)):
-    categories = session.execute(select(Category).order_by(Category.id)).scalars().all()
+def list_categories(type: Literal["expense"] | None = None, session: Session = Depends(get_session)):
+    """`type=expense`: solo le categorie con almeno una transazione di spesa."""
+    stmt = select(Category).order_by(Category.id)
+    if type == "expense":
+        stmt = stmt.where(
+            select(Transaction.id)
+            .where(Transaction.category_id == Category.id, Transaction.type == "expense")
+            .exists()
+        )
+    categories = session.execute(stmt).scalars().all()
     return [{"id": c.id, "name": c.name} for c in categories]
 
 

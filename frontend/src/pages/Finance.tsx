@@ -162,7 +162,11 @@ function Warnings({ summary }: { summary: FinanceSummary }) {
       ) : null}
       {summary.inconsistent_count > 0 ? (
         <div className={WARNING_CLASS}>
-          <p>{summary.inconsistent_count} movimenti Finance con tipo incoerente non conteggiati</p>
+          <p>
+            {summary.inconsistent_count === 1
+              ? '1 movimento Finance con tipo incoerente non conteggiato'
+              : `${summary.inconsistent_count} movimenti Finance con tipo incoerente non conteggiati`}
+          </p>
           <ul className="mt-1 list-disc pl-5">
             {summary.inconsistent.map((item) => (
               <li key={`${item.category}-${item.type}`}>
@@ -444,6 +448,7 @@ function GoalCard({
 const ALERT_CLASS = 'break-words rounded border border-destructive bg-destructive/15 p-2 text-sm text-foreground'
 const GENERIC_ERROR_MESSAGE = 'Qualcosa è andato storto, riprova.'
 const AI_OFF_MESSAGE = "Consigli AI non disponibili: l'AI non è configurata."
+const AI_FAILED_MESSAGE = 'Il servizio AI ha restituito un errore, riprova più tardi.'
 
 /** Solo il testo del backend (o quello di rete di `api`): mai messaggi tecnici del browser. */
 function errorText(error: unknown): string {
@@ -470,8 +475,8 @@ function ScenarioSection({ summary }: { summary: FinanceSummary }) {
   const [submitted, setSubmitted] = useState<{ category: string; pct: number } | null>(null)
 
   const categories = useQuery<{ id: number; name: string }[]>({
-    queryKey: ['categories'],
-    queryFn: () => api.get<{ id: number; name: string }[]>('/categories'),
+    queryKey: ['categories', 'expense'],
+    queryFn: () => api.get<{ id: number; name: string }[]>('/categories?type=expense'),
   })
   // Stessa cache della sezione obiettivi: serve solo per i titoli.
   const goals = useQuery<Goal[]>({
@@ -652,7 +657,7 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
 
       {advice.error ? (
         <p role="alert" className={ALERT_CLASS}>
-          {status === 400 ? AI_OFF_MESSAGE : errorText(advice.error)}
+          {status === 400 ? AI_OFF_MESSAGE : status === 502 ? AI_FAILED_MESSAGE : errorText(advice.error)}
           {status === 409 ? (
             <>
               {' '}

@@ -136,7 +136,7 @@ function Simulator({
   const [returnText, setReturnText] = useState('0')
 
   // PAC sostenibile 0: campo vuoto, né "0" (già in errore) né 100 (sopra il sostenibile).
-  const sustainable = stats ? (stats.pac_sostenibile === null ? 100 : Math.round(stats.pac_sostenibile)) : 0
+  const sustainable = stats ? (stats.pac_sostenibile === null ? 100 : Math.floor(stats.pac_sostenibile)) : 0
   const defaultMonthly = sustainable > 0 ? String(sustainable) : ''
   const monthlyValue = monthlyText ?? defaultMonthly
 
