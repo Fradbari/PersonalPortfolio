@@ -160,8 +160,11 @@ def test_create_goal_due_before_start_422(env):
 def test_patch_goal(env):
     client, maker = env
     goal_id = _create(client, due_date="2027-06-30")["id"]
+    # `updated_at` retrodatato: su Windows l'orologio puo' dare a POST e PATCH lo stesso istante.
+    before = datetime(2000, 1, 1)
     with maker() as session:
-        before = session.get(SavingsGoal, goal_id).updated_at
+        session.get(SavingsGoal, goal_id).updated_at = before
+        session.commit()
 
     resp = client.patch(f"/finance/goals/{goal_id}", json={"target_amount": 2000.0})
 
