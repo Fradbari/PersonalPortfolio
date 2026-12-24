@@ -685,6 +685,7 @@ produzione a `0009` solo su istruzione dell'utente.
    `test_account_aliases_schema.py` (`_base_revision()` ora parte da 0008, non più dalla head).
 5. **T7**: `test_writer_section.py`, `INSIDE_WRITER` + 3 rotte `/finance/goals` (POST, PATCH, DELETE).
 6. **T8**: `test_writer_section.py`, `("POST", "/finance/advice")` in `OUTSIDE`.
+7. **T10** (dichiarata in S6): `test_spa_routing.py`, `"/finanza"` tra le rotte attese (da 8 a 9, funzione rinominata).
 Più l'aggiornamento di versione in `test_health_version.py` (T14), atteso a ogni blocco.
 
 ## Registro rinvii
@@ -756,10 +757,22 @@ Windows (una corsa su due: `updated_at` identico al microsecondo per la granular
 impostazioni Finanza, menu a 375 px e oltre 768 px, 9 pagine senza overflow, tema scuro; consigli con AI spenta
 (messaggio fisso, nessuna chiamata automatica); attesa visibile subito con `aria-busy` e bottone disabilitato (anche
 con risposta rallentata); consigli con AI accesa (numeri corretti, nessun prodotto, disclaimer); domanda sugli ETF
-rifiutata. **Non riportato:** vincolo coperto dal prompt di sistema e dal suo test; verifica dal vivo al primo uso in produzione.
+rifiutata. **Termine usato per l'avanzamento degli obiettivi:** vincolo coperto dal prompt di sistema e dal suo test; verifica dal vivo al primo uso in produzione.
 
 Da valutare in S6, chiusi in S6: (s1) **chiuso** (bottone consigli con `aria-disabled` al posto di `disabled`, focus sull'esito a
 risposta arrivata); (s2) **chiuso** (`test_patch_goal` deterministico, 20/20 esecuzioni verdi; codice applicativo invariato).
+
+Review finale whole-branch S6 (review-agent Opus: 0 Critical, 2 Important **corretti**: il focus sull'esito dei consigli
+veniva preso anche se l'utente si era spostato altrove, ora solo se è ancora sul bottone o sul `body`; la conferma di
+azzeramento in `Backup.tsx` e la guida non elencavano gli obiettivi tra ciò che resta). Minor aperti: (f1)
+`docs/SECURITY.md` descrive l'uscita dati verso l'AI solo per «Assistente AI», manca `POST /finance/advice` (aggregati,
+nomi di categorie, titoli degli obiettivi): **da chiudere per primo**; (f2) USER_GUIDE, Scenario: la pagina mostra
+risparmio e «Ritmo mensile», non media della spesa e tasso di risparmio; (f3) guida e ADR-0044: le transazioni in
+sospeso sono fuori solo dal contributo (entrano in tasso di risparmio e statistiche R8); (f4) con `pac_sostenibile`
+null il campo «Importo mensile» parte da 100, non documentato; (f5) l'eccezione su `test_spa_routing.py` manca
+nell'elenco di ADR-0044; (f6) elementi focalizzati che sono anche live region: possibile doppia lettura (non provata);
+(f7) riga «Impostazioni» del README senza la sezione Finanza; (f8) CLAUDE.md, blocco 14.6: «branch già su origin con il
+solo piano» superato.
 
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta

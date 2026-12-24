@@ -762,7 +762,7 @@ richiesta viene rifiutata (errore con il conteggio) e non cambia nulla.
 
 **Azzerare tutti i dati** (`/backup-restore` → Zona pericolosa → "Azzera i dati…"): si conferma scrivendo
 `AZZERA` (maiuscolo, esatto: con `azzera` il pulsante resta spento). Vengono cancellati transazioni, batch
-di import, mappa categorie, categorie pending e categorie. **Restano** conti, alias, impostazioni e chat.
+di import, mappa categorie, categorie pending e categorie. **Restano** conti, alias, impostazioni, chat e obiettivi di risparmio.
 
 **Come si annulla.** Il backup preventivo è la via d'uscita, e il suo timestamp compare nel messaggio di
 esito:

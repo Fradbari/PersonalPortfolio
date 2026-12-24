@@ -633,12 +633,15 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
   })
   const status = advice.error instanceof ApiError ? advice.error.status : null
 
-  // A risposta arrivata il focus va sull'esito; al primo caricamento (nessun dato né errore) no.
+  // A risposta arrivata il focus va sull'esito, ma solo se l'utente non si è spostato altrove nel
+  // frattempo (l'attesa è lunga); al primo caricamento (nessun dato né errore) no.
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const textRef = useRef<HTMLParagraphElement>(null)
   const errorRef = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
-    if (advice.error) errorRef.current?.focus()
-    else if (advice.data) textRef.current?.focus()
+    const target = advice.error ? errorRef.current : advice.data ? textRef.current : null
+    const active = document.activeElement
+    if (active === buttonRef.current || active === document.body) target?.focus()
   }, [advice.data, advice.error])
 
   return (
@@ -654,6 +657,7 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
       <div className="flex flex-wrap items-center gap-3">
         {/* aria-disabled e non disabled: il bottone resta focalizzabile durante l'attesa. */}
         <Button
+          ref={buttonRef}
           aria-disabled={advice.isPending}
           className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
           onClick={() => {
