@@ -81,6 +81,10 @@ Non esistono varianti autorizzate: né `docker compose build` seguito da `up -d`
 `docker compose up -d` come alternativa. Il `--build` rende il comando idempotente — se nulla
 è cambiato la build è no-op (cache) e non produce mai un'immagine stale.
 
+Metabase è **opzionale, spenta di default**: il comando standard avvia solo il backend. Per accendere
+Metabase (solo per la misura del §5 o se la vuoi attiva) il comando è lo stesso con il profilo:
+`docker compose --profile metabase up -d --build`. Il profilo non cambia il file né la build.
+
 **Prima build sul Pi**: è una build **nativa** (niente QEMU, niente emulazione — il canale di
 distribuzione è `git clone` + build locale, non un registry, ADR-0024 p.1), e comprende sia il
 build del frontend (`npm ci && npm run build`) sia l'immagine Python del backend. È lecito
@@ -94,18 +98,18 @@ massicce alle dipendenze, sono molto più rapidi grazie alla cache dei layer.
 ## 4. Checklist parte 1 — Validazione full-stack (= milestone F7)
 
 Questa è la milestone letterale di F7: **lo stesso comando, lo stesso file, funziona anche sul
-Pi**. Va eseguita per intero, con il full stack (backend + Metabase) avviato tramite il comando
-standard del §3 — indipendentemente dall'esito della misura Metabase del §5 (Modello A,
-ADR-0025 p.3: nessuna topologia alternativa in questa fase).
+Pi**. Va eseguita per intero con il comando standard del §3, che avvia il solo backend: la
+checklist **non** si aspetta `pp-metabase` `healthy` (Metabase è opzionale, spenta di default). La
+misura Metabase del §5 si fa accendendo il profilo, e non è prerequisito di questa parte.
 
-- [ ] Entrambi i container risultano `healthy`:
+- [ ] Il container backend risulta `healthy`:
   ```bash
   docker ps
   ```
-  (colonna `STATUS` per `pp-backend` e `pp-metabase` deve riportare `healthy`, non solo `Up`.
-  **Attenzione**: subito dopo l'avvio è normale vedere `health: starting` anche per molti
-  minuti — non è un errore, vedi §6 "JVM lenta al primo avvio" prima di concludere che
-  qualcosa è rotto)
+  (colonna `STATUS` per `pp-backend` deve riportare `healthy`, non solo `Up`.
+  **Attenzione**: subito dopo l'avvio è normale vedere `health: starting` anche per qualche
+  minuto — non è un errore, vedi §6 prima di concludere che qualcosa è rotto. Se hai acceso anche
+  Metabase con il profilo, `pp-metabase` va verificato solo in quel caso, con il §5)
 - [ ] Endpoint di health del backend risponde con la fase corretta:
   ```bash
   curl http://localhost:8000/health
@@ -127,6 +131,10 @@ ADR-0025 p.3: nessuna topologia alternativa in questa fase).
 
 ## 5. Checklist parte 2 — Misura Metabase e modo operativo (ADR-0025)
 
+La misura si esegue solo con Metabase accesa, cioè con il profilo: `docker compose --profile metabase up -d --build`
+(opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`). Senza il
+profilo non c'è nulla da misurare, e questa parte non blocca la validazione del §4.
+
 Protocollo di misura **fissato prima** di eseguirlo, con definizioni operative esatte e soglie
 già decise (ADR-0025 p.2) — non è a discrezione di chi esegue la misura interpretare "avvio
 completato" o "carico stabile" al momento.
@@ -145,24 +153,25 @@ completato" o "carico stabile" al momento.
 
 ### Esito e modo operativo (Modello A)
 
-La milestone F7 (§4) si valida **sempre** col full stack e col comando standard, a prescindere
-dall'esito di questa misura. Se **tutte** le soglie sono rispettate: **keep** — Metabase resta
-attivo come dashboard principale, nessuna azione ulteriore.
+La milestone F7 (§4) si valida col comando standard, a prescindere da questa misura.
 
-Se una o più soglie sforano, l'esito è una **raccomandazione operativa post-validazione**, non
-una topologia alternativa né un file o comando diverso (ADR-0025 p.3):
+Il modo operativo è **Metabase spenta come default** (opzionale, spenta di default): la UI React è la
+dashboard quotidiana, e il comando standard del §3 avvia solo il backend. Questa scelta è **per
+scelta, non per misura** (ADR-0041 p.4): i punti aperti P1 e P2 si chiudono così, non per il risultato
+delle soglie qui sotto. Le soglie restano utili come dato informativo se si accende Metabase.
+
+Per accendere o fermare Metabase, senza toccare il file né la build:
 
 ```bash
-# Sospendere Metabase (il container resta definito nel compose, solo fermo)
-docker compose stop metabase
+# Accendere Metabase (opzionale, spenta di default; si accende con il profilo)
+docker compose --profile metabase up -d
 
-# Riattivarlo in un secondo momento (es. hardware futuro più capace)
-docker compose start metabase
+# Fermare Metabase (il container resta definito nel compose, solo fermo)
+docker compose stop metabase
 ```
 
-In questo scenario la UI React diventa la dashboard quotidiana (copre già lettura e scrittura
-sui dati, Fase 5). Metabase **non viene rimosso** dal `docker-compose.yml`: resta disponibile,
-riattivabile con un comando, senza richiedere un nuovo ADR per questo esito (già coperto qui).
+Metabase **non viene rimossa** dal `docker-compose.yml`: resta disponibile, riattivabile con il
+profilo, senza richiedere un nuovo ADR per questo esito.
 
 **L'esito di questa misura va riportato nella sezione "Stato avanzamento" di
 [docs/ARCHITECTURE.md](ARCHITECTURE.md)** alla riga F7, con i numeri effettivi rilevati.
@@ -171,7 +180,7 @@ riattivabile con un comando, senza richiedere un nuovo ADR per questo esito (gi�
 
 ## 6. Troubleshooting
 
-- **Metabase non diventa `healthy` entro pochi minuti** — non è necessariamente un errore: la
+- **Metabase non diventa `healthy` entro pochi minuti** (solo con il profilo `metabase` acceso; opzionale, spenta di default) — non è necessariamente un errore: la
   JVM su Pi 4 impiega minuti ad avviarsi, e lo `start_period` del healthcheck è **900s (15
   min)** apposta (ADR-0024 p.4). Prima dei 15 minuti, un container ancora `starting` è
   atteso, non un guasto. Se supera i 15 minuti senza diventare `healthy`, allora è un problema

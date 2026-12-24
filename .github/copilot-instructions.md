@@ -7,7 +7,7 @@ Se questo file e `CLAUDE.md` divergono, vale `CLAUDE.md`. Rispondi e scrivi comm
 ## Stack
 Backend Python 3.12 + FastAPI + SQLAlchemy + Alembic, SQLite in WAL (unico writer = FastAPI).
 Frontend React + Vite + TypeScript + TanStack Query + Tailwind v3 + Recharts (servito da FastAPI in
-produzione). Docker Compose (`pp-backend`, `pp-metabase`).
+produzione). Docker Compose (`pp-backend`; `pp-metabase` opzionale, spenta di default, si accende con `docker compose --profile metabase up -d`).
 
 ## Regole non negoziabili (sintesi, stessa numerazione di CLAUDE.md)
 1. Nessun secret nei commit (hook pre-commit content-based). Mai leggere, scrivere o citare

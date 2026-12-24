@@ -36,7 +36,7 @@ cp .env.example .env
 ```
 
 Variabili rilevanti in `.env` (vedi `.env.example` per l'elenco completo commentato):
-- `BACKEND_PORT` (default 8000), `METABASE_PORT` (default 3000)
+- `BACKEND_PORT` (default 8000), `METABASE_PORT` (default 3000, usata solo con il profilo `metabase`)
 - `GOOGLE_OAUTH_TOKEN_PATH` + `GDRIVE_BACKUP_FOLDER_ID` — solo se vuoi backup su Drive
 - `BACKUP_ON_STARTUP`, `BACKUP_RETENTION` — valori iniziali del backup; una volta avviata l'app si
   cambiano da **Impostazioni** (la scelta salvata lì ha la precedenza)
@@ -66,19 +66,24 @@ flowchart TD
     D --> E{"/health risponde 200?"}
     E -->|"sì, di norma entro circa 90 secondi"| F["Apri http://localhost:8000"]
     E -->|"no"| G["docker compose logs backend, vedi Problemi comuni"]
-    D --> H["pp-metabase parte: healthy dopo qualche minuto"]
-    H --> I["Apri http://localhost:3000 e crea l'account Metabase"]
+    D -.->|"opzionale: solo con --profile metabase"| H["pp-metabase parte: healthy dopo qualche minuto"]
+    H -.-> I["Apri http://localhost:3000 e crea l'account Metabase"]
 ```
+
+Metabase è opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`.
+Senza il profilo `docker compose up -d` avvia solo il backend, e basta: UI React e replica funzionano
+lo stesso.
 
 Verifica health:
 ```bash
 curl http://localhost:8000/health
 ```
 (In PowerShell `curl` è un alias di un altro comando: usa `curl.exe`, oppure apri l'indirizzo nel
-browser.) Risposta attesa: `200` con `{"status":"ok","phase":"..."}`. Entrambi i container devono
-risultare `healthy` (`docker compose ps`) — il backend tipicamente entro ~90s (`start_period`),
-Metabase può impiegare diversi minuti al primo avvio (JVM, `start_period: 900s`, più lento su
-Raspberry Pi che su desktop, ADR-0024).
+browser.) Risposta attesa: `200` con `{"status":"ok","phase":"..."}`. Il container backend deve
+risultare `healthy` (`docker compose ps`) — il backend tipicamente entro ~90s (`start_period`).
+Metabase, se acceso con il profilo (opzionale, spenta di default), può impiegare diversi minuti al
+primo avvio (JVM, `start_period: 900s`, più lento su Raspberry Pi che su desktop, ADR-0024): con il
+solo `docker compose up -d` non c'è nessun `pp-metabase` da attendere.
 
 ## 3. Primo accesso
 
@@ -86,7 +91,7 @@ Raspberry Pi che su desktop, ADR-0024).
 |---|---|---|
 | **Backend API** | `http://localhost:8000` | Anche Swagger UI su `/docs` |
 | **UI React** | `http://localhost:8000` | **Stessa porta del backend** — build statico servito dal container FastAPI (ADR-0019), nessun servizio separato in produzione |
-| **Metabase** | `http://localhost:3000` | Parte vuota: il primo accesso richiede di creare l'account Metabase e di collegare la replica come database SQLite (procedura in [USER_GUIDE.md](USER_GUIDE.md), sezione «Dashboard Metabase»; non è gestito da questo repo) |
+| **Metabase** | `http://localhost:3000` | Opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`. Parte vuota: il primo accesso richiede di creare l'account Metabase e di collegare la replica come database SQLite (procedura in [USER_GUIDE.md](USER_GUIDE.md), sezione «Dashboard Metabase»; non è gestito da questo repo) |
 
 > [!NOTE]
 > La porta 5173 esiste solo in modalità sviluppo (`npm run dev` dentro `frontend/`, Vite dev server
@@ -112,7 +117,7 @@ repository pubblico».
 <details>
 <summary><strong>Porta occupata</strong> (8000 o 3000 già in uso)</summary>
 
-Cambia `BACKEND_PORT`/`METABASE_PORT` in `.env`, poi `docker compose up -d --build`.
+Cambia `BACKEND_PORT` (o `METABASE_PORT`, se usi il profilo `metabase`) in `.env`, poi `docker compose up -d --build`.
 
 </details>
 
@@ -142,7 +147,8 @@ Non modificare mai lo schema a mano (`ALTER TABLE` diretto): ogni cambio richied
 <details>
 <summary><strong>Metabase resta <code>unhealthy</code> a lungo</strong></summary>
 
-Normale nei primi minuti (JVM lenta ad avviarsi, specie su Raspberry Pi). Il `start_period: 900s`
+Riguarda solo il caso in cui hai acceso Metabase con `docker compose --profile metabase up -d`
+(opzionale, spenta di default). Normale nei primi minuti (JVM lenta ad avviarsi, specie su Raspberry Pi). Il `start_period: 900s`
 in `docker-compose.yml` è intenzionalmente alto per non uccidere un avvio lento — se supera i 10
 minuti vedi il protocollo di misura in [RASPBERRY-PI.md](RASPBERRY-PI.md) (ADR-0025).
 

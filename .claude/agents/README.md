@@ -49,7 +49,7 @@ Ordine vincolante: **A prima di B**. C è indipendente funzionalmente, ma **non*
 ## Note
 - Attivarli quando parte la fase relativa. Collegati alla skill superpower generale.
 - Stato: i Blocchi A, B e C (F8-F14) sono chiusi e mergiati su master, così come i blocchi
-  `data-ops` e `ai-chat-ux`; il Blocco 3 (`metabase-optional`) è pianificato. Fase corrente, versione,
+  `data-ops` e `ai-chat-ux`; il Blocco 3 (`metabase-optional`) è chiuso sul branch, in attesa di merge. Fase corrente, versione,
   head Alembic e conteggio dei test cambiano a ogni fase e **non si ripetono qui**: vedi
   [../../CLAUDE.md](../../CLAUDE.md) e [../../docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
   F7 ◐ parcheggiata in attesa hardware, non bloccante — nessun agente dedicato, gestita da

@@ -1,6 +1,7 @@
 # Personal Portfolio — orchestrazione one-click (Fase 0 scheletro)
 # Windows primary, Raspberry arm64 futura (build multi-arch, Fase 7).
-# `docker compose up` => backend + SQLite persistente. Metabase attivato in Fase 3.
+# Avvio standard (`docker compose up -d`) = solo backend + SQLite persistente.
+# Metabase è opzionale: si accende con `docker compose --profile metabase up -d` (ADR-0041).
 
 services:
   backend:
@@ -31,10 +32,12 @@ services:
         max-size: "10m"     # protezione SD card del Pi (ADR-0024 p.3)
         max-file: "3"
 
-  # --- Metabase: Fase 3. Versione PINNATA, mai latest (ADR-0004, ADR-0016). ---
+  # --- Metabase: Fase 3. Versione PINNATA, mai latest (ADR-0004, ADR-0016).
+  # Opzionale, spenta di default (profilo `metabase`); le dashboard salvate stanno in `./metabase-data`. ---
   metabase:
     image: metabase/metabase:v0.62.4
     container_name: pp-metabase
+    profiles: ["metabase"]
     ports:
       - "${METABASE_PORT:-3000}:3000"
     volumes:

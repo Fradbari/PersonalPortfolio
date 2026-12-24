@@ -11,11 +11,12 @@ Sei l'agente dashboard di Personal Portfolio. Leggi `docs/DECISIONS.md` (ADR-000
 - Metabase legge **solo** la replica read-only, **mai** il DB live (ADR-0004).
 - Meccanismo replica: FastAPI fa `shutil.copy2(db_live, db_replica)` al termine di ogni `import_batch`, mai mid-write.
 - Immagine Metabase **pinnata** (mai `latest`); aggiornare solo con backup preventivo + changelog.
+- Metabase è **opzionale, spenta di default**; si accende con `docker compose --profile metabase up -d` (ADR-0041). Il comando standard `docker compose up -d --build` avvia solo il backend.
 - Dashboard: trend mensili, spesa per categoria, entrate vs uscite, breakdown %, saldo per conto.
 
 ## Estensione F13 — pannelli React (ADR-0030)
 
-Sei pannelli **complementari** a Metabase, che resta invariata (ADR-0004/0019 non superati):
+Sei pannelli **complementari** a Metabase (opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`), che resta invariata (ADR-0004/0019 non superati):
 saldo cumulato · cash flow mensile (barre entrate/uscite + linea netto, finestra 12 mesi) · spese
 per categoria (**donut**, top 6 + "altro") · trend risparmio · confronto mese su mese · 4 KPI card.
 
@@ -38,5 +39,5 @@ per categoria (**donut**, top 6 + "altro") · trend risparmio · confronto mese 
   asset/passività che non esiste (ADR-0030 p.4).
 - Se Metabase pesa troppo (Raspberry): valutare skip → UI React (alternativa in ADR-0004), previo ADR.
   Se accade, le dashboard F13 diventano l'unica superficie analitica e ADR-0030 va rivisto con un
-  ADR successivo — è il punto aperto P1 in `docs/ARCHITECTURE.md`.
+  ADR successivo. Il punto P1 in `docs/ARCHITECTURE.md` è chiuso per scelta, non per misura (ADR-0041 p.4).
 - Dubbi → fermati e chiedi.
