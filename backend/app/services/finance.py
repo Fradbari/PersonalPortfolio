@@ -16,9 +16,10 @@ calcolano ETA e scenario, cosi' i numeri mostrati sono coerenti fra loro.
 from __future__ import annotations
 
 import math
+import statistics
 from datetime import date, datetime, time
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Category, SavingsGoal, Transaction
@@ -31,6 +32,14 @@ ADVICE_DISCLAIMER: str = "Indicazioni generali basate sui tuoi dati, non è cons
 _MIN_MONTHS_FOR_RATE = 3
 _MAX_WINDOW = 12
 
+PAC_MONTHLY_MESSAGE: str = "Importo mensile non valido."
+PAC_YEARS_MESSAGE: str = "Durata non valida: da 1 a 50 anni."
+PAC_RETURN_MESSAGE: str = "Rendimento non valido: da -50 a 50%."
+
+_PAC_MAX_MONTHLY = 1_000_000
+_PAC_MAX_YEARS = 50
+_PAC_MAX_RETURN_PCT = 50
+
 
 class CategoryNotFound(Exception):
     """La categoria richiesta non esiste in `categories`."""
@@ -38,6 +47,14 @@ class CategoryNotFound(Exception):
 
 class CategoryInPerimeter(Exception):
     """La categoria fa parte di una delle due liste Finanza."""
+
+
+class InvalidSimulation(ValueError):
+    """Parametri del simulatore PAC non validi; `message` e' una delle costanti `PAC_*_MESSAGE`."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 # --- Calendario -----------------------------------------------------------------
@@ -426,8 +443,127 @@ def _average(entries: list[dict], last: int) -> float:
     return round(sum(item["contributo"] for item in tail) / len(tail), 2)
 
 
+# --- API pubblica: statistiche finanziarie (R8) -----------------------------------
+
+
+def _income_and_spend_by_month(
+    session: Session, *, months: list[str], exclude: list[str]
+) -> dict[str, dict]:
+    """Mese -> {"income", "spend"} sui `months` (chiusi, consecutivi). `income` = tutte le
+    `type == "income"` dell'app (qualsiasi categoria, Finance + e in sospeso comprese); `spend` =
+    tutte le `type == "expense"` con categoria non in `exclude`, comprese quelle in sospeso
+    (`category_id` NULL, join esterno). Mai un filtro sul conto."""
+    if not months:
+        return {}
+    start = _first_of(_idx_of_ym(months[0]))
+    end = _first_of(_idx_of_ym(months[-1]) + 1)
+    if exclude:
+        expense_cond = and_(
+            Transaction.type == "expense",
+            or_(Category.name.is_(None), Category.name.not_in(exclude)),
+        )
+    else:
+        expense_cond = Transaction.type == "expense"
+    ym_col = func.strftime("%Y-%m", Transaction.date)
+    stmt = (
+        select(ym_col, Transaction.type, func.sum(Transaction.amount))
+        .select_from(Transaction)
+        .outerjoin(Category, Category.id == Transaction.category_id)
+        .where(
+            Transaction.date >= start,
+            Transaction.date < end,
+            or_(Transaction.type == "income", expense_cond),
+        )
+        .group_by(ym_col, Transaction.type)
+    )
+    result: dict[str, dict] = {}
+    for ym, type_, total in session.execute(stmt).all():
+        entry = result.setdefault(ym, {"income": 0.0, "spend": 0.0})
+        entry["income" if type_ == "income" else "spend"] += float(total or 0.0)
+    return result
+
+
+def _stats_from_map(session: Session, *, now: datetime, by_month: dict[str, dict], expense: list[str]) -> dict:
+    stats: dict = {
+        "quota_investita": None,
+        "costanza_pac": None,
+        "versamento_medio": None,
+        "versamento_mediano": None,
+        "capacita_di_risparmio": None,
+        "pac_sostenibile": None,
+    }
+
+    window, _n = _rate_window(by_month, cur=_idx(now))
+    if window:
+        deposits = [by_month[ym]["versamenti"] if ym in by_month else 0.0 for ym in window]
+        flows = _income_and_spend_by_month(session, months=window, exclude=expense)
+        income_total = sum(flows.get(ym, {}).get("income", 0.0) for ym in window)
+        if income_total > 0:
+            stats["quota_investita"] = round(sum(deposits) / income_total, 4)
+        paid = [value for value in deposits if value > 0]
+        stats["costanza_pac"] = round(len(paid) / len(window), 4)
+        if paid:
+            stats["versamento_medio"] = round(sum(paid) / len(paid), 2)
+            stats["versamento_mediano"] = round(statistics.median(paid), 2)
+
+    w12 = _w12_months(session, now=now)
+    if w12:
+        flows12 = _income_and_spend_by_month(session, months=w12, exclude=expense)
+        margins = [
+            flows12.get(ym, {}).get("income", 0.0) - flows12.get(ym, {}).get("spend", 0.0) for ym in w12
+        ]
+        capacity = round(sum(margins) / len(w12), 2)
+        stats["capacita_di_risparmio"] = capacity
+        stats["pac_sostenibile"] = round(max(0.0, capacity), 2)
+    return stats
+
+
+def financial_stats(session: Session, *, now: datetime) -> dict:
+    """R8: `quota_investita`, `costanza_pac`, `versamento_medio`, `versamento_mediano`,
+    `capacita_di_risparmio`, `pac_sostenibile`. Finestre `W` (R4) e `W12`; `None` dove R8 lo prevede."""
+    income, expense = perimeter(session)
+    by_month = _finance_by_month(session, now=now, income=income, expense=expense)
+    return _stats_from_map(session, now=now, by_month=by_month, expense=expense)
+
+
+# --- API pubblica: simulatore PAC (R9) --------------------------------------------
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def simulate_pac(monthly: float, years: int, annual_return_pct: float = 0.0) -> dict:
+    """R9: valore di un PAC con versamento a inizio mese. Il rendimento e' sempre un'ipotesi
+    inserita dall'utente (D8), mai stimata qui. Solleva `InvalidSimulation` sui parametri non validi."""
+    if not _is_number(monthly) or not 0 < monthly <= _PAC_MAX_MONTHLY:
+        raise InvalidSimulation(PAC_MONTHLY_MESSAGE)
+    if isinstance(years, bool) or not isinstance(years, int) or not 1 <= years <= _PAC_MAX_YEARS:
+        raise InvalidSimulation(PAC_YEARS_MESSAGE)
+    if not _is_number(annual_return_pct) or not -_PAC_MAX_RETURN_PCT <= annual_return_pct <= _PAC_MAX_RETURN_PCT:
+        raise InvalidSimulation(PAC_RETURN_MESSAGE)
+
+    monthly_rate = (1 + annual_return_pct / 100) ** (1 / 12) - 1
+    value = 0.0
+    yearly: list[dict] = []
+    for year in range(1, years + 1):
+        for _month in range(12):
+            value = (value + monthly) * (1 + monthly_rate)
+        yearly.append(
+            {"year": year, "contributed": round(monthly * 12 * year, 2), "value": round(value, 2)}
+        )
+    return {
+        "monthly": round(float(monthly), 2),
+        "years": years,
+        "annual_return_pct": float(annual_return_pct),
+        "total_contributed": yearly[-1]["contributed"],
+        "projected_value": yearly[-1]["value"],
+        "yearly": yearly,
+    }
+
+
 def summary(session: Session) -> dict:
-    """Forma API di `GET /finance/summary`. `stats` e' riempito da T6: qui le sei chiavi sono None."""
+    """Forma API di `GET /finance/summary`, `stats` (R8) compreso."""
     income, expense = perimeter(session)
     now = now_local(session)
     cur = _idx(now)
@@ -458,12 +594,5 @@ def summary(session: Session) -> dict:
         "avg_contributo_3": _average(monthly, 3),
         "avg_contributo_12": _average(monthly, _MAX_WINDOW),
         "savings_rate": savings_rate_fraction(income_tot, expense_tot),
-        "stats": {
-            "quota_investita": None,
-            "costanza_pac": None,
-            "versamento_medio": None,
-            "versamento_mediano": None,
-            "capacita_di_risparmio": None,
-            "pac_sostenibile": None,
-        },
+        "stats": _stats_from_map(session, now=now, by_month=by_month, expense=expense),
     }
