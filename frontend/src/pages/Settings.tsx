@@ -2,7 +2,7 @@
 //
 // Pagina /impostazioni (F9, ADR-0027). Unico punto di configurazione esposto
 // all'utente (CLAUDE.md regola 6): tema, dashboard esterne, parametri ETL,
-// backup, AI e stato dei secret. Una sola query alimenta valori e metadati
+// backup, AI, data e ora, perimetro Finanza e stato dei secret. Una sola query alimenta valori e metadati
 // (`applies_when`/`source`/`secrets_status`); il tema passa da `useTheme()`
 // (gia' applica classe DOM + localStorage + PUT /settings da solo, T9), le
 // altre chiavi whitelist si salvano con un'unica PUT /settings.
@@ -16,7 +16,7 @@ type SettingSource = 'db' | 'env' | 'default'
 
 interface SettingsItem {
   key: string
-  value: string | number | boolean
+  value: string | number | boolean | string[]
   source: SettingSource
   applies_when: string
 }
@@ -38,7 +38,21 @@ interface EditableValues {
   ai_history_max_turns: number
   timezone: string
   ai_model: string
+  finance_income_categories: string[]
+  finance_expense_categories: string[]
 }
+
+// Risposta di GET /categories.
+interface Category {
+  id: number
+  name: string
+}
+
+// Messaggi 422 fissi del server per le due chiavi Finanza (backend/app/services/settings.py).
+const FINANCE_ERROR_MESSAGES = [
+  'Una categoria non può stare in entrambe le liste Finanza.',
+  'Elenco categorie non valido.',
+]
 
 // Risposta di GET /ai/models (ADR-0040 p.11 e p.13): sempre 200, lista vuota + messaggio
 // fisso se il provider non e' configurato o non risponde. `new_candidates` = nomi (solo nomi)
@@ -133,6 +147,74 @@ function SettingMeta({ item }: { item: SettingsItem | undefined }) {
   )
 }
 
+function toStringList(value: SettingsItem['value'] | undefined): string[] {
+  return Array.isArray(value) ? value : []
+}
+
+interface CategoryChecklistProps {
+  legend: string
+  known: string[]
+  saved: string[]
+  selected: string[]
+  otherSelected: string[]
+  errorId: string | undefined
+  onChange: (next: string[]) => void
+}
+
+// Una checkbox per categoria. I nomi configurati ma assenti dall'elenco restano visibili
+// ("non trovata") finche' non si salva la deselezione, cosi' il controllo non sparisce
+// sotto il focus della tastiera.
+function CategoryChecklist({
+  legend,
+  known,
+  saved,
+  selected,
+  otherSelected,
+  errorId,
+  onChange,
+}: CategoryChecklistProps) {
+  const missing = [...new Set([...saved, ...selected])].filter((name) => !known.includes(name))
+  const names = [...known, ...missing]
+
+  return (
+    <fieldset aria-describedby={errorId} className="min-w-0 rounded border p-3">
+      <legend className="px-1 text-sm font-medium">{legend}</legend>
+      {names.length === 0 ? (
+        <p className="text-xs text-muted-foreground">Nessuna categoria disponibile.</p>
+      ) : (
+        <div className="max-h-64 space-y-2 overflow-y-auto p-1">
+          {names.map((name) => {
+            const checked = selected.includes(name)
+            const disabled = !checked && otherSelected.includes(name)
+            return (
+              <label
+                key={name}
+                className={`flex items-start gap-2 text-sm ${disabled ? 'text-muted-foreground' : ''}`}
+              >
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={(e) =>
+                    onChange(
+                      e.target.checked ? [...selected, name] : selected.filter((item) => item !== name),
+                    )
+                  }
+                />
+                <span className="min-w-0 break-words">
+                  {name}
+                  {known.includes(name) ? '' : ' (non trovata)'}
+                </span>
+              </label>
+            )
+          })}
+        </div>
+      )}
+    </fieldset>
+  )
+}
+
 function aiModelSourceLabel(source: SettingSource): string {
   return source === 'db' ? 'scelto qui' : "da variabile d'ambiente o predefinito"
 }
@@ -185,6 +267,13 @@ export function Settings() {
     ai_history_max_turns: 6,
     timezone: '',
     ai_model: '',
+    finance_income_categories: [],
+    finance_expense_categories: [],
+  })
+
+  const categoriesQuery = useQuery<Category[]>({
+    queryKey: ['categories'],
+    queryFn: () => api.get<Category[]>('/categories'),
   })
 
   // Elenco dei modelli del provider: query dedicata, mai bloccante e mai in rosso
@@ -211,6 +300,8 @@ export function Settings() {
       ai_history_max_turns: Number(findSetting(data, 'ai_history_max_turns')?.value ?? 0),
       timezone: String(findSetting(data, 'timezone')?.value ?? ''),
       ai_model: String(findSetting(data, 'ai_model')?.value ?? ''),
+      finance_income_categories: toStringList(findSetting(data, 'finance_income_categories')?.value),
+      finance_expense_categories: toStringList(findSetting(data, 'finance_expense_categories')?.value),
     })
     hydrated.current = true
   }, [data])
@@ -233,9 +324,9 @@ export function Settings() {
   if (isLoading) return <p>Caricamento...</p>
   if (error) return <p className="text-destructive">Errore: {(error as Error).message}</p>
 
-  // Un 422 da PUT /settings riguarda `timezone` o `ai_model` (il server rifiuta
-  // un valore non valido con un messaggio fisso per campo): compare accanto al
-  // campo, non una seconda volta nel paragrafo generico sotto il pulsante.
+  // Un 422 da PUT /settings riguarda `timezone`, `ai_model` o le categorie Finanza (il
+  // server rifiuta un valore non valido con un messaggio fisso per campo): compare
+  // accanto al campo, non una seconda volta nel paragrafo generico sotto il pulsante.
   const unprocessableMessage =
     saveMutation.error instanceof ApiError && saveMutation.error.status === 422
       ? saveMutation.error.message
@@ -244,7 +335,15 @@ export function Settings() {
     unprocessableMessage && unprocessableMessage.startsWith(AI_MODEL_ERROR_PREFIX)
       ? unprocessableMessage
       : null
-  const timezoneError = unprocessableMessage && !aiModelError ? unprocessableMessage : null
+  const financeError =
+    unprocessableMessage && FINANCE_ERROR_MESSAGES.includes(unprocessableMessage)
+      ? unprocessableMessage
+      : null
+  const timezoneError =
+    unprocessableMessage && !aiModelError && !financeError ? unprocessableMessage : null
+
+  const categoryNames = categoriesQuery.data?.map((category) => category.name)
+  const financeErrorId = financeError ? 'finance-error' : undefined
 
   const modelItem = findSetting(data, 'ai_model')
   const currentModel = String(modelItem?.value ?? '')
@@ -291,6 +390,8 @@ export function Settings() {
       backup_on_startup: values.backup_on_startup,
       ai_history_max_turns: values.ai_history_max_turns,
       timezone: values.timezone.trim(),
+      finance_income_categories: values.finance_income_categories,
+      finance_expense_categories: values.finance_expense_categories,
       ...(trimmedModel !== '' && trimmedModel !== serverModel ? { ai_model: trimmedModel } : {}),
     })
   }
@@ -517,6 +618,50 @@ export function Settings() {
           <SettingMeta item={findSetting(data, 'timezone')} />
         </section>
 
+        <section className="rounded-lg border bg-card p-4">
+          <h3 className="mb-3 font-semibold">Finanza</h3>
+          <p className="mb-3 text-xs text-muted-foreground">
+            Contributo al risparmio = somma dei versamenti Finance − (in valore assoluto) + somma delle
+            entrate Finance +. Una categoria può stare in una sola lista.
+          </p>
+          {categoryNames ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <CategoryChecklist
+                legend="Finance + (entrate finanziarie)"
+                known={categoryNames}
+                saved={toStringList(findSetting(data, 'finance_income_categories')?.value)}
+                selected={values.finance_income_categories}
+                otherSelected={values.finance_expense_categories}
+                errorId={financeErrorId}
+                onChange={(next) => setValues((v) => ({ ...v, finance_income_categories: next }))}
+              />
+              <CategoryChecklist
+                legend="Finance − (versamenti, es. PAC)"
+                known={categoryNames}
+                saved={toStringList(findSetting(data, 'finance_expense_categories')?.value)}
+                selected={values.finance_expense_categories}
+                otherSelected={values.finance_income_categories}
+                errorId={financeErrorId}
+                onChange={(next) => setValues((v) => ({ ...v, finance_expense_categories: next }))}
+              />
+            </div>
+          ) : categoriesQuery.isError ? (
+            <p role="alert" className="text-xs text-destructive">
+              Elenco delle categorie non disponibile in questo momento.
+            </p>
+          ) : (
+            <p role="status" className="text-xs text-muted-foreground">
+              Caricamento categorie...
+            </p>
+          )}
+          {financeError ? (
+            <p id="finance-error" role="alert" className="mt-2 text-xs text-destructive">
+              {financeError}
+            </p>
+          ) : null}
+          <SettingMeta item={findSetting(data, 'finance_income_categories')} />
+        </section>
+
         <div>
           <Button type="submit" disabled={saveMutation.isPending}>
             Salva impostazioni
@@ -525,7 +670,7 @@ export function Settings() {
             <span className="ml-3 text-sm text-success">Impostazioni salvate.</span>
           ) : null}
           {validationError ? <p className="mt-2 text-destructive">{validationError}</p> : null}
-          {saveMutation.error && !timezoneError ? (
+          {saveMutation.error && !timezoneError && !financeError ? (
             <p className="mt-2 text-destructive">{(saveMutation.error as Error).message}</p>
           ) : null}
         </div>
