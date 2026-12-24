@@ -282,6 +282,31 @@ def test_restore_from_0005_backup_creates_empty_chat_tables(tmp_path, monkeypatc
         conn.close()
 
 
+def test_restore_from_0008_creates_empty_goals(tmp_path, monkeypatch):
+    """Backup a 0008 (pre-finanza-obiettivi) restaurato -> head 0009: `savings_goals` esiste, vuota."""
+    client, _engine = _build_test_app(tmp_path, monkeypatch)
+    backup_dir = tmp_path / "backups"
+    filename = _make_backup_at_revision(backup_dir, "0008", "20200104_000000")
+    bconn = sqlite3.connect(backup_dir / filename)
+    try:
+        assert bconn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'savings_goals'"
+        ).fetchone()[0] == 0
+    finally:
+        bconn.close()
+
+    resp = client.post("/backup/restore", json={"filename": filename, "confirm": True})
+
+    assert resp.status_code == 200
+    assert resp.json()["migrations_applied"] == 1
+    conn = sqlite3.connect(tmp_path / "live.db")
+    try:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0009"
+        assert conn.execute("SELECT COUNT(*) FROM savings_goals").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
 def test_restore_from_head_backup_reports_zero_migrations(tmp_path, monkeypatch):
     """Backup gia' a head (caso normale): restore no-op sullo schema, `migrations_applied`
     = 0, nessun `schema_note`."""
