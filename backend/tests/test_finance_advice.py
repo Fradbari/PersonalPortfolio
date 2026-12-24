@@ -256,6 +256,8 @@ def test_prompt_has_disclaimer_and_ban():
     assert finance.ADVICE_DISCLAIMER in ADVICE_SYSTEM_PROMPT
     assert "ISIN" in ADVICE_SYSTEM_PROMPT
     assert "saldo cumulato" in ADVICE_SYSTEM_PROMPT
+    assert "per l'avanzamento di un obiettivo usa 'accumulato'" in ADVICE_SYSTEM_PROMPT
+    assert "'saldo cumulato' solo per il totale dei risparmi" in ADVICE_SYSTEM_PROMPT
 
 
 # --- endpoint -----------------------------------------------------------------------

@@ -744,6 +744,14 @@ spesa (`GET /categories?type=expense`; categoria di sola entrata → 422 «La ca
 spesa.»); importo PAC precompilato = `pac_sostenibile` troncato all'euro (sotto 1 € campo vuoto); avviso di
 incoerenza al singolare con 1; 502 nei consigli con testo fisso (chiude I2 della review S5, emenda T12).
 
+CP2, esiti riportati dall'utente dopo le correzioni: superati scenario, importo precompilato, avviso, dialog
+obiettivi, impostazioni Finanza, menu a 375 px e oltre 768 px, 375 px su 9 pagine, tema scuro, consigli con AI
+spenta e accesa (numeri corretti, nessun prodotto, disclaimer), domanda trappola sugli ETF. Due difetti corretti:
+attesa dei consigli non visibile (testo ora accanto al bottone, `aria-busy` sulla sezione, bottone `disabled`: il
+focus da tastiera si perde durante l'attesa); «saldo cumulato» usato per l'avanzamento di un obiettivo (punto 8
+di `ADVICE_SYSTEM_PROMPT`). **Da riprovare:** consigli con AI accesa. Minor nuovo: `test_patch_goal` instabile su
+Windows (una corsa su due: `updated_at` identico al microsecondo per la granularità dell'orologio).
+
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.

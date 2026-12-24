@@ -634,7 +634,7 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
   const status = advice.error instanceof ApiError ? advice.error.status : null
 
   return (
-    <section aria-labelledby="consigli-title" className="space-y-4">
+    <section aria-labelledby="consigli-title" aria-busy={advice.isPending} className="space-y-4">
       <h3 id="consigli-title" className="font-semibold">
         Consigli AI
       </h3>
@@ -643,17 +643,15 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
           ? `Inclusa l'ultima simulazione PAC: ${formatCurrency(simulation.monthly)} al mese, anni: ${simulation.years}.`
           : 'Nessuna simulazione PAC inclusa.'}
       </p>
-      {/* `aria-disabled` e non `disabled`: il focus da tastiera resta sul bottone durante l'attesa. */}
-      <Button
-        aria-busy={advice.isPending}
-        aria-disabled={advice.isPending}
-        className="aria-disabled:opacity-50"
-        onClick={() => {
-          if (!advice.isPending) advice.mutate()
-        }}
-      >
-        Genera consigli
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={advice.isPending} onClick={() => advice.mutate()}>
+          Genera consigli
+        </Button>
+        {/* Regione sempre montata: l'annuncio parte quando cambia il contenuto. */}
+        <p role="status" className="min-w-0 break-words text-sm">
+          {advice.isPending ? 'Sto preparando i consigli…' : null}
+        </p>
+      </div>
 
       {advice.error ? (
         <p role="alert" className={ALERT_CLASS}>
@@ -670,7 +668,6 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
       ) : null}
 
       <div aria-live="polite">
-        {advice.isPending ? <p className="text-sm">Sto preparando i consigli…</p> : null}
         {advice.data ? (
           <div className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
             <p className="whitespace-pre-wrap break-words text-sm">{advice.data.text}</p>
