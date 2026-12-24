@@ -5,7 +5,7 @@
 // categorie del perimetro si scelgono in `/impostazioni`, mai in questa pagina. I consigli AI sono
 // una mutazione al click: mai una query, mai automatici, mai salvati.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Bar,
@@ -633,6 +633,14 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
   })
   const status = advice.error instanceof ApiError ? advice.error.status : null
 
+  // A risposta arrivata il focus va sull'esito; al primo caricamento (nessun dato né errore) no.
+  const textRef = useRef<HTMLParagraphElement>(null)
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (advice.error) errorRef.current?.focus()
+    else if (advice.data) textRef.current?.focus()
+  }, [advice.data, advice.error])
+
   return (
     <section aria-labelledby="consigli-title" aria-busy={advice.isPending} className="space-y-4">
       <h3 id="consigli-title" className="font-semibold">
@@ -644,7 +652,14 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
           : 'Nessuna simulazione PAC inclusa.'}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={advice.isPending} onClick={() => advice.mutate()}>
+        {/* aria-disabled e non disabled: il bottone resta focalizzabile durante l'attesa. */}
+        <Button
+          aria-disabled={advice.isPending}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+          onClick={() => {
+            if (!advice.isPending) advice.mutate()
+          }}
+        >
           Genera consigli
         </Button>
         {/* Regione sempre montata: l'annuncio parte quando cambia il contenuto. */}
@@ -654,7 +669,7 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
       </div>
 
       {advice.error ? (
-        <p role="alert" className={ALERT_CLASS}>
+        <p ref={errorRef} tabIndex={-1} role="alert" className={ALERT_CLASS}>
           {status === 400 ? AI_OFF_MESSAGE : status === 502 ? AI_FAILED_MESSAGE : errorText(advice.error)}
           {status === 409 ? (
             <>
@@ -670,7 +685,9 @@ function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
       <div aria-live="polite">
         {advice.data ? (
           <div className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
-            <p className="whitespace-pre-wrap break-words text-sm">{advice.data.text}</p>
+            <p ref={textRef} tabIndex={-1} className="whitespace-pre-wrap break-words text-sm">
+              {advice.data.text}
+            </p>
             <p className="break-words rounded border bg-muted p-2 text-sm text-foreground">{advice.data.disclaimer}</p>
           </div>
         ) : null}
