@@ -135,7 +135,9 @@ function Simulator({
   const [yearsText, setYearsText] = useState('10')
   const [returnText, setReturnText] = useState('0')
 
-  const defaultMonthly = stats ? String(stats.pac_sostenibile === null ? 100 : Math.round(stats.pac_sostenibile)) : ''
+  // PAC sostenibile 0: campo vuoto, né "0" (già in errore) né 100 (sopra il sostenibile).
+  const sustainable = stats ? (stats.pac_sostenibile === null ? 100 : Math.round(stats.pac_sostenibile)) : 0
+  const defaultMonthly = sustainable > 0 ? String(sustainable) : ''
   const monthlyValue = monthlyText ?? defaultMonthly
 
   const monthly = Number(monthlyValue)
@@ -175,8 +177,8 @@ function Simulator({
             hint="Obbligatorio, in euro: maggiore di 0, al massimo 1000000."
             value={monthlyValue}
             onChange={setMonthlyText}
-            // Niente errore sul campo vuoto mentre il default è ancora in arrivo.
-            invalid={!monthlyValid && (monthlyText !== null || stats !== undefined)}
+            // Niente errore sul campo vuoto che l'utente non ha ancora toccato.
+            invalid={!monthlyValid && (monthlyText !== null || defaultMonthly !== '')}
             step="0.01"
           />
           <NumberField

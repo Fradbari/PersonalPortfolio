@@ -715,6 +715,15 @@ simulatore è obbligatorio lato UI (pulsante disabilitato finché è vuoto), per
 `auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`); (M2) `target_amount` < 0.005 accettato e
 mostrato 0.0/`reached`; (M3) il test regola 7 di `test_finance_router.py` non controlla gli status; (M4) float non finito
 annidato (es. in una lista) nel body di goals o advice può ancora dare 500 sul 422.
+Review S4 (review-agent Opus: 0 Critical, 1 Important **corretto**: con `pac_sostenibile` < 0,5 il campo «Importo
+mensile» parte vuoto e senza errore, emendamento a T11 da confermare). Minor aperti: (m1) il frontend accetta un
+importo < 0,01, che il backend rifiuta con 422 (mostrato); (m2) `onMutate` in `PacSection` azzera l'ultima simulazione
+anche se la nuova fallisce (da valutare in T12); (m3) link dei movimenti incoerenti senza `date_from` e, finché
+`/categories` non risponde, senza categoria; (m4) dialog obiettivo: importo ≤ 0 senza testo d'errore né `aria-invalid`;
+(m5) linea «Contributo» con `chartColors[3]`, contrasto basso in light (verificare al CP2); (m6) `role="img"` attorno a
+grafici Recharts con svg focusabile (verificare al CP2); (m7) `ADVICE_DISCLAIMER` duplicato in `Finance.tsx` senza test
+di allineamento. Dalla T9: i due messaggi 422 sono duplicati in `Settings.tsx`.
+
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
