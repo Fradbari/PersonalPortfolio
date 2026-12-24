@@ -666,20 +666,24 @@ STATO
   tra fonti in entrambi gli ordini (solo avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto»
   nell'URL e cash flow annuale con «Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB vivo);
   **debito 19 chiuso** (T5). ADR-0043 `Accepted` (2026-12-08). Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md`.
-  Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
-- Blocco `finanza-obiettivi` (14.7): **chiuso sul branch `finanza-obiettivi`, in attesa di merge** (nessun push; produzione
-  ancora alla versione precedente, non a `0009`). Pagina `/finanza` (perimetro Finance da `/settings`, contributo D2,
+  Blocco 3 `metabase-optional` (14.6): vedi sotto (mergiato, produzione in 14.6+14.7).
+- Blocco `finanza-obiettivi` (14.7): **MERGIATO su `master` (`6f5ea3b`, `--no-ff`, 2026-12-24), non pushato**;
+  **produzione ricostruita a 0009 / `0.1.0-phase14.7` il 2026-12-24** (contiene 14.6 e 14.7; conteggi invariati,
+  integrity_check ok, FK check vuoto, `savings_goals` vuota; backup in data/archive/<file-backup>; immagine
+  `personalportfolio-backend:pre-phase14.7` conservata, si rimuove solo dopo un periodo di stabilità deciso
+  dall'utente). Gate su master: 1356 test + 2 skip, `alembic heads` = 0009, tsc e vite build ok, oxlint solo warning
+  noto. Da fare dall'utente: configurare le categorie Finance in /impostazioni; al primo "Genera consigli" in
+  produzione verificare il focus sul testo e il termine "accumulato". Pagina `/finanza` (perimetro Finance da `/settings`, contributo D2,
   obiettivi, PAC e simulatore come ipotesi dell'utente, scenario, consigli AI con avviso); migrazione `0009`
   (`savings_goals`); ADR-0044 `Proposed` con rettifiche ADR-0023, 0027, 0033, 0034, 0038. `app.version`
   `0.1.0-phase14.7`, `phase` `"14"`. Debito 13 chiuso. Minor e rinvii aperti: piano
   `docs/superpowers/plans/finanza-obiettivi-plan.md`, sezione "Registro rinvii" (da aggiornare con la review finale).
-  Prossimo: merge in `master` e passaggio della produzione a `0009` solo su istruzione dell'utente.
-- Blocco `metabase-optional` (14.6): **MERGIATO su `master` (`b7d932e`), non pushato** (
-  produzione ancora a 0.1.0-phase14.5 con pp-metabase attivo). `profiles: ["metabase"]` sul servizio, documentazione
+- Blocco `metabase-optional` (14.6): **MERGIATO su `master` (`b7d932e`), non pushato**; in produzione dal
+  2026-12-24 con Metabase spenta (container rimosso, `./metabase-data` intatta; si riaccende con
+  `docker compose --profile metabase up -d`). `profiles: ["metabase"]` sul servizio, documentazione
   attiva allineata, nessuna modifica a backend/schema/version; **1217 test + 2 skip**, `alembic heads` = `0008`;
-  ADR-0041 `Accepted`. Dopo il merge: `stop` + `rm -f` di pp-metabase con `--profile metabase` subito, prima di
-  qualunque rebuild (senza profilo `stop`/`down` non la ferma). Prossimo: `finanza-obiettivi` (14.7), branch già su
-  origin con il solo piano.
+  ADR-0041 `Accepted`. Transizione eseguita il 2026-12-24 (`stop` + `rm -f` di pp-metabase con `--profile metabase`
+  prima del rebuild; senza profilo `stop`/`down` non la ferma).
 - Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato**; il
   branch resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4 (storica, superata dalla 14.5; conteggi invariati, backup in
   data/archive/<file-backup>, immagine `:pre-phase14.4` conservata). 1115 test + 2 skip; debito 14 chiuso;

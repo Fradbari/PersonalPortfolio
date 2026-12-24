@@ -46,15 +46,14 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Blocco `finanza-obiettivi` (14.7) chiuso sul branch `finanza-obiettivi`, in attesa di merge** (nessun push; produzione
-ancora alla versione precedente, non a `0009`): pagina `/finanza`, perimetro Finance in `/settings`, obiettivi e PAC con
+**Blocco `finanza-obiettivi` (14.7) MERGIATO su `master` (`6f5ea3b`, non pushato); produzione a `0009` / `0.1.0-phase14.7`
+dal 2026-12-24** (con 14.6; 1356 test + 2 skip): pagina `/finanza`, perimetro Finance in `/settings`, obiettivi e PAC con
 migrazione `0009`, consigli AI di sola lettura; ADR-0044 `Proposed`; `app.version` `0.1.0-phase14.7`. Debito 13 chiuso.
 Minor e rinvii: piano `docs/superpowers/plans/finanza-obiettivi-plan.md`, "Registro rinvii".
 
-**Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), non pushato** (produzione ancora a
-`0.1.0-phase14.5`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
-schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Prossimo: `finanza-obiettivi`
-(14.7), branch già su origin con il solo piano.
+**Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), non pushato**; in produzione dal 2026-12-24,
+Metabase spenta (si riaccende con `--profile metabase`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
+schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Poi: 14.7 (sopra).
 
 **Blocco `storico-anni-dashboard` (14.5) MERGIATO su `master` (`dc3c838`, merge `--no-ff`, 2026-12-08) e pushato su
 `origin/master`** (il branch `storico-anni-dashboard` resta solo locale); **produzione ricostruita a `0008` / `0.1.0-phase14.5`**
