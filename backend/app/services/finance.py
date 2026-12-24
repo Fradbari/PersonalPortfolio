@@ -530,7 +530,12 @@ def financial_stats(session: Session, *, now: datetime) -> dict:
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # intero JSON fuori dalla portata di un float
+        return False
 
 
 def simulate_pac(monthly: float, years: int, annual_return_pct: float = 0.0) -> dict:
@@ -563,6 +568,72 @@ def simulate_pac(monthly: float, years: int, annual_return_pct: float = 0.0) -> 
         "projected_value": yearly[-1]["value"],
         "yearly": yearly,
     }
+
+
+def build_advice_payload(session: Session, simulation: dict | None) -> dict:
+    """Payload del commento AI (piano "Payload AI", D1.3): ogni campo e' elencato a mano, cosi' un
+    campo nuovo di `summary` o di un obiettivo non parte da solo. Niente id, righe di transazione,
+    conti, sospesi, incoerenze o dettaglio annuale. `simulation` porta solo i tre input: i risultati
+    si ricalcolano qui con R9. Solleva `InvalidSimulation`."""
+    sim = None
+    if simulation is not None:
+        sim = simulate_pac(
+            simulation.get("monthly"), simulation.get("years"), simulation.get("annual_return_pct", 0.0)
+        )
+
+    data = summary(session)
+    now = now_local(session)
+    goals = session.execute(select(SavingsGoal).order_by(SavingsGoal.id)).scalars().all()
+    views = [goal_view(session, goal, now=now, rate=data["rate"]) for goal in goals]
+    stats = data["stats"]
+
+    payload = {
+        "periodo": {"da": data["monthly"][0]["month"], "a": data["monthly"][-1]["month"]},
+        "categorie_finance_versamenti": data["expense_categories"],
+        "categorie_finance_entrate": data["income_categories"],
+        "contributo_mensile": [
+            {
+                "mese": item["month"],
+                "versamenti": item["versamenti"],
+                "entrate_finance": item["entrate_finance"],
+                "contributo": item["contributo"],
+            }
+            for item in data["monthly"]
+        ],
+        "media_contributo_3": data["avg_contributo_3"],
+        "media_contributo_12": data["avg_contributo_12"],
+        "tasso_risparmio": data["savings_rate"],
+        "statistiche": {
+            "quota_investita": stats["quota_investita"],
+            "costanza_pac": stats["costanza_pac"],
+            "versamento_medio": stats["versamento_medio"],
+            "versamento_mediano": stats["versamento_mediano"],
+            "capacita_di_risparmio": stats["capacita_di_risparmio"],
+            "pac_sostenibile": stats["pac_sostenibile"],
+        },
+        "top_spese": top_expenses(session, now=now),
+        "obiettivi": [
+            {
+                "titolo": view["title"],
+                "importo": view["target_amount"],
+                "scadenza": view["due_date"],
+                "avanzamento": view["progress"],
+                "percentuale": view["pct"],
+                "mese_stimato": view["eta_month"],
+                "stato": view["status"],
+            }
+            for view in views
+        ],
+    }
+    if sim is not None:
+        payload["simulazione_pac"] = {
+            "mensile": sim["monthly"],
+            "anni": sim["years"],
+            "rendimento_annuo_ipotesi_utente_pct": sim["annual_return_pct"],
+            "totale_versato": sim["total_contributed"],
+            "valore_proiettato": sim["projected_value"],
+        }
+    return payload
 
 
 def summary(session: Session) -> dict:

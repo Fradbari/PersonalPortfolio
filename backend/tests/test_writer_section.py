@@ -413,6 +413,8 @@ OUTSIDE = {
     # T8f (ADR-0040 p.13): sonda i modelli di Google e scrive SOLO il piccolo file delle verifiche
     # accanto al DB (scrittura atomica): non tocca il DB, quindi fuori dalla sezione scrittore.
     ("POST", "/ai/models/verify"),
+    # finanza-obiettivi T8: commento AI, sola lettura (payload in memoria, nessuna persistenza).
+    ("POST", "/finance/advice"),
 }
 
 

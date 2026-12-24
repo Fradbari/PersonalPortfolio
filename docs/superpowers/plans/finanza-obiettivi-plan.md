@@ -684,6 +684,7 @@ produzione a `0009` solo su istruzione dell'utente.
    (`migrations_applied` 6→7 e 1→2), `test_chat_session_ids.py` (`upgrade_schema_to_head()` 2→3),
    `test_account_aliases_schema.py` (`_base_revision()` ora parte da 0008, non più dalla head).
 5. **T7**: `test_writer_section.py`, `INSIDE_WRITER` + 3 rotte `/finance/goals` (POST, PATCH, DELETE).
+6. **T8**: `test_writer_section.py`, `("POST", "/finance/advice")` in `OUTSIDE`.
 Più l'aggiornamento di versione in `test_health_version.py` (T14), atteso a ogni blocco.
 
 ## Registro rinvii

@@ -1,13 +1,15 @@
-"""`/finance` — riepilogo, obiettivi di risparmio, scenario e simulatore PAC (finanza-obiettivi, T7).
+"""`/finance` — riepilogo, obiettivi di risparmio, scenario, simulatore PAC e commento AI
+(finanza-obiettivi, T7-T8).
 
 I calcoli (R1-R9) stanno in `app.services.finance`: qui solo contratto HTTP e validazione. Sola
-lettura salvo `goals` (POST/PATCH/DELETE sotto `maintenance.writer`). Le risposte contengono solo
-numeri, nomi di categoria, titoli degli obiettivi e messaggi fissi: mai path, secret o testo di
-eccezione (regola 7)."""
+lettura salvo `goals` (POST/PATCH/DELETE sotto `maintenance.writer`). `advice` non scrive e non
+persiste nulla: il modello commenta soltanto (ADR-0023). Le risposte contengono solo numeri, nomi di
+categoria, titoli degli obiettivi, il testo del commento e messaggi fissi: mai path, secret o testo
+di eccezione (regola 7)."""
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, StringConstraints
@@ -15,8 +17,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import maintenance
+from app.ai.provider import AIProvider, AIProviderError
 from app.db import get_session
 from app.models import SavingsGoal
+from app.routers import ai as ai_router
 from app.services import finance
 
 router = APIRouter(prefix="/finance", tags=["finance"])
@@ -25,6 +29,7 @@ GOAL_NOT_FOUND_MESSAGE = "Obiettivo non trovato."
 DUE_BEFORE_START_MESSAGE = "La scadenza non può precedere la data di inizio."
 CATEGORY_NOT_FOUND_MESSAGE = "Categoria non trovata."
 CATEGORY_IN_PERIMETER_MESSAGE = "La categoria fa parte del perimetro Finanza."
+PERIMETER_NOT_CONFIGURED_MESSAGE = "Configura le categorie Finanza in Impostazioni."
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False)]
@@ -58,6 +63,19 @@ class GoalOut(BaseModel):
     eta_month: str | None
     status: str
     on_track: bool | None
+
+
+class SimulationInput(BaseModel):
+    """I soli input del simulatore. `Any`: la validazione e' di `simulate_pac`, con i messaggi fissi
+    del contratto (come in `/pac-simulation`). Ogni altro campo del client viene ignorato."""
+
+    monthly: Any = None
+    years: Any = None
+    annual_return_pct: Any = 0.0
+
+
+class AdviceRequest(BaseModel):
+    simulation: SimulationInput | None = None
 
 
 def _goal_out(session: Session, goal: SavingsGoal, *, now: datetime, rate: float | None) -> dict:
@@ -181,3 +199,29 @@ def pac_simulation(
         )
     except finance.InvalidSimulation as exc:
         raise HTTPException(status_code=422, detail=exc.message) from exc
+
+
+@router.post("/advice")
+def post_advice(
+    body: AdviceRequest | None = None,
+    provider: AIProvider = Depends(ai_router.get_ai_provider),
+    session: Session = Depends(get_session),
+):
+    """Commento AI ai numeri ricalcolati qui: nessuna persistenza. Provider non configurato -> 400
+    (dependency), perimetro vuoto -> 409 e simulazione non valida -> 422 senza chiamare il provider;
+    gli errori del provider hanno la stessa mappatura di `/ai/query`."""
+    income, expense = finance.perimeter(session)
+    if not income and not expense:
+        raise HTTPException(status_code=409, detail=PERIMETER_NOT_CONFIGURED_MESSAGE)
+    simulation = None
+    if body is not None and body.simulation is not None:
+        simulation = body.simulation.model_dump()
+    try:
+        payload = finance.build_advice_payload(session, simulation)
+    except finance.InvalidSimulation as exc:
+        raise HTTPException(status_code=422, detail=exc.message) from exc
+    try:
+        answer = provider.comment(payload, session)
+    except AIProviderError as exc:
+        ai_router._raise_http_for(exc)
+    return {"text": answer.text, "model": answer.model, "disclaimer": finance.ADVICE_DISCLAIMER}
