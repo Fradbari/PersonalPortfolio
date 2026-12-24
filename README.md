@@ -37,22 +37,23 @@ file SQLite sul tuo disco.
 - **Transazioni**: elenco con filtri avanzati e ricerca testuale, inserimento manuale, modifica di
   commento, tag e categoria, eliminazione.
 - **Dashboard** nell'interfaccia React (dati live), con selettore «Ultimi 12 mesi» / «Tutto» e cash
-  flow annuale con «Tutto»; e in **Metabase** (su una replica in sola lettura).
+  flow annuale con «Tutto»; e in **Metabase** (su una replica in sola lettura; opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`).
 - **Backup** del database e export `.xlsx` in chiaro, in locale e (opzionale) su Google Drive,
   con rotazione e ripristino.
 - **Assistente AI** (opzionale, disattivo di default): domande in linguaggio naturale; il modello
   può solo *leggere* i dati, mai scriverli.
 
 **Termini usati nei documenti.** *Replica*: copia in sola lettura del database, rigenerata a
-operazione conclusa, che legge Metabase. *Dry-run*: anteprima di un import che non scrive nulla.
+operazione conclusa, che Metabase legge quando è accesa. *Dry-run*: anteprima di un import che non scrive nulla.
 *ADR*: Architecture Decision Record, una decisione tecnica motivata, raccolta in
 [docs/DECISIONS.md](docs/DECISIONS.md). *Fase / Blocco*: tappe della roadmap, descritte in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Architettura
 
-Due container (`pp-backend` e `pp-metabase`) e cinque cartelle montate dall'host. Il backend è
-l'**unico writer** sul database; tutto il resto legge.
+Un container sempre attivo (`pp-backend`), un secondo container opzionale (`pp-metabase`, opzionale,
+spenta di default; si accende con `docker compose --profile metabase up -d`) e cinque cartelle montate
+dall'host. Il backend è l'**unico writer** sul database; tutto il resto legge.
 
 ```mermaid
 flowchart LR
@@ -66,7 +67,7 @@ flowchart LR
             API["API e interfaccia React"]
             AI["Assistente AI, solo lettura"]
         end
-        MB["pp-metabase, porta 3000"]
+        MB["pp-metabase, porta 3000, opzionale (profilo metabase)"]
     end
 
     subgraph Host["Cartelle dell'host"]
@@ -87,17 +88,22 @@ flowchart LR
     API -->|"legge e scrive"| DB
     AI -->|"legge"| DB
     DB -->|"rigenerata a operazione conclusa"| REP
-    REP -->|"legge"| MB
-    MB -->|"legge e scrive"| MBD
+    REP -.->|"legge (solo se Metabase è accesa)"| MB
+    MB -.->|"legge e scrive"| MBD
     API -->|"backup"| BK
     BK -.->|"upload"| GD
     SEC -.-> API
     AI -.->|"domanda e risultati letti"| GEM
     USER --> API
-    USER --> MB
+    USER -.-> MB
+
+    style MB stroke-dasharray: 5 5
+    style MBD stroke-dasharray: 5 5
 ```
 
-Le linee tratteggiate sono le uscite o gli ingressi opzionali. La replica non è in tempo reale: si
+Le linee tratteggiate sono le uscite o gli ingressi opzionali. Metabase (e la sua cartella
+`metabase-data/`) è opzionale e spenta di default: senza il profilo `metabase` il backend funziona da
+solo, con la UI React e la replica che restano disponibili. La replica non è in tempo reale: si
 rigenera a operazione conclusa, non a ogni modifica di una singola transazione (quali operazioni la
 rigenerano: [docs/USER_GUIDE.md](docs/USER_GUIDE.md#importante-i-dati-sono-su-una-replica-non-in-tempo-reale)).
 
@@ -124,7 +130,7 @@ dettaglio di ciascuna è nella [guida utente](docs/USER_GUIDE.md).
 | Backend | Python 3.12, FastAPI, SQLAlchemy, pandas/openpyxl per l'ETL |
 | Storage | SQLite in WAL mode, migrazioni con Alembic |
 | Interfaccia | React + TypeScript + Vite, TanStack Query, Tailwind v3, Recharts (servita da FastAPI) |
-| Dashboard BI | Metabase (versione pinnata nel `docker-compose.yml`) |
+| Dashboard BI | Metabase (versione pinnata nel `docker-compose.yml`), opzionale, spenta di default; si accende con `docker compose --profile metabase up -d` |
 | AI | Google Gemini tramite un adapter provider-agnostico |
 | Infra | Docker Compose, volumi persistenti, immagine multi-arch (amd64 ora, arm64 predisposta) |
 
@@ -140,8 +146,9 @@ docker compose up -d --build
 ```
 
 Poi apri **http://localhost:8000** (interfaccia, API e Swagger su `/docs`); `/health` risponde
-`200` quando il backend è pronto. Metabase è su **http://localhost:3000** e al primo avvio può
-impiegare qualche minuto. Prerequisiti completi, primo accesso e risoluzione dei problemi:
+`200` quando il backend è pronto. Metabase è opzionale, spenta di default; si accende con
+`docker compose --profile metabase up -d`, e a quel punto è su **http://localhost:3000**: al primo
+avvio può impiegare qualche minuto. Prerequisiti completi, primo accesso e risoluzione dei problemi:
 [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Configurazione
@@ -168,7 +175,7 @@ docs/          documentazione (indice in docs/README.md); docs/superpowers = spe
 scripts/       script di supporto (setup OAuth per Google Drive)
 .githooks/     hook pre-commit contro secret e dati personali
 .claude/       sottoagenti usati per sviluppare il progetto
-docker-compose.yml   backend + Metabase
+docker-compose.yml   backend; Metabase opzionale (profilo `metabase`)
 data/ replica/ backups/ secrets/ metabase-data/   volumi runtime, non versionati
 ```
 
@@ -207,7 +214,7 @@ i piani storici in `docs/superpowers/`.
 | Blocco 1 `data-ops` | Azzeramento dati, cancellazione di un mese, unione ed eliminazione conti | 0038, 0039 |
 | Blocco 2 `ai-chat-ux` | Chat AI: data e fuso, attesa visibile, modello selezionabile | 0040 |
 | Blocco `storico-anni-dashboard` (14.5, mergiato) | Import storico su tutti gli anni, selezione delle transazioni da importare, doppioni tra le due fonti, dashboard su 12 mesi o tutto lo storico | 0043 (proposto) |
-| Blocco 3 `metabase-optional` | Metabase spenta di default (pianificato) | 0041 (proposto) |
+| Blocco 3 `metabase-optional` (14.6, in attesa di merge) | Metabase spenta di default, profilo `metabase` | 0041 |
 
 Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 [docs/DECISIONS.md](docs/DECISIONS.md).
@@ -217,7 +224,7 @@ Il registro completo degli ADR, con motivazioni e alternative scartate, è in
 Versione **0.1.0-phase14.5**: il blocco `storico-anni-dashboard` è mergiato e in produzione. Il backend, l'interfaccia (8 pagine), il backup, la
 chat AI con storico e le operazioni sui dati (unione e eliminazione conti, cancellazione di un
 mese, azzeramento) sono completi e funzionanti. Il dettaglio fase per fase e i prossimi passi
-(tra cui rendere Metabase opzionale) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+(Metabase opzionale, blocco 14.6 chiuso sul branch e in attesa di merge) sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Limiti noti
 

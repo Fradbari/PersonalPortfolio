@@ -1,7 +1,6 @@
 # Piano `metabase-optional` — Blocco 3 (14.6): Metabase opzionale, spenta di default
 
-- Branch: `metabase-optional`, da `master` (consigliato dopo il merge del Blocco 1; indipendente dal
-  Blocco 2)
+- Branch: `metabase-optional`, da `master` dopo la 14.5; blocco 14.6; non cambia `app.version`
 - Data: 2026-11-25
 - ADR: **ADR-0041** (`Proposed` nella sessione di piano, `Accepted` in T3 dopo la review finale)
 - Metodo: `superpowers:subagent-driven-development`, review dopo ogni task
@@ -18,19 +17,19 @@ read-only resta (ADR-0004/0017) e il debito 7 è già chiuso dal Blocco 1.
 
 ## 2. Stato verificato (letto il 2026-11-25, da riconfermare in T0)
 
-- `docker-compose.yml`: servizio `metabase` a l.35-62 (immagine `metabase/metabase:v0.62.4`,
+- `docker-compose.yml`: servizio `metabase` (immagine `metabase/metabase:v0.62.4`,
   `container_name: pp-metabase`, porta `${METABASE_PORT:-3000}`, bind mount `./replica:/replica:ro` e
   `./metabase-data:/metabase-data`, `JAVA_OPTS: -Xmx1g`, `mem_limit: 2g`, `depends_on: backend`,
-  healthcheck con `start_period: 900s`). Nessun `profiles`. Commenti di testata l.1-3 e l.34.
+  healthcheck con `start_period: 900s`). Nessun `profiles`. Commenti da aggiornare: commento di testata del file e commento di sezione sopra il servizio `metabase` ("Metabase: Fase 3").
 - Il backend non dipende da Metabase: nessun `depends_on` verso `metabase`, nessun test del backend
   legge `docker-compose.yml`.
-- `metabase_url` è un'impostazione di `/settings` (`frontend/src/pages/Settings.tsx:184-191`, campo
+- `metabase_url` è un'impostazione di `/settings` (`frontend/src/pages/Settings.tsx`, campo
   "URL Metabase"); nessuna pagina mostra un collegamento a Metabase.
 - Documenti attivi che descrivono Metabase come sempre accesa o che danno il comando di avvio:
-  `CLAUDE.md` (sezione Stack e "Comandi", l.162), `docs/GETTING_STARTED.md` (l.44-48, tabella a l.65),
-  `docs/USER_GUIDE.md` (l.152-155), `docs/RASPBERRY-PI.md` (comando standard l.71-82, misura P1/P2),
+  `CLAUDE.md` (sezione Stack e "Comandi"), `docs/GETTING_STARTED.md` (sezione di avvio e tabella dei
+  servizi), `docs/USER_GUIDE.md`, `docs/RASPBERRY-PI.md` (comando standard e misura P1/P2),
   `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `README.md`, `.claude/agents/dashboard-agent.md`,
-  commento di `frontend/src/pages/Dashboard.tsx:3-4`. Piani e spec storici in `docs/superpowers/`
+  commento di testata di `frontend/src/pages/Dashboard.tsx`. Piani e spec storici in `docs/superpowers/`
   **non** si aggiornano.
 
 ## 3. Decisioni finali (ADR-0041)
@@ -67,7 +66,7 @@ Verifica: `git status --short` vuoto; `docker compose config --services` → `ba
 ### T1 — Profilo Compose [dashboard-agent]
 
 File: `docker-compose.yml`. `profiles: ["metabase"]` sul servizio `metabase`; commenti di testata
-(l.1-3) e del servizio (l.34) aggiornati: avvio standard senza Metabase, `--profile metabase` per
+del file e di sezione del servizio aggiornati: avvio standard senza Metabase, `--profile metabase` per
 accenderla, dashboard salvate in `./metabase-data`.
 
 Verifica:
@@ -84,10 +83,16 @@ il servizio cambia solo per `profiles`.
 
 ### T2 — Documentazione [dashboard-agent]
 
-File: `CLAUDE.md` (Stack, "Comandi"), `docs/GETTING_STARTED.md`, `docs/USER_GUIDE.md`,
-`docs/RASPBERRY-PI.md`, `docs/ARCHITECTURE.md` (stack, F3, punti aperti P1/P2 di F7),
-`docs/SECURITY.md` (solo se descrive la porta 3000 come sempre esposta), `README.md`,
-`.claude/agents/dashboard-agent.md`, commento di `frontend/src/pages/Dashboard.tsx:3-4`.
+File: `CLAUDE.md` (Stack, "Comandi"), `docs/GETTING_STARTED.md` (presupposto: pp-metabase healthy),
+`docs/USER_GUIDE.md`, `docs/RASPBERRY-PI.md` (checklist: si aspetta pp-metabase healthy),
+`docs/ARCHITECTURE.md` (stack, F3, punti aperti P1/P2 di F7), `docs/SECURITY.md` (solo se descrive la
+porta 3000 come sempre esposta), `README.md` (diagramma Mermaid e tabella dei servizi), `docs/README.md`,
+`.claude/agents/README.md`, `.claude/agents/dashboard-agent.md`, `.claude/agents/react-ui-agent.md`,
+`.github/copilot-instructions.md`, commento di testata di `frontend/src/pages/Dashboard.tsx`.
+
+Regola di ricerca per il perimetro completo: `git grep -l -i metabase -- '*.md'`, escludendo
+`docs/superpowers/` e `docs/DECISIONS.md` (storici). `backend/README.md` e `frontend/README.md` non
+citano Metabase: restano fuori salvo match.
 
 - Ovunque Metabase sia descritta come sempre accesa: "opzionale, spenta di default; si accende con
   `docker compose --profile metabase up -d`".
@@ -122,8 +127,13 @@ dell'utente.
 
 ### Merge e transizione del container in produzione
 
-Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richiesta. Poi, **solo con
-l'ok dell'utente**:
+Merge `--no-ff` su `master` solo con l'ok dell'utente; nessun push salvo richiesta.
+
+**Transizione (avvertenza):** dopo il merge, `docker compose stop` / `docker compose down` senza
+`--profile metabase` **NON** ferma `pp-metabase`. Lo stop e il rm dei passi 1-2 si fanno quindi subito
+dopo il merge, prima di qualunque rebuild.
+
+Poi, **solo con l'ok dell'utente**:
 
 1. `docker compose --profile metabase stop metabase`
 2. `docker compose --profile metabase rm -f metabase`

@@ -2354,7 +2354,7 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 
-- Status: Proposed — Fase: `metabase-optional` (Blocco 3) — Data: 2026-11-25
+- Status: Accepted (2026-12-11, review finale Opus: 0 Critical, 0 Important) — Fase: `metabase-optional` (Blocco 3) — Data: 2026-11-25
 - Piano: `docs/superpowers/plans/metabase-optional-plan.md`
 - Contesto: le quattro card native di F3 (entrate/uscite per mese, spesa per categoria, saldo
   cumulato, saldo per conto) sono coperte dalla dashboard React di F13. Restano solo a Metabase il

@@ -248,11 +248,15 @@ Nella risposta del commit:
 
 ### Come accedervi
 
-Con lo stack avviato (`docker compose up -d`), apri il browser su:
+Metabase è opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`
+(`docker compose up -d` avvia solo il backend). Con Metabase accesa, apri il browser su:
 
 ```
 http://localhost:3000
 ```
+
+Senza il profilo la porta 3000 non risponde e le dashboard dell'interfaccia React restano disponibili
+come prima. Per spegnerla senza perdere nulla: `docker compose stop metabase`.
 
 La porta è configurabile tramite la variabile d'ambiente `METABASE_PORT` (default `3000`) nel file
 `.env` — usa quella se l'hai personalizzata.
@@ -747,7 +751,7 @@ conviene rifare a mano ciò che è stato perso.
 ### Rispetto a Metabase
 
 L'interfaccia React non sostituisce Metabase: sono due UI parallele e indipendenti sullo stesso backend
-FastAPI (ADR-0004, ADR-0019). Metabase continua a leggere dalla replica read-only del database (rigenerata a fine
+FastAPI (ADR-0004, ADR-0019). Metabase, quando è accesa (opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`), legge dalla replica read-only del database (rigenerata a fine
 operazione, non in continuo) ed è pensata per l'esplorazione dashboard/BI più avanzata; l'interfaccia React legge invece
 sempre i dati live e aggiunge tutte le funzioni di scrittura descritte sopra (inserimento, modifica e
 cancellazione di transazioni, categorie pending, gestione dei conti, backup e restore, operazioni sui
@@ -941,7 +945,7 @@ curl http://localhost:8000/health
 
 # Log dei container (utile per diagnosticare avvio lento/errori)
 docker compose logs -f backend
-docker compose logs -f metabase
+docker compose logs -f metabase   # solo con il profilo metabase acceso
 
 # Stato/salute dei container
 docker compose ps

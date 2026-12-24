@@ -12,7 +12,7 @@ automatico e predisposizione AI. **One-click** Docker (Windows ora, Raspberry ar
 ## Stack
 - Backend: Python 3.12 + FastAPI (ETL: pandas/openpyxl). Unico writer sul DB.
 - Storage: SQLite in **WAL mode** (`data/portfolio.db`). Migrazioni: **Alembic**.
-- Dashboard: Metabase (Fase 3) su **replica read-only** atomica; affiancata da UI React (Fase 5, container singolo servito da FastAPI).
+- Dashboard: Metabase (Fase 3, **opzionale, spenta di default**; si accende con `docker compose --profile metabase up -d`) su **replica read-only** atomica; affiancata da UI React (Fase 5, container singolo servito da FastAPI).
 - Backup: OAuth utente Google Drive (scope `drive.file`, ADR-0035) + locale (Fase 4).
 - Infra: `docker-compose.yml`, volumi persistenti, secrets a runtime.
 
@@ -45,6 +45,11 @@ automatico e predisposizione AI. **One-click** Docker (Windows ora, Raspberry ar
 F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico (dry-run, dal 2026) ·
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
+
+**Blocco `metabase-optional` (14.6) chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
+produzione ancora a `0.1.0-phase14.5`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
+schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Prossimo: `finanza-obiettivi`
+(14.7), branch già su origin con il solo piano.
 
 **Blocco `storico-anni-dashboard` (14.5) MERGIATO su `master` (`dc3c838`, merge `--no-ff`, 2026-12-08) e pushato su
 `origin/master`** (il branch `storico-anni-dashboard` resta solo locale); **produzione ricostruita a `0008` / `0.1.0-phase14.5`**
@@ -216,8 +221,10 @@ Attivarli quando parte la fase relativa. Collegati alla skill superpower general
 
 ## Comandi
 ```bash
-# Avvio one-click
+# Avvio one-click (solo backend)
 docker compose up -d
+# Metabase: opzionale, spenta di default; si accende con il profilo
+docker compose --profile metabase up -d
 # Health backend
 curl http://localhost:8000/health
 # Migrazioni (dentro backend/)

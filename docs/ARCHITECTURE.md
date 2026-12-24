@@ -151,6 +151,7 @@ Layered, container-per-responsabilità, unico `docker-compose.yml`.
 ### Fase 3 — Dashboard (Metabase disaccoppiato)
 - Container Metabase → **replica read-only** SQLite (mai file live). **R3 — versione pinnata** (`metabase/metabase:vX.YY.Z`, mai `latest`); policy aggiornamento in DECISIONS.md ("aggiorna solo con backup preventivo + lettura changelog").
 - Dashboard: trend, per-categoria, entrate/uscite, breakdown %, saldo per conto.
+- **Stato attuale (ADR-0041)**: Metabase è opzionale, spenta di default; si accende con `docker compose --profile metabase up -d`. Il comando standard avvia solo il backend. Questa nota non riscrive la storia della fase.
 - **Milestone**: dashboard navigabile su webpage con dati reali unificati, zero contesa file col backend.
 
 ### Fase 4 — Backup automatico
@@ -479,8 +480,8 @@ può produrre. Vanno riportate all'utente quando l'hardware arriva.
 
 | # | Punto aperto | Perché non si decide ora | Cosa lo sblocca |
 |---|---|---|---|
-| **P1** | Se Metabase viene fermata sul Pi (ADR-0025, Modello A), le dashboard React di F13 smettono di essere complementari e diventano l'unica superficie analitica: ADR-0030 andrebbe rivisto con un ADR successivo | Dipende dalle soglie di ADR-0025 (avvio ≤ 10 min, RAM steady ≤ 1.5GB, warm < 10s) | Checklist parte 2 di `docs/RASPBERRY-PI.md` |
-| **P2** | Copertura funzionale minima di F13 se P1 si verifica: replicare le 4 card SQL native di F3 o accettare di perderle | Discende da P1 | Esito di P1 + scelta utente |
+| **P1** | **Chiuso PER SCELTA, non per misura** (ADR-0041 p.4): Metabase è opzionale e spenta di default, quindi le dashboard React di F13 sono la superficie analitica del modo operativo di default. Le soglie di ADR-0025 restano informative se si accende il profilo `metabase` | Non sbloccato da misure: decisione di prodotto, non esito di ADR-0025 (avvio ≤ 10 min, RAM steady ≤ 1.5GB, warm < 10s) | Chiuso (ADR-0041 p.4); misura facoltativa in `docs/RASPBERRY-PI.md` §5 |
+| **P2** | **Chiuso PER SCELTA insieme a P1** (ADR-0041 p.4): la copertura delle card di F3 resta in Metabase, accesa con `docker compose --profile metabase up -d` | Non dipende da una misura | Chiuso (ADR-0041 p.4) |
 | **P3** | Costo dei nuovi pannelli e del bundle su Pi 4 4GB: nessuna soglia di performance frontend è mai stata definita in questo progetto | Non misurabile da desktop | Sessione-Pi |
 | **P4** | Punto di rientro di F7 rispetto a F8-F14: se l'hardware arriva a Blocco C in corso, F7 si inserisce subito o attende il merge del blocco | Priorità dell'utente, non scelta tecnica | Arrivo dell'hardware |
 
@@ -666,6 +667,12 @@ STATO
   nell'URL e cash flow annuale con «Tutto». **D2 chiusa** (dry-run storico in sola lettura sul DB vivo);
   **debito 19 chiuso** (T5). ADR-0043 `Accepted` (2026-12-08). Piano `docs/superpowers/plans/storico-anni-dashboard-plan.md`.
   Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente.
+- Blocco `metabase-optional` (14.6): **chiuso sul branch `metabase-optional`, in attesa di merge** (nessun push;
+  produzione ancora a 0.1.0-phase14.5 con pp-metabase attivo). `profiles: ["metabase"]` sul servizio, documentazione
+  attiva allineata, nessuna modifica a backend/schema/version; **1217 test + 2 skip**, `alembic heads` = `0008`;
+  ADR-0041 `Accepted`. Dopo il merge: `stop` + `rm -f` di pp-metabase con `--profile metabase` subito, prima di
+  qualunque rebuild (senza profilo `stop`/`down` non la ferma). Prossimo: `finanza-obiettivi` (14.7), branch già su
+  origin con il solo piano.
 - Blocco `ux-import-dashboard` (14.4): **MERGIATO su master (`c5be4be`, `--no-ff`, 2026-12-07), NON pushato**; il
   branch resta. Produzione ricostruita a 0008 / 0.1.0-phase14.4 (storica, superata dalla 14.5; conteggi invariati, backup in
   data/archive/<file-backup>, immagine `:pre-phase14.4` conservata). 1115 test + 2 skip; debito 14 chiuso;

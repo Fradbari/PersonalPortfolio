@@ -35,7 +35,7 @@ Versione `0.1.0-phase14.5` (fase 14). Il backend, l'interfaccia, il backup, la c
 operazioni sui dati sono completi. La roadmap F8-F14 è organizzata in tre blocchi: i Blocchi 1
 (`data-ops`) e 2 (`ai-chat-ux`) sono chiusi e mergiati su `master`, come i blocchi `ux-import-dashboard`
 (14.4) e `storico-anni-dashboard` (14.5, mergiato su `master` il 2026-12-08); il Blocco 3 (`metabase-optional`,
-Metabase spenta di default) è pianificato. F7 (Raspberry Pi arm64) è parcheggiata in attesa
+Metabase spenta di default) è chiuso sul branch, in attesa di merge. F7 (Raspberry Pi arm64) è parcheggiata in attesa
 dell'hardware, non è bloccante.
 
 Lo stato vivo, i debiti tecnici aperti e il prompt di ripresa sono in

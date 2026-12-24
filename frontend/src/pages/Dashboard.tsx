@@ -1,7 +1,9 @@
 // frontend/src/pages/Dashboard.tsx
 //
 // F13 (ADR-0030): sei pannelli complementari a Metabase (che resta
-// invariata, ADR-0004/ADR-0019 non superati) su `GET /insights/panels` —
+// invariata, ADR-0004/ADR-0019 non superati; Metabase è opzionale, spenta di
+// default, si accende con `docker compose --profile metabase up -d`) su
+// `GET /insights/panels` —
 // saldo cumulato, cash flow mensile, spesa per categoria (donut), trend
 // risparmio, confronto mese su mese, riga di 4 KPI — più "Saldo per conto",
 // mantenuto da `GET /insights` (nessun equivalente nel nuovo contratto,
