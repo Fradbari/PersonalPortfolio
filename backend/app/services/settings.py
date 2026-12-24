@@ -166,14 +166,18 @@ def _coerce(value: Any, type_: type) -> Any:
     if value is None:
         return None
     if type_ is list:
-        # Lista di stringhe persistita come JSON; un valore illeggibile vale lista vuota.
-        if isinstance(value, list):
-            return list(value)
-        try:
-            loaded = json.loads(value)
-        except (TypeError, ValueError):
+        # Lista di stringhe persistita come JSON. In lettura non solleva mai: un valore
+        # illeggibile (JSON non valido, non-lista, alterato a mano) vale lista vuota e gli
+        # elementi non stringa sono scartati.
+        loaded = value
+        if not isinstance(value, list):
+            try:
+                loaded = json.loads(value)
+            except Exception:  # noqa: BLE001 - TypeError, ValueError, RecursionError...
+                return []
+        if not isinstance(loaded, list):
             return []
-        return loaded if isinstance(loaded, list) else []
+        return [item for item in loaded if isinstance(item, str)]
     if type_ is bool:
         if isinstance(value, bool):
             return value
