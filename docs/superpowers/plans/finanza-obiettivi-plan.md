@@ -709,7 +709,9 @@ S3/T7: Minor S2 (1) **chiuso** (il router restituisce `remaining` = `max(0, rema
 invariato (`on_track` null passa così com'è, la UI mostra lo stato); (7) **chiuso** (`years` "10.5" → 422).
 Review S3 (review-agent Opus: 0 Critical, 4 Important **corretti**: target enorme → 500, `on_track` errato oltre l'anno
 9999, `Infinity`/`NaN` nel body → 500, test mancanti). Emendamento a R5 introdotto dalla correzione: ETA oltre l'anno
-9999 → `unreachable` (da confermare; nessun tetto su `target_amount`). Minor aperti: (M1) `comment()` duplica il ripiego
+9999 → `unreachable`; nessun tetto su `target_amount` (**confermato al CP1**; da riportare in ADR-0044 a T14).
+CP1 superato (tutti i valori coincidono con gli attesi). Nota per T11/T12: in pagina il campo «Importo mensile» del
+simulatore è obbligatorio lato UI (pulsante disabilitato finché è vuoto), per non mostrare il 422 a ogni apertura. Minor aperti: (M1) `comment()` duplica il ripiego
 `auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`); (M2) `target_amount` < 0.005 accettato e
 mostrato 0.0/`reached`; (M3) il test regola 7 di `test_finance_router.py` non controlla gli status; (M4) float non finito
 annidato (es. in una lista) nel body di goals o advice può ancora dare 500 sul 422.
