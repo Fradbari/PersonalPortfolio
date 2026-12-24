@@ -392,6 +392,10 @@ INSIDE_WRITER = {
     # T5, T6: oggi non registrate; quando nascono restano classificate qui.
     ("POST", "/data/reset"),
     ("DELETE", "/data/months/{ym}"),
+    # finanza-obiettivi T7: scritture degli obiettivi di risparmio.
+    ("POST", "/finance/goals"),
+    ("PATCH", "/finance/goals/{goal_id}"),
+    ("DELETE", "/finance/goals/{goal_id}"),
 }
 INSIDE_EXCLUSIVE = {("POST", "/backup/restore")}
 OUTSIDE = {

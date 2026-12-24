@@ -144,6 +144,26 @@ def test_restore_404_has_fixed_detail_and_logs_timestamp(env, caplog):
     assert "00000000_000000" in caplog.text
 
 
+def test_finance_endpoints_are_clean(env):
+    client = env["client"]
+
+    created = client.post("/finance/goals", json={"title": "Obiettivo di prova", "target_amount": 100.0})
+    assert created.status_code == 201
+    assert_clean(created)
+
+    goal_url = f"/finance/goals/{created.json()['id']}"
+    for resp in (
+        client.get("/finance/summary"),
+        client.get("/finance/goals"),
+        client.patch(goal_url, json={"target_amount": 200.0}),
+        client.get("/finance/pac-simulation", params={"monthly": "100", "years": "1"}),
+    ):
+        assert resp.status_code == 200
+        assert_clean(resp)
+
+    assert client.delete(goal_url).status_code == 204
+
+
 def test_data_reset_is_clean(env):
     resp = env["client"].post("/data/reset", json={"confirm": True, "confirm_text": "AZZERA"})
 

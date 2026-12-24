@@ -683,6 +683,7 @@ produzione a `0009` solo su istruzione dell'utente.
 4. **Emersa in T2, non prevista dalla scheda** (effetto di ogni nuova head, +1 migration): `test_backup_router.py`
    (`migrations_applied` 6→7 e 1→2), `test_chat_session_ids.py` (`upgrade_schema_to_head()` 2→3),
    `test_account_aliases_schema.py` (`_base_revision()` ora parte da 0008, non più dalla head).
+5. **T7**: `test_writer_section.py`, `INSIDE_WRITER` + 3 rotte `/finance/goals` (POST, PATCH, DELETE).
 Più l'aggiornamento di versione in `test_health_version.py` (T14), atteso a ogni blocco.
 
 ## Registro rinvii
@@ -703,6 +704,8 @@ entra in `quota_investita` e `savings_rate`; escluderle richiede un emendamento 
 rifiuta «10.5»; (8) `_expense_sum_by_category` chiamata prima del guard `if not months` (innocuo, riordinare);
 (9) test mancanti in `test_finance_service.py`: limite inferiore e futuro per `pending_count`/`inconsistent`, e R1 con
 fuso (transazione alle 09:30 locali dopo l'ora UTC congelata ma prima di `now` locale).
+S3/T7: Minor S2 (1) **chiuso** (il router restituisce `remaining` = `max(0, remaining)`, service R5 invariato); (3)
+invariato (`on_track` null passa così com'è, la UI mostra lo stato); (7) **chiuso** (`years` "10.5" → 422).
 `GET /insights` senza finestra (include il futuro) · obiettivi non nell'xlsx di backup · padding mesi in
 `insights.monthly_trend` · storico dei consigli AI · filtro automatico dei nomi di prodotti nella risposta
 AI (oggi solo vincolo del prompt, verificato al CP2) · debiti 7, 16 (residuo), 17, 18 invariati.
