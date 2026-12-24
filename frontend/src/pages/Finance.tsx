@@ -1,8 +1,9 @@
 // frontend/src/pages/Finance.tsx
 //
-// Pagina `/finanza`: avvisi, contributo al risparmio (formula D2), PAC e obiettivi. Tutti i calcoli
-// arrivano dal backend (`/finance/*`): qui solo presentazione. Le categorie del perimetro si
-// scelgono in `/impostazioni`, mai in questa pagina.
+// Pagina `/finanza`: avvisi, contributo al risparmio (formula D2), PAC, obiettivi, scenario e
+// consigli AI. Tutti i calcoli arrivano dal backend (`/finance/*`): qui solo presentazione. Le
+// categorie del perimetro si scelgono in `/impostazioni`, mai in questa pagina. I consigli AI sono
+// una mutazione al click: mai una query, mai automatici, mai salvati.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -31,7 +32,8 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { api } from '@/lib/api'
+import { Select } from '@/components/ui/select'
+import { api, ApiError } from '@/lib/api'
 import { chartAxis, chartColors, chartGrid, chartTooltip } from '@/lib/chart-config'
 import { formatCurrency, formatCurrencyAxis, formatCurrencyTooltip, formatPercent, formatYearMonth } from '@/lib/format'
 
@@ -47,6 +49,8 @@ interface MonthContribution {
 
 interface FinanceSummary {
   configured: boolean
+  income_categories: string[]
+  expense_categories: string[]
   pending_count: number
   inconsistent_count: number
   inconsistent: { category: string; type: 'expense' | 'income'; count: number }[]
@@ -115,6 +119,8 @@ export function Finance() {
 
       <PacSection stats={summary.data?.stats} simulation={simulation} onSimulation={setSimulation} />
       <GoalsSection />
+      {summary.data ? <ScenarioSection summary={summary.data} /> : null}
+      <AdviceSection simulation={simulation} />
     </div>
   )
 }
@@ -250,6 +256,7 @@ function GoalsSection() {
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['finance', 'summary'] })
     queryClient.invalidateQueries({ queryKey: ['finance', 'goals'] })
+    queryClient.invalidateQueries({ queryKey: ['finance', 'scenario'] })
   }
 
   const saveMutation = useMutation({
@@ -374,12 +381,12 @@ function DialogError({ children }: { children: ReactNode }) {
   )
 }
 
-function statusText(goal: Goal): string {
-  switch (goal.status) {
+function statusText(status: Goal['status'], etaMonth: string | null): string {
+  switch (status) {
     case 'reached':
       return 'Raggiunto'
     case 'projected':
-      return `Stima: ${goal.eta_month ? formatYearMonth(goal.eta_month) : 'n/d'}`
+      return `Stima: ${etaMonth ? formatYearMonth(etaMonth) : 'n/d'}`
     case 'unreachable':
       return 'Non raggiungibile al ritmo attuale'
     case 'insufficient_data':
@@ -419,7 +426,7 @@ function GoalCard({
         {goal.status !== 'reached' ? ` · Mancano ${formatCurrency(Math.max(0, goal.remaining))}` : ''}
       </p>
       <p className="break-words text-sm font-medium">
-        {statusText(goal)}
+        {statusText(goal.status, goal.eta_month)}
         {goal.on_track === null ? '' : goal.on_track ? ' · entro la scadenza' : ' · oltre la scadenza'}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -431,6 +438,240 @@ function GoalCard({
         </Button>
       </div>
     </li>
+  )
+}
+
+const ALERT_CLASS = 'break-words rounded border border-destructive bg-destructive/15 p-2 text-sm text-foreground'
+const GENERIC_ERROR_MESSAGE = 'Qualcosa è andato storto, riprova.'
+const AI_OFF_MESSAGE = "Consigli AI non disponibili: l'AI non è configurata."
+
+/** Solo il testo del backend (o quello di rete di `api`): mai messaggi tecnici del browser. */
+function errorText(error: unknown): string {
+  return error instanceof ApiError && typeof error.body === 'string' ? error.body : GENERIC_ERROR_MESSAGE
+}
+
+interface ScenarioResult {
+  category: string
+  monthly_delta: number
+  rate_before: number | null
+  rate_after: number | null
+  goals: {
+    id: number
+    status_before: Goal['status']
+    eta_month_before: string | null
+    status_after: Goal['status']
+    eta_month_after: string | null
+  }[]
+}
+
+function ScenarioSection({ summary }: { summary: FinanceSummary }) {
+  const [category, setCategory] = useState('')
+  const [pctText, setPctText] = useState('10')
+  const [submitted, setSubmitted] = useState<{ category: string; pct: number } | null>(null)
+
+  const categories = useQuery<{ id: number; name: string }[]>({
+    queryKey: ['categories'],
+    queryFn: () => api.get<{ id: number; name: string }[]>('/categories'),
+  })
+  // Stessa cache della sezione obiettivi: serve solo per i titoli.
+  const goals = useQuery<Goal[]>({
+    queryKey: ['finance', 'goals'],
+    queryFn: () => api.get<Goal[]>('/finance/goals'),
+  })
+  const scenario = useQuery<ScenarioResult>({
+    queryKey: ['finance', 'scenario', submitted?.category, submitted?.pct],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        category: submitted?.category ?? '',
+        reduce_pct: String(submitted?.pct),
+      })
+      return api.get<ScenarioResult>(`/finance/scenario?${params.toString()}`)
+    },
+    enabled: submitted !== null,
+  })
+
+  const perimeter = new Set([...summary.income_categories, ...summary.expense_categories])
+  const options = categories.data?.filter((c) => !perimeter.has(c.name)) ?? []
+  const selected = options.some((c) => c.name === category) ? category : ''
+  const pct = Number(pctText)
+  const pctValid = pctText !== '' && Number.isInteger(pct) && pct >= 1 && pct <= 100
+  const valid = selected !== '' && pctValid
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!valid || scenario.isFetching) return
+    if (submitted?.category === selected && submitted.pct === pct) void scenario.refetch()
+    else setSubmitted({ category: selected, pct })
+  }
+
+  const money = (value: number | null) => (value === null ? 'n.d.' : formatCurrency(value))
+  const result = scenario.data
+
+  return (
+    <section aria-labelledby="scenario-title" className="space-y-4">
+      <h3 id="scenario-title" className="font-semibold">
+        Scenario: riduci una spesa
+      </h3>
+      {categories.error ? (
+        <p role="alert" className={ALERT_CLASS}>
+          {errorText(categories.error)}
+        </p>
+      ) : null}
+      <form noValidate onSubmit={handleSubmit} className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor="scenario-category">Categoria fuori dal perimetro Finanza</Label>
+            <Select
+              id="scenario-category"
+              className="w-full min-w-0"
+              value={selected}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              <option value="">Scegli una categoria</option>
+              {options.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor="scenario-pct">Riduzione (%)</Label>
+            <Input
+              id="scenario-pct"
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              required
+              aria-invalid={!pctValid}
+              aria-describedby="scenario-pct-hint"
+              className="w-full min-w-0 aria-[invalid=true]:border-destructive"
+              value={pctText}
+              onChange={(e) => setPctText(e.target.value)}
+            />
+            <p
+              id="scenario-pct-hint"
+              className={`break-words text-xs ${pctValid ? 'text-muted-foreground' : 'text-destructive'}`}
+            >
+              Numero intero da 1 a 100.
+            </p>
+          </div>
+        </div>
+        <Button type="submit" disabled={!valid || scenario.isFetching}>
+          Calcola scenario
+        </Button>
+      </form>
+
+      {scenario.error && !scenario.isFetching ? (
+        <p role="alert" className={ALERT_CLASS}>
+          {errorText(scenario.error)}
+        </p>
+      ) : null}
+
+      <div aria-live="polite">
+        {scenario.isFetching ? <p className="text-sm">Calcolo in corso...</p> : null}
+        {result && submitted && !scenario.error ? (
+          <div className="min-w-0 space-y-2 rounded-lg border bg-card p-4">
+            <p className="break-words text-sm">
+              {result.category} ridotta del {submitted.pct}%: {formatCurrency(result.monthly_delta)} in più al mese.
+            </p>
+            <p className="break-words text-sm">
+              Ritmo mensile: {money(result.rate_before)} → {money(result.rate_after)}
+            </p>
+            {result.goals.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nessun obiettivo.</p>
+            ) : (
+              <ul className="space-y-2">
+                {result.goals.map((goal) => (
+                  <li key={goal.id} className="break-words text-sm">
+                    <span className="font-semibold">
+                      {goals.data?.find((g) => g.id === goal.id)?.title ?? `Obiettivo ${goal.id}`}
+                    </span>
+                    : {statusText(goal.status_before, goal.eta_month_before)} →{' '}
+                    {statusText(goal.status_after, goal.eta_month_after)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
+interface Advice {
+  text: string
+  model: string
+  disclaimer: string
+}
+
+function AdviceSection({ simulation }: { simulation: PacSimulation | null }) {
+  // Solo mutazione al click. `networkMode: 'always'`: offline fallisce subito, invece di restare in
+  // pausa e partire da sola al ritorno della rete.
+  const advice = useMutation<Advice, Error, void>({
+    mutationFn: () =>
+      api.post<Advice>('/finance/advice', {
+        simulation: simulation
+          ? {
+              monthly: simulation.monthly,
+              years: simulation.years,
+              annual_return_pct: simulation.annual_return_pct,
+            }
+          : null,
+      }),
+    retry: false,
+    networkMode: 'always',
+  })
+  const status = advice.error instanceof ApiError ? advice.error.status : null
+
+  return (
+    <section aria-labelledby="consigli-title" className="space-y-4">
+      <h3 id="consigli-title" className="font-semibold">
+        Consigli AI
+      </h3>
+      <p className="break-words text-sm text-muted-foreground">
+        {simulation
+          ? `Inclusa l'ultima simulazione PAC: ${formatCurrency(simulation.monthly)} al mese, anni: ${simulation.years}.`
+          : 'Nessuna simulazione PAC inclusa.'}
+      </p>
+      {/* `aria-disabled` e non `disabled`: il focus da tastiera resta sul bottone durante l'attesa. */}
+      <Button
+        aria-busy={advice.isPending}
+        aria-disabled={advice.isPending}
+        className="aria-disabled:opacity-50"
+        onClick={() => {
+          if (!advice.isPending) advice.mutate()
+        }}
+      >
+        Genera consigli
+      </Button>
+
+      {advice.error ? (
+        <p role="alert" className={ALERT_CLASS}>
+          {status === 400 ? AI_OFF_MESSAGE : errorText(advice.error)}
+          {status === 409 ? (
+            <>
+              {' '}
+              <Link to="/impostazioni" className={LINK_CLASS}>
+                Vai a Impostazioni
+              </Link>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+
+      <div aria-live="polite">
+        {advice.isPending ? <p className="text-sm">Sto preparando i consigli…</p> : null}
+        {advice.data ? (
+          <div className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
+            <p className="whitespace-pre-wrap break-words text-sm">{advice.data.text}</p>
+            <p className="break-words rounded border bg-muted p-2 text-sm text-foreground">{advice.data.disclaimer}</p>
+          </div>
+        ) : null}
+      </div>
+    </section>
   )
 }
 
