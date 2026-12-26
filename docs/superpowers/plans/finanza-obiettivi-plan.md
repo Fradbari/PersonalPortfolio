@@ -737,6 +737,11 @@ Review S5 (review-agent Opus: 0 Critical, 3 Important). **Corretti**: scenario e
 guardare anche `KpiCards` a 375 px. T13: wrapper `overflow-x-auto` aggiunto a `Transactions.tsx` e
 `CategoriesPending.tsx`, oltre i file della scheda.
 
+Voci aperte dopo 14.7.1 (2026-12-26, da registrare con l'utente): (a) un 504 di Google non attiva il ripiego in
+modalità `auto` (la chiamata si chiude con 504 invece di passare al modello successivo); (b) il messaggio di `/finanza`
+dice «domanda» invece di «richiesta di consigli». Nota: (b) riapre n2, chiuso in 14.7.1 come accettato; cambiare il
+testo richiede di rettificare ADR-0040 p.10.
+
 CP2 (2026-12-24): superati pagina `/finanza`, simulatore, scenario, consigli con AI spenta, nessuna chiamata AI
 automatica, 375 px su 9 pagine, menu (Esc e focus), tema scuro. Esiti **non ancora riportati**: consigli con AI
 accesa, domanda sugli ETF, dialog obiettivi, impostazioni, chiusura del menu con sfondo e link, oltre 768 px.
