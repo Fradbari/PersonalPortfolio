@@ -2370,6 +2370,25 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
   `ai-chat-ux` chiude R-25 come "parziale accettata": la forma della chiamata finale è verificata dal
   vivo, il percorso del limite è coperto da test, il modello può parallelizzare i tool. Il "Prompt di
   ripresa" in `docs/ARCHITECTURE.md` riporta lo stato.
+- **Rettifica p.14 (2026-12-26, Blocco 14.7.1 `auto-timeout`, branch non mergiato; l'ADR resta `Accepted`)**.
+  Supera p.12.2 nella parte «mai per 504, timeout». Causa dalla produzione del 2026-12-24: il primo modello
+  della catena, in timeout, non passava al successivo, e la domanda finiva in 503 con modelli sani in coda.
+  1. **Timeout di chiamata in `auto`**: `AUTO_CALL_TIMEOUT_SECONDS` (20 s) per ogni modello della catena che
+     non è l'ultimo; l'ultimo usa `min(30 s, residuo)`. Un **timeout** su un modello non ultimo passa al
+     successivo senza attendere la scadenza. Il passaggio resta solo sulla prima chiamata della domanda (p.12.2).
+  2. **Scadenza globale invariata**: 150 s (p.10, p.12.2). Timeout sull'ultimo modello della catena → 504
+     con il messaggio fisso di p.10.
+  3. **504 restituito da Google** (stato HTTP) resta senza ripiego, come da p.12.2. Il ripiego scatta per
+     timeout, 503, 429 o modello non trovato.
+  4. **Modello singolo** (non `auto`): invariato, un solo tentativo; 503 o timeout → 503 fisso (p.10).
+  5. **Ripiego in un solo punto**: la logica sta in `_create` di `providers/gemini.py`, usata da `answer()` (`/ai/query`)
+     e da `comment()` (`/finance/advice`). `comment()` non duplica più il ripiego di `auto`.
+  6. **Risposte e log**: nessun testo d'eccezione nelle risposte; nel log solo classe d'errore, stato e nome del modello.
+  7. **Casi misti**: in `auto` conta l'esito dell'ultimo modello tentato (503 poi timeout → 504; timeout poi 503 → 503).
+  - **Limite accettato**: con 8 o più modelli tutti fermi la scadenza globale può esaurirsi prima dell'ultimo
+    della catena, che non viene chiamato; l'esito resta 504 entro 150 s.
+  - **Costo accettato**: un modello sano ma lento (20-30 s) viene saltato in `auto`. Scartate: retrocessione in
+    memoria del modello in timeout (b) e retrocessione nella verifica (c).
 
 ## ADR-0041 — Metabase opzionale, spenta di default (`profiles: ["metabase"]`), replica invariata (specializza ADR-0004, ADR-0016, ADR-0019 p.1, ADR-0025, ADR-0030 p.8)
 

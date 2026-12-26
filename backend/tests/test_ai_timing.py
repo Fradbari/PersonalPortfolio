@@ -21,6 +21,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.ai.providers.gemini as gemini_module
+from app.ai.models import AUTO_CHAIN, AUTO_MODEL
 from app.ai.provider import (
     AIAnswer,
     AIProvider,
@@ -470,6 +471,35 @@ def test_router_maps_typed_errors_to_fixed_messages_and_persists_nothing(
     assert _SENTINEL not in resp.text
     assert _count(Session, ChatSession) == 1
     assert _count(Session, ChatMessage) == 2
+
+
+@pytest.mark.parametrize("second_answers", [True, False], ids=["ripiego", "tutti-in-timeout"])
+def test_query_in_auto_with_timeouts_over_http(env, monkeypatch, second_answers):
+    # Adapter vero su client finto: il primo modello va in timeout.
+    first, second = AUTO_CHAIN
+
+    def _respond(_n, kwargs):
+        if second_answers and kwargs["model"] == second:
+            return _text_interaction("risposta dal secondo")
+        raise _sdk_exc("APITimeoutError")
+
+    provider, interactions, _clock = _provider(monkeypatch, _respond)
+    monkeypatch.setattr(gemini_module.settings, "ai_model", AUTO_MODEL)
+    client, _fake, Session = env
+    client.app.dependency_overrides[ai_router.get_ai_provider] = lambda: provider
+
+    resp = client.post("/ai/query", json={"question": "q"})
+
+    assert [c["model"] for c in interactions.calls] == [first, second]
+    assert _EXC_TEXT not in resp.text
+    if second_answers:
+        assert resp.status_code == 200
+        assert resp.json()["model"] == second
+    else:
+        assert resp.status_code == 504
+        assert resp.json()["detail"] == _DEADLINE_DETAIL
+        assert _count(Session, ChatSession) == 0
+        assert _count(Session, ChatMessage) == 0
 
 
 def test_router_generic_provider_error_stays_502_with_redacted_text(env, monkeypatch):

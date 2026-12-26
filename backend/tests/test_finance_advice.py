@@ -360,6 +360,69 @@ def test_advice_deadline_504(env):
     }
 
 
+def _timeout_exc():
+    return type("APITimeoutError", (Exception,), {})("testo-eccezione-distintivo")
+
+
+def test_advice_auto_timeout_on_first_model_answers_with_the_second(env, monkeypatch):
+    _seed(env.maker)
+
+    def respond(kwargs):
+        if kwargs["model"] == AUTO_CHAIN[0]:
+            raise _timeout_exc()
+        return _text_interaction("commento dal secondo")
+
+    provider, calls = _gemini(monkeypatch, respond, model=AUTO_MODEL)
+    main_module.app.dependency_overrides[ai_router.get_ai_provider] = lambda: provider
+
+    resp = env.client.post("/finance/advice")
+
+    assert resp.status_code == 200
+    assert (resp.json()["text"], resp.json()["model"]) == ("commento dal secondo", AUTO_CHAIN[1])
+    assert [call["model"] for call in calls] == list(AUTO_CHAIN[:2])
+
+
+def test_advice_auto_all_timeouts_is_504_with_fixed_message(env, monkeypatch):
+    _seed(env.maker)
+
+    def respond(kwargs):
+        raise _timeout_exc()
+
+    provider, calls = _gemini(monkeypatch, respond, model=AUTO_MODEL)
+    main_module.app.dependency_overrides[ai_router.get_ai_provider] = lambda: provider
+
+    resp = env.client.post("/finance/advice")
+
+    assert resp.status_code == 504
+    assert resp.json() == {
+        "detail": "La domanda ha superato il tempo massimo di attesa: riprova, anche con una richiesta più stretta."
+    }
+    assert [call["model"] for call in calls] == list(AUTO_CHAIN)
+
+
+@pytest.mark.parametrize(
+    "class_name,status", [("APITimeoutError", None), ("InternalServerError", 503)], ids=["timeout", "503"]
+)
+def test_advice_explicit_model_failure_is_one_call_and_503(env, monkeypatch, class_name, status):
+    _seed(env.maker)
+
+    def respond(kwargs):
+        exc = type(class_name, (Exception,), {})("testo-eccezione-distintivo")
+        if status is not None:
+            exc.status_code = status
+        raise exc
+
+    provider, calls = _gemini(monkeypatch, respond)
+    main_module.app.dependency_overrides[ai_router.get_ai_provider] = lambda: provider
+
+    resp = env.client.post("/finance/advice")
+
+    assert resp.status_code == 503
+    assert resp.json() == {"detail": "Servizio AI momentaneamente non disponibile, riprova tra poco."}
+    assert len(calls) == 1
+    assert calls[0]["timeout"] == GeminiProvider.REQUEST_TIMEOUT_SECONDS
+
+
 def test_advice_writes_nothing(env):
     _seed(env.maker)
 
