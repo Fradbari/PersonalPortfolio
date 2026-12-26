@@ -196,7 +196,7 @@ o asset specifici, né stimare rendimenti**; il rendimento della simulazione è 
 risparmi usa l'espressione 'saldo cumulato'.
 
 ## ADR
-- **ADR-0044 (Proposed)** "Finanza, PAC e obiettivi di risparmio": obiettivo del blocco (a)(b)(c);
+- **ADR-0044 (Accepted, 2026-12-26)** "Finanza, PAC e obiettivi di risparmio": obiettivo del blocco (a)(b)(c);
   due chiavi di perimetro e R2 (tipo coerente, `inconsistent_count`); formula D2 letterale; R4-R5; D3;
   R8; simulatore R9 con rendimento solo dell'utente (D8); AI commento-only senza tool, payload della
   sezione precedente, nomi reali solo a runtime (D1.3); limite "nessun consiglio su prodotti" e
@@ -713,7 +713,7 @@ Review S3 (review-agent Opus: 0 Critical, 4 Important **corretti**: target enorm
 9999 → `unreachable`; nessun tetto su `target_amount` (**confermato al CP1**; da riportare in ADR-0044 a T14).
 CP1 superato (tutti i valori coincidono con gli attesi). Nota per T11/T12: in pagina il campo «Importo mensile» del
 simulatore è obbligatorio lato UI (pulsante disabilitato finché è vuoto), per non mostrare il 422 a ogni apertura. Minor aperti: (M1) ~~`comment()` duplica il ripiego
-`auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`)~~ **CHIUSO in 14.7.1** (branch `auto-timeout`, non mergiato: ripiego unico in `_create`, usato da `/ai/query` e `/finance/advice`); (M2) `target_amount` < 0.005 accettato e
+`auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`)~~ **CHIUSO in 14.7.1** (branch `auto-timeout`, mergiato su `master` il 2026-12-26: ripiego unico in `_create`, usato da `/ai/query` e `/finance/advice`); (M2) `target_amount` < 0.005 accettato e
 mostrato 0.0/`reached`; (M3) il test regola 7 di `test_finance_router.py` non controlla gli status; (M4) float non finito
 annidato (es. in una lista) nel body di goals o advice può ancora dare 500 sul 422.
 Review S4 (review-agent Opus: 0 Critical, 1 Important **corretto**: con `pac_sostenibile` < 0,5 il campo «Importo
@@ -737,14 +737,15 @@ Review S5 (review-agent Opus: 0 Critical, 3 Important). **Corretti**: scenario e
 guardare anche `KpiCards` a 375 px. T13: wrapper `overflow-x-auto` aggiunto a `Transactions.tsx` e
 `CategoriesPending.tsx`, oltre i file della scheda.
 
-Voci aperte dopo 14.7.1 (2026-12-26, da registrare con l'utente): (a) un 504 di Google non attiva il ripiego in
-modalità `auto` (la chiamata si chiude con 504 invece di passare al modello successivo); (b) il messaggio di `/finanza`
-dice «domanda» invece di «richiesta di consigli». Nota: (b) riapre n2, chiuso in 14.7.1 come accettato; cambiare il
-testo richiede di rettificare ADR-0040 p.10.
+Voci aperte al 2026-12-26 (chiusura 14.7 / 14.7.1, per blocchi futuri): (1) 504 di Google senza ripiego in modalità
+`auto` (la chiamata si chiude con 504 invece di passare al modello successivo); (2) «domanda» in `/finanza` invece di
+«richiesta di consigli» (riapre n2; cambiarla richiede di rettificare ADR-0040 p.10); (3) sweep di UI e accessibilità;
+(4) regole R7/R8 (esclusione di righe Finance+ di tipo `expense` e Finance− di tipo `income`: richiede emendamento);
+(5) pulizia dei branch.
 
 CP2 (2026-12-24): superati pagina `/finanza`, simulatore, scenario, consigli con AI spenta, nessuna chiamata AI
-automatica, 375 px su 9 pagine, menu (Esc e focus), tema scuro. Esiti **non ancora riportati**: consigli con AI
-accesa, domanda sugli ETF, dialog obiettivi, impostazioni, chiusura del menu con sfondo e link, oltre 768 px.
+automatica, 375 px su 9 pagine, menu (Esc e focus), tema scuro. Esiti riportati in seguito, vedi «CP2, esiti riportati
+dall'utente» e «CP2 SUPERATO» sotto (storia della sequenza).
 Correzioni dal CP2, con emendamenti al contratto (da riportare in ADR-0044 a T14): scenario solo su categorie di
 spesa (`GET /categories?type=expense`; categoria di sola entrata → 422 «La categoria non è una categoria di
 spesa.»); importo PAC precompilato = `pac_sostenibile` troncato all'euro (sotto 1 € campo vuoto); avviso di
@@ -762,7 +763,7 @@ Windows (una corsa su due: `updated_at` identico al microsecondo per la granular
 impostazioni Finanza, menu a 375 px e oltre 768 px, 9 pagine senza overflow, tema scuro; consigli con AI spenta
 (messaggio fisso, nessuna chiamata automatica); attesa visibile subito con `aria-busy` e bottone disabilitato (anche
 con risposta rallentata); consigli con AI accesa (numeri corretti, nessun prodotto, disclaimer); domanda sugli ETF
-rifiutata. **Termine usato per l'avanzamento degli obiettivi:** vincolo coperto dal prompt di sistema e dal suo test; verifica dal vivo al primo uso in produzione.
+rifiutata. **Termine usato per l'avanzamento degli obiettivi:** vincolo coperto dal prompt di sistema e dal suo test; verificato dall'utente in produzione (2026-12-26).
 
 Da valutare in S6, chiusi in S6: (s1) **chiuso** (bottone consigli con `aria-disabled` al posto di `disabled`, focus sull'esito a
 risposta arrivata); (s2) **chiuso** (`test_patch_goal` deterministico, 20/20 esecuzioni verdi; codice applicativo invariato).

@@ -46,10 +46,10 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Stato attuale (2026-12-26)**: `master` = `8c18561` (locale, avanti di `origin/master` = `85b3d19`, non pushato);
-produzione a `0009` / `0.1.0-phase14.7.1` con 14.6, 14.7 e 14.7.1; ADR-0041 `Accepted`. Le voci sotto sono storia.
+**Stato attuale (2026-12-26)**: `master` = `origin/master` (pushato); produzione a `0009` / `0.1.0-phase14.7.1` con
+14.6, 14.7 e 14.7.1; ADR-0041 e ADR-0044 `Accepted`. Nessun blocco in corso; prossimo da decidere. Le voci sotto sono storia.
 
-**Blocco 14.7.1 `auto-timeout` MERGIATO su `master` (`8c18561`, `--no-ff`, 2026-12-26), NON pushato; produzione ricostruita
+**Blocco 14.7.1 `auto-timeout` MERGIATO su `master` (`8c18561`, `--no-ff`, 2026-12-26), pushato; produzione ricostruita
 a `0.1.0-phase14.7.1`**: timeout per chiamata in `auto` (passaggio al successivo su timeout, scadenza globale 150 s
 invariata), ripiego unico in `_create` (chiude M1 e n2 di `finanza-obiettivi`, ADR-0040 p.14); `app.version`
 `0.1.0-phase14.7.1`; 1365 test + 2 skip; nessuna revision, `alembic heads` = `0009`. Immagine
@@ -57,7 +57,7 @@ invariata), ripiego unico in `_create` (chiude M1 e n2 di `finanza-obiettivi`, A
 
 **Blocco `finanza-obiettivi` (14.7) MERGIATO su `master` (`6f5ea3b`), pushato; produzione a `0009` / `0.1.0-phase14.7`
 dal 2026-12-24** (con 14.6; 1356 test + 2 skip): pagina `/finanza`, perimetro Finance in `/settings`, obiettivi e PAC con
-migrazione `0009`, consigli AI di sola lettura; ADR-0044 `Proposed`; `app.version` `0.1.0-phase14.7`. Debito 13 chiuso.
+migrazione `0009`, consigli AI di sola lettura; ADR-0044 `Accepted` (2026-12-26); `app.version` `0.1.0-phase14.7`. Debito 13 chiuso.
 Minor e rinvii: piano `docs/superpowers/plans/finanza-obiettivi-plan.md`, "Registro rinvii".
 
 **Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), pushato**; in produzione dal 2026-12-24,
@@ -109,7 +109,7 @@ Blocchi in ordine:
 3. **`metabase-optional`** (14.6) — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Prossimo: push di `master` solo su istruzione dell'utente; 14.7.1 in produzione. F7 resta parcheggiata. Documentazione per il
+Prossimo: da decidere; 14.7.1 in produzione e pushata. F7 resta parcheggiata. Documentazione per il
 repository pubblico (README, guide, diagrammi) mergiata e pushata su master il 2026-12-06.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**

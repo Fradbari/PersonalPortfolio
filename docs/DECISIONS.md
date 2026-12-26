@@ -2639,8 +2639,9 @@ scrivere codice. Non modificare un ADR passato: se cambia, aggiungine uno nuovo 
 
 ## ADR-0044 — Finanza, PAC e obiettivi di risparmio: pagina `/finanza`, perimetro in `/settings`, simulatore PAC, consigli AI di sola lettura (specializza ADR-0023, ADR-0027, ADR-0030, ADR-0033; rettifica ADR-0038 e ADR-0034)
 
-- Status: Proposed — Fase: 14.7 (`finanza-obiettivi`) — Data: 2026-12-24. Resta `Proposed` fino al merge e alla
-  verifica dal vivo dell'utente: non è `Accepted` in questo documento.
+- Status: Accepted (2026-12-26) — Fase: 14.7 (`finanza-obiettivi`) — Data: 2026-12-24. Motivo: verifiche dell'utente
+  in produzione superate (categorie Finance configurate, consigli con `ai_model` "Automatico", focus sul testo dei
+  consigli, termine "accumulato").
 - Piano: `docs/superpowers/plans/finanza-obiettivi-plan.md` (decisioni D1-D8, regole R1-R9, registro eccezioni e rinvii).
 - Contesto: il gruppo "Finance" non esiste nel DB (`categories` = id, nome; i parser My Finance e master non leggono
   i gruppi). L'utente dichiara quali categorie sono Finanza in `/settings`. Servono obiettivi persistiti, calcoli
