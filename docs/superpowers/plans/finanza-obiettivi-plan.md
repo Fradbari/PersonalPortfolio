@@ -712,8 +712,8 @@ Review S3 (review-agent Opus: 0 Critical, 4 Important **corretti**: target enorm
 9999, `Infinity`/`NaN` nel body → 500, test mancanti). Emendamento a R5 introdotto dalla correzione: ETA oltre l'anno
 9999 → `unreachable`; nessun tetto su `target_amount` (**confermato al CP1**; da riportare in ADR-0044 a T14).
 CP1 superato (tutti i valori coincidono con gli attesi). Nota per T11/T12: in pagina il campo «Importo mensile» del
-simulatore è obbligatorio lato UI (pulsante disabilitato finché è vuoto), per non mostrare il 422 a ogni apertura. Minor aperti: (M1) `comment()` duplica il ripiego
-`auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`); (M2) `target_amount` < 0.005 accettato e
+simulatore è obbligatorio lato UI (pulsante disabilitato finché è vuoto), per non mostrare il 422 a ogni apertura. Minor aperti: (M1) ~~`comment()` duplica il ripiego
+`auto` di `answer()` (estrarre un helper in un task che possa toccare `answer`)~~ **CHIUSO in 14.7.1** (branch `auto-timeout`, non mergiato: ripiego unico in `_create`, usato da `/ai/query` e `/finance/advice`); (M2) `target_amount` < 0.005 accettato e
 mostrato 0.0/`reached`; (M3) il test regola 7 di `test_finance_router.py` non controlla gli status; (M4) float non finito
 annidato (es. in una lista) nel body di goals o advice può ancora dare 500 sul 422.
 Review S4 (review-agent Opus: 0 Critical, 1 Important **corretto**: con `pac_sostenibile` < 0,5 il campo «Importo
@@ -731,7 +731,7 @@ valido).
 Review S5 (review-agent Opus: 0 Critical, 3 Important). **Corretti**: scenario e simulatore muti offline
 (`networkMode: 'always'`), overflow a 375 px in `/assistente-ai`. **Da decidere al CP2**: (I2) il 502 mostra il
 `detail` del backend come da scheda T12 (testo generico, senza secret, ma da addetto ai lavori). Minor aperti:
-(n1) didascalia dei consigli che cambia dopo una nuova simulazione; (n2) testo del 504 parla di «domanda»;
+(n1) didascalia dei consigli che cambia dopo una nuova simulazione; (n2) **CHIUSO in 14.7.1 come accettato**: il testo del 504 è identico al messaggio fisso di ADR-0040 p.10 (`routers/ai.py`, riusato da `/finance/advice`), nessuna modifica; la parola «domanda» resta anche su `/finanza` (da decidere: cambiarla richiede di rettificare ADR-0040 p.10);
 (n3) disclaimer ripetuto se il modello lo scrive; (n4) `<nav>` della sidebar senza `aria-label`; (n5) «n/d» e
 «n.d.» nella stessa pagina; (n6) `<table>` non reindentate nei wrapper. Il Minor (m2) di S4 resta aperto. Al CP2
 guardare anche `KpiCards` a 375 px. T13: wrapper `overflow-x-auto` aggiunto a `Transactions.tsx` e

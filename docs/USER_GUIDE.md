@@ -847,6 +847,7 @@ Ogni domanda finisce con un esito visibile, mai in silenzio:
 - **«Nessuna risposta entro 3 minuti…»**: la pagina smette di aspettare. Il testo della domanda torna
   nel campo e puoi rifarla; se la risposta arriva dopo, compare un avviso che dice di non rifarla e
   un link per aprire la conversazione.
+- Se l'AI risponde non disponibile: riprova più tardi o scegli un altro modello in **Impostazioni** (`/impostazioni`).
 
 ### Data e fuso orario
 
@@ -862,7 +863,7 @@ per la finestra della dashboard.
 In **Impostazioni** → «AI» il menu «Modello» propone:
 
 - **Automatico** (consigliato): prova i modelli gratuiti in ordine e passa al successivo se quello
-  in uso è sovraccarico o non risponde. Per ogni risposta la pagina mostra quale modello ha risposto.
+  in uso è sovraccarico o non risponde in tempo. Per ogni risposta la pagina mostra quale modello ha risposto.
 - un modello preciso dell'elenco: l'app usa sempre e solo quello. Il modello in uso è indicato con
   «(in uso)» anche se nel frattempo è uscito dall'elenco.
 - i modelli nuovi scoperti presso Google, mostrati in fondo come **«(da verificare)»** e non

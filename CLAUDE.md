@@ -46,12 +46,20 @@ F0 fondazione/sicurezza/ADR · F1 ingestion My Finance · F2 migrazione storico 
 F3 dashboard Metabase · F4 backup · F5 UI React · F-DEBT debito tecnico · F6 AI · F7 Raspberry arm64 ·
 **F8-F14 roadmap in 3 blocchi**.
 
-**Blocco `finanza-obiettivi` (14.7) MERGIATO su `master` (`6f5ea3b`, non pushato); produzione a `0009` / `0.1.0-phase14.7`
+**Stato attuale (2026-12-26)**: `master` = `origin/master` = `85b3d19`; produzione a `0009` / `0.1.0-phase14.7` con 14.6 e 14.7;
+ADR-0041 `Accepted`. Il branch `auto-timeout` (14.7.1) non è mergiato né pushato. Le voci sotto sono storia.
+
+**Blocco 14.7.1 `auto-timeout` (branch `auto-timeout` da `master` `85b3d19`, NON mergiato, NON pushato)**: timeout per
+chiamata in `auto` (passaggio al successivo su timeout, scadenza globale 150 s invariata), ripiego unico in `_create`
+(chiude M1 e n2 di `finanza-obiettivi`, ADR-0040 p.14); `app.version` `0.1.0-phase14.7.1`; 1365 test + 2 skip;
+nessuna revision. Merge e rebuild solo su istruzione dell'utente.
+
+**Blocco `finanza-obiettivi` (14.7) MERGIATO su `master` (`6f5ea3b`), pushato; produzione a `0009` / `0.1.0-phase14.7`
 dal 2026-12-24** (con 14.6; 1356 test + 2 skip): pagina `/finanza`, perimetro Finance in `/settings`, obiettivi e PAC con
 migrazione `0009`, consigli AI di sola lettura; ADR-0044 `Proposed`; `app.version` `0.1.0-phase14.7`. Debito 13 chiuso.
 Minor e rinvii: piano `docs/superpowers/plans/finanza-obiettivi-plan.md`, "Registro rinvii".
 
-**Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), non pushato**; in produzione dal 2026-12-24,
+**Blocco `metabase-optional` (14.6) MERGIATO su `master` (`b7d932e`), pushato**; in produzione dal 2026-12-24,
 Metabase spenta (si riaccende con `--profile metabase`): Metabase opzionale con `profiles: ["metabase"]`, nessuna modifica a backend,
 schema, `app.version`; ADR-0041 `Accepted`; 1217 test + 2 skip, `alembic heads` = `0008`. Poi: 14.7 (sopra).
 
@@ -66,10 +74,9 @@ gli import (tastiera ARIA, «Nessuna», `not_selected`); doppioni tra le due fon
 avviso, esclusi di default); dashboard con selettore «12 mesi» / «Tutto» nell'URL e cash flow annuale con «Tutto». **D2
 chiusa**; **debito 19 chiuso**; ADR-0043 `Accepted` (2026-12-08). Piano:
 [docs/superpowers/plans/storico-anni-dashboard-plan.md](docs/superpowers/plans/storico-anni-dashboard-plan.md).
-Prossimo: Blocco 3 `metabase-optional` (14.6), solo su istruzione dell'utente. F7 parcheggiata.
+Seguito da 14.6 e 14.7 (sopra). F7 parcheggiata.
 
-**Fase precedente: Blocco `ux-import-dashboard` (14.4) MERGIATO su `master` (`c5be4be`, `--no-ff`, 2026-12-07), NON
-pushato; produzione ricostruita a `0008` / `0.1.0-phase14.4`, storica: superata dalla 14.5 sopra** (backup in `data/archive/<file-backup>`, immagine
+**Fase precedente: Blocco `ux-import-dashboard` (14.4) MERGIATO su `master` (`c5be4be`, `--no-ff`, 2026-12-07), pushato con `master`; produzione ricostruita a `0008` / `0.1.0-phase14.4`, storica: superata dalla 14.5 sopra** (backup in `data/archive/<file-backup>`, immagine
 `:pre-phase14.4` conservata, conteggi invariati <conteggio>): 1115 test + 2 skip, `alembic heads` = `0008`, nessuna
 revision. Debito 14 chiuso; ADR-0042 `Proposed`. Piano:
 [docs/superpowers/plans/ux-import-dashboard-plan.md](docs/superpowers/plans/ux-import-dashboard-plan.md).
@@ -78,7 +85,7 @@ revision. Debito 14 chiuso; ADR-0042 `Proposed`. Piano:
 dopo la riscrittura dei commit non pubblicati, vedi "Prompt di ripresa"); produzione ricostruita a `0008` / `0.1.0-phase14.3`** (backup in
 `data/archive/<file-backup>`, immagine `:pre-phase14.3` conservata, conteggi
 invariati <conteggio> per ogni tabella). Da fare dall'utente in `/impostazioni`: "Automatico" + una "Verifica
-modelli". Prossimo: Blocco 3. **Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
+modelli". Seguito da 14.6 e 14.7 (sopra). **Blocco 1 `data-ops` CHIUSO e MERGIATO su `master` (`fb913e5`, `--no-ff`, 2026-11-29;
 pushato: `origin/master` = `b498d58`); produzione era a `0008` / `0.1.0-phase14.2`.** Il branch `data-ops` resta. T1-T14, CP1 e CP2
 superati, review finale Opus fatta; **692 test + 2 skip**, `alembic heads` = `0008`, `phase` `"14"`;
 ADR-0038 e ADR-0039 `Accepted`; debiti 7, 12, 15 chiusi. Il DB vivo è passato a `0008` (§9 eseguita:
@@ -90,7 +97,7 @@ vuoto, `account_aliases` vuota). L'immagine `personalportfolio-backend:pre-0008`
 <conteggio> alias `<conto>`, integrity_check ok, FK check vuoto). **Blocco 2 `ai-chat-ux` chiuso, mergiato
 (`f5bacfb`), il branch `ai-chat-ux` resta** (T1-T10, review finale Opus fatta; ADR-0040 `Accepted` con le
 rettifiche p.8-13; `app.version` `0.1.0-phase14.3`, `phase` `"14"`, nessuna revision, `alembic heads` =
-`0008`; **1080 test + 2 skip**). Il Blocco 3 è ancora pianificato (ADR-0041 `Proposed`).
+`0008`; **1080 test + 2 skip**). Il Blocco 3 è poi chiuso come 14.6 (ADR-0041 `Accepted`).
 Blocchi in ordine:
 1. **`data-ops`** (chiuso) — azzeramento dati (conserva conti, alias, impostazioni e chat), cancellazione di un
    mese, merge ed eliminazione conti con `account_aliases` (revision `0008`), debiti 7, 12,
@@ -101,7 +108,7 @@ Blocchi in ordine:
 3. **`metabase-optional`** (14.6) — Metabase spenta di default con `profiles` (ADR-0041):
    [docs/superpowers/plans/metabase-optional-plan.md](docs/superpowers/plans/metabase-optional-plan.md).
 
-Prossimo: Blocco 3, solo su istruzione dell'utente. F7 resta parcheggiata. Documentazione per il
+Prossimo: 14.7.1 (branch `auto-timeout`), merge e rebuild solo su istruzione dell'utente. F7 resta parcheggiata. Documentazione per il
 repository pubblico (README, guide, diagrammi) mergiata e pushata su master il 2026-12-06.
 
 **Fase precedente: `debt-sweep` (rientro del debito tecnico) CHIUSA, MERGIATA E PUSHATA; produzione a `0007`**
@@ -128,7 +135,7 @@ dall'app, script `scripts/gdrive_oauth_setup.py` eseguito dall'utente sul propri
 `sa_*` → `auth_*`; blacklist `GOOGLE_SA_KEY_PATH` → `GOOGLE_OAUTH_TOKEN_PATH`; hook pre-commit esteso
 ai marcatori quotati dei token. T1-T8 su branch, **CP2 dal vivo superato il 2026-10-23** (probe `ok`,
 upload su Drive, rotazione retention, probe `ok` dopo lo spostamento della cartella), review finale
-Opus 5.5 fatta; **mergiato in `master` (`e40d381`, non pushato); resta la revoca della vecchia chiave SA
+Opus 5.5 fatta; **mergiato in `master` (`e40d381`), pushato; resta la revoca della vecchia chiave SA
 (utente); l'avviso "app non verificata" non è comparso**; nessuna revision Alembic (`alembic heads` = `0006`). Stato del Blocco C sotto.
 
 **Fase precedente: BLOCCO C CHIUSO, MERGIATO E PUSHATO; AMBIENTE RESETTATO A `0006` VUOTO** (F10 test

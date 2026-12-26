@@ -136,14 +136,13 @@ def test_first_call_failure_moves_to_the_next_model(monkeypatch, class_name, sta
     "class_name,status,expected",
     [
         ("InternalServerError", 504, AIProviderUnavailable),
-        ("APITimeoutError", None, AIProviderUnavailable),
         ("APIConnectionError", None, AIProviderUnavailable),
         ("BadRequestError", 400, AIProviderError),
         ("AuthenticationError", 401, AIProviderError),
         ("PermissionDeniedError", 403, AIProviderError),
     ],
 )
-def test_no_fallback_for_504_timeout_connection_or_client_errors(monkeypatch, class_name, status, expected):
+def test_no_fallback_for_504_connection_or_client_errors(monkeypatch, class_name, status, expected):
     provider, interactions, _ = _provider(
         monkeypatch, _by_model({_FIRST: _sdk_exc(class_name, status), _SECOND: _text()})
     )
@@ -294,7 +293,7 @@ def test_deadline_is_shared_by_the_whole_chain(monkeypatch):
 
     provider.answer(_QUESTION, None)
 
-    assert interactions.calls[0]["timeout"] == GeminiProvider.REQUEST_TIMEOUT_SECONDS
+    assert interactions.calls[0]["timeout"] == GeminiProvider.AUTO_CALL_TIMEOUT_SECONDS
     assert interactions.calls[1]["timeout"] == pytest.approx(ASK_DEADLINE_SECONDS - 149.0)
 
 
@@ -322,6 +321,73 @@ def test_timeout_shortened_by_the_deadline_is_504_not_a_fallback(monkeypatch):
         provider.answer(_QUESTION, None)
 
     assert interactions.models == [_FIRST, _SECOND]
+
+
+# --- timeout nella catena `auto` --------------------------------------------------
+
+
+def test_auto_timeout_on_the_first_model_moves_to_the_second(monkeypatch):
+    provider, interactions, _ = _provider(
+        monkeypatch, _by_model({_FIRST: _sdk_exc("APITimeoutError"), _SECOND: _text("risposta")}), advance=20.0
+    )
+
+    result = provider.answer(_QUESTION, None)
+
+    assert (result.text, result.model) == ("risposta", _SECOND)
+    assert interactions.models == [_FIRST, _SECOND]
+    assert [c["timeout"] for c in interactions.calls] == [20, 30]
+
+
+def test_auto_all_models_timing_out_is_a_deadline_without_exception_text(monkeypatch, caplog):
+    provider, interactions, clock = _provider(
+        monkeypatch, _by_model({_FIRST: _sdk_exc("APITimeoutError"), _SECOND: _sdk_exc("APITimeoutError")})
+    )
+    # Ogni chiamata dura quanto il suo timeout.
+    create = interactions.create
+
+    def slow_create(**kwargs):
+        clock.now += kwargs["timeout"]
+        return create(**kwargs)
+
+    interactions.create = slow_create
+    start = clock.now
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(AIProviderDeadline) as excinfo:
+        provider.answer(_QUESTION, None)
+
+    assert interactions.models == [_FIRST, _SECOND]
+    assert clock.now - start <= ASK_DEADLINE_SECONDS
+    assert _EXC_TEXT not in str(excinfo.value)
+    assert excinfo.value.__cause__ is None
+    assert _EXC_TEXT not in caplog.text
+    assert _QUESTION not in caplog.text
+
+
+def test_auto_with_a_single_model_chain_timing_out_is_a_deadline(monkeypatch):
+    provider, interactions, _ = _provider(monkeypatch, _by_model({_FIRST: _sdk_exc("APITimeoutError")}))
+    monkeypatch.setattr(provider, "_auto_chain", lambda client: (_FIRST,))
+
+    with pytest.raises(AIProviderDeadline):
+        provider.answer(_QUESTION, None)
+
+    assert interactions.models == [_FIRST]
+    assert interactions.calls[0]["timeout"] == GeminiProvider.REQUEST_TIMEOUT_SECONDS
+
+
+def test_auto_timeout_on_the_second_step_does_not_fall_back(monkeypatch):
+    def respond(n, kwargs):
+        if n == 1:
+            return _tool(1)
+        raise _sdk_exc("APITimeoutError")
+
+    provider, interactions, _ = _provider(monkeypatch, respond)
+
+    with pytest.raises(AIProviderUnavailable):
+        provider.answer(_QUESTION, None)
+
+    assert interactions.models == [_FIRST, _FIRST]
+    assert [c["timeout"] for c in interactions.calls] == [20, 30]
 
 
 # --- modello esplicito: nessuna catena --------------------------------------------
